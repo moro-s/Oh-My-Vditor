@@ -1,6 +1,6 @@
 # M2 开发计划 · 本地笔记库、附件与导出
 
-**状态**　[M2.0 基线与技术验证](M2.0.md)已通过。M2.1 起的用户功能尚未开放。分支 `feature/m2-local-library` 从 [M1 最终复验](M1.md#合并后-windows-最终复验)通过的 `release/v0.1.0` 提交 `32ca7f8` 创建。`v0.2.0` 是[路线图](RoadMap.md)中的建议目标。下文为建议设计，验收以 [M2 验收标准](M2-Acceptance.md)为准。
+**状态**　[M2.0 基线与技术验证](M2.0.md)已通过。[M2.1 本机验证](M2.1.md)覆盖只读工作区和内存搜索。库内写入等后续功能尚未开放。分支 `feature/m2-local-library` 从 [M1 最终复验](M1.md#合并后-windows-最终复验)通过的 `release/v0.1.0` 提交 `32ca7f8` 创建。`v0.2.0` 是[路线图](RoadMap.md)中的建议目标。下文为建议设计，验收以 [M2 验收标准](M2-Acceptance.md)为准。
 
 ## 1. 用户应能完成的一次完整操作
 
@@ -58,7 +58,7 @@
 - 仅系统目录选择建立根授权。Rust 保存规范根、卷和目录身份，签发本次打开有效的库标识、代次与节点标识。前端提交父节点和单段名称，或源节点、目标节点与预览编号。计划命令包括 `choose_library`、`list_children`、`open_node`、`plan_change`、`apply_change`、`restore_entry`、`import_attachment`、`search_library`、`rebuild_index`、`close_library`。不暴露可任意读写路径、执行程序或打开 URL 的通用命令。
 - 每次读、写、预览、恢复和打开附件均复核根与父目录身份、路径分量、目标类型及授权代次。拒绝绝对路径、UNC、设备路径、备用数据流、保留名、尾点空格、链接、联接、重解析点和多硬链接文件。普通用户输入不能提交上级路径。Markdown 中允许合法的库内 `../`，按笔记所在目录解析，逐级不得越根。转义路径只按约定解码一次，歧义或非法编码拒绝。不能仅依赖字符串前缀。
 - 选择库、切换或关闭前等待保存队列，逐项处理有修改、冲突、草稿失败和在途操作；取消则留在原库。关闭后释放预览与监听，旧句柄、缓存命中及迟到搜索结果均失效。最近库须重新核验根身份，复制到新位置按新库授权。单文件最近记录不得恢复已撤销的整库权限。
-- [Library.vue](web/Library.vue) 现有列表只遍历已打开笔记。新增独立的库状态管理树、加载进度、查询、选中节点与操作结果；[workspace.ts](web/workspace.ts) 继续管理打开的标签和编辑缓冲。由 [Actions.vue](web/Actions.vue) 区分快捷键上下文和两种模式，所有修改仍经过[保存队列](web/persistence.ts)。树不为每篇笔记创建编辑器实例。
+- [Library.vue](web/Library.vue) 在本次会话中显示会话列表，在库内显示[笔记树](web/BookTree.vue)。[库状态](web/books.ts)管理加载进度、查询、选中节点与操作结果。[workspace.ts](web/workspace.ts) 继续管理打开的标签和编辑缓冲。由 [Actions.vue](web/Actions.vue) 区分快捷键上下文和两种模式，所有修改仍经过[保存队列](web/persistence.ts)。树不为每篇笔记创建编辑器实例。
 
 ## 4. 文件变更、链接修复与回退
 
