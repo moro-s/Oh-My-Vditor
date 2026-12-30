@@ -94,26 +94,38 @@ function restore(v:Version) {
     const draft=kind.value==="恢复草稿";
     const key=v.document||v.key;
     let n=draft ? w.notes.find(item=>item.key===key) : w.active;
-    if(!n && w.library?.recent.some(r=>r.key===key)) n=await w.reopen(key);
-    if(!n) n=w.add({key,name:v.name,text:"",images:{}});
-    if(dirty(n) && n.draft.text!==v.text) throw Error("请先保存当前修改，再恢复其他版本");
+    let file:FileData|undefined;
+    if(!n && w.library?.recent.some(r=>r.key===key)) {
+      try {file=await invoke<FileData>("recent_document",{key});}
+      catch { /* Recover unbound if the original is missing or no longer authorized. */ }
+    }
+    if(n) {
+      w.channel(n).cancel();
+      await w.channel(n).settled();
+      if(dirty(n) && n.draft.text!==v.text) {
+        w.channel(n).changed();
+        throw Error("请先保存当前修改，再恢复其他版本");
+      }
+    }
+    // Finish all awaits before adding a tab. Otherwise an empty editor can
+    // finish mounting while a second instance is being seeded from the draft.
+    const base=n?.saved ?? file?.text ?? "";
+    const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(base));
+    if(!n) n=w.add(file ?? {key,name:v.name,text:"",images:{}});
     n.deleted=false;
     if(!w.folders.includes(n.folder)) w.folders.push(n.folder);
     w.select(n);
-    w.channel(n).cancel();
-    await w.channel(n).settled();
     n.recovered=true;
     if(draft) {
       n.draftKey=v.key;
       n.checkpoint=v.text;
       n.stamp=v.time;
-      const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(n.saved));
       n.conflict=!!n.handle && n.saved!==v.text && btoa(String.fromCharCode(...new Uint8Array(hash)))!==v.base;
       if(n.conflict) n.failure="磁盘内容在恢复前已改变，请比较后合并或另存";
     }
     replaceBuffer(n,v.text,v.review);
     if(!draft) await w.channel(n).flush("checkpoint");
-    w.notice="已恢复到编辑区，请确认后保存";
+    w.notice=n.handle ? "已恢复到编辑区，请确认后保存" : "草稿未绑定原件，请另存为新文件";
     dismiss();
   });
 }

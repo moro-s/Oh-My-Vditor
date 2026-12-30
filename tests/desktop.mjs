@@ -80,12 +80,15 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
           r.failure()?.errorText === "net::ERR_ABORTED") return;
       errors.push(r.url().slice(0, 200));
     });
-    if(!benchmark) await page.reload();
+    if(!benchmark) {
+      await page.reload();
+      await page.waitForSelector("#editor .format [data-type=undo]");
+    }
     await test(page, context, child.pid, startup);
     if(blockedImage && !denied) throw Error("No CSP denial for the remote image");
     if (errors.length) throw Error([...new Set(errors)].join("\n"));
   } catch (error) {
-    if (page) {
+    if (page && !page.isClosed()) {
       console.error(errors.slice(0, 8), await page.locator("body").innerText().then(t => t.slice(0, 320)));
       await page.screenshot({ path: ".m0-test/failure.png" });
     }

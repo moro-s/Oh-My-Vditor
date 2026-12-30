@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { runDesktop } from "./desktop.mjs";
+import { prepareSession } from "./session.mjs";
+
+const source="#editor textarea.vditor-sv";
+const by=(page,base,label)=>page.locator(base).getByText(label,{exact:true}).click();
+const menu=async(page,label)=>{
+  await by(page,"#menus","文件");
+  await by(page,"#popup",label);
+};
+const settings=async(page,restore=true)=>{
+  await page.locator("#tools [title=全局设置]").click();
+  await by(page,"#tabs","保存与恢复");
+  await page.locator(".savePrefs input").first().uncheck();
+  if(!restore) await page.locator(".savePrefs input").last().uncheck();
+  await by(page,".preferences","完成");
+};
+let a,b,profile;
+const setup=async(dir,files)=>{
+  profile=dir;
+  a=join(dir,"测试","甲.md");
+  b=join(dir,"测试","乙.markdown");
+  await prepareSession(dir,files.map((f,i)=>({path:i?b:a,active:i===0,...f})));
+};
+const read=file=>readFile(file,"utf8");
+const state=(page,text)=>page.waitForFunction(t=>document.querySelector("#state")?.innerText.includes(t),text);
+
+await runDesktop(async page=>{
+  const input=page.locator(source);
+  await input.waitFor();
+  await menu(page,"最近打开");
+  await page.locator(".recentRow").filter({hasText:"甲.md"}).locator("button").first().click();
+  assert.equal(await page.locator(".docTab").count(),2);
+  await writeFile(a,"外部甲");
+  assert.equal(await input.inputValue(),"甲");
+  await input.fill("本地甲");
+  await page.locator(".current .dot").waitFor();
+  await page.locator(".tabTitle").last().click();
+  assert.equal(await input.inputValue(),"乙");
+  await input.fill("本地乙");
+  await page.locator(".current .dot").waitFor();
+  await menu(page,"退出");
+  await page.locator("#pending[open]").waitFor();
+  assert.equal(await page.locator(".pendingRow").count(),1);
+  assert.match(await page.locator(".pendingRow").innerText(),/外部/);
+  assert.equal(await read(a),"外部甲");
+  assert.equal(await read(b),"本地乙");
+  await by(page,"#pending","取消");
+  await page.locator(".tabTitle").first().click();
+  assert.equal(await input.inputValue(),"本地甲");
+  assert.equal(await page.locator(".pinned").count(),1);
+  await settings(page);
+  await input.fill("保留甲");
+  await menu(page,"退出");
+  await by(page,"#pending","保存");
+  await page.locator("#pending .problem").waitFor();
+  assert.equal(await read(a),"外部甲");
+  await by(page,"#pending","取消");
+  await page.locator(".current .pinTab").click();
+  await page.locator(".current .closeTab").click();
+  await by(page,"#pending","保留草稿");
+  await page.locator("#pending").waitFor({state:"hidden"});
+  assert.equal(await input.inputValue(),"本地乙");
+  await input.fill("待保存乙");
+  await page.locator(".current .closeTab").click();
+  await by(page,"#pending","保存");
+  await page.locator("#emptySpace").waitFor();
+  assert.equal(await read(b),"待保存乙");
+  await unlink(a);
+  console.log("S06/S08 pinned background conflict, exit blocked, cancel, retain, save OK");
+},{prepare:dir=>setup(dir,[{text:"甲",pinned:true},{text:"乙"}]),afterRestart:async page=>{
+  await page.locator("#files textarea").waitFor();
+  assert.equal(await page.locator("#files textarea").inputValue(),"保留甲");
+  await by(page,"#files","恢复到编辑区");
+  await state(page,"待确认恢复");
+  await page.keyboard.press("Control+Alt+9");
+  assert.equal(await page.locator(source).inputValue(),"保留甲");
+  await page.waitForTimeout(2200);
+  await assert.rejects(read(a),{code:"ENOENT"});
+  assert.equal(await read(b),"待保存乙");
+  console.log("R02 missing original, draft recovered without re-creating the file OK");
+}});
+
+await runDesktop(async page=>{
+  const input=page.locator(source);
+  await input.waitFor();
+  await input.fill("首字");
+  await page.keyboard.press("Control+s");
+  await state(page,"已保存");
+  assert.equal(await read(a),"首字");
+  await settings(page,false);
+  await input.fill("文档草稿-唯一标记");
+  await page.keyboard.press("Control+n");
+  await page.locator("#dialog input").fill("临时草稿");
+  await by(page,"#dialog","确定");
+  await page.locator("#editor [data-view=sv]").click();
+  await input.fill("无路径待恢复");
+  await state(page,"草稿");
+  const drafts=(await readdir(profile)).filter(f=>f.startsWith("draft-"));
+  assert.equal(drafts.length,2);
+  assert.deepEqual(await readdir(join(profile,"测试")),["甲.md"]);
+  assert.equal(await read(a),"首字");
+  assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(localStorage)),/唯一标记|无路径待恢复/);
+  await menu(page,"退出");
+  await page.locator("#pending[open] .pendingRow").first().waitFor();
+  assert.equal(await page.locator("#pending .pendingRow").count(),2);
+  await by(page,"#pending","取消");
+  console.log("F01 empty file, R01/R05 independent drafts, private files, no plaintext in preferences OK");
+},{prepare:dir=>setup(dir,[{text:""}]),afterRestart:async page=>{
+  await page.locator("#files textarea").waitFor();
+  assert.equal(await page.locator(".versions button").count(),2);
+  assert.equal(await page.locator(".docTab").count(),1);
+  assert.match(await page.locator(".docTab").innerText(),/会议记录/);
+  assert.equal(await read(a),"首字");
+  console.log("E04 disabling tab restoration keeps both recovery choices OK");
+}});
+
+const long="# 长文\n\n"+"一行较长的文本。\n\n".repeat(240);
+await runDesktop(async page=>{
+  const input=page.locator(source);
+  await input.waitFor();
+  await input.evaluate(el=>{el.scrollTop=480;});
+  await page.waitForTimeout(1100);
+  const snapshot=JSON.parse(await read(join(profile,"catalog.json")));
+  assert.ok(snapshot.tabs[0].source_scroll>=470);
+  await rename(b,b+".moved");
+},{prepare:dir=>setup(dir,[{text:long,pinned:true},{text:"移走",pinned:true}]),afterRestart:async page=>{
+  const input=page.locator(source);
+  await input.waitFor();
+  await page.waitForTimeout(500);
+  assert.ok(await input.evaluate(el=>el.scrollTop>=470));
+  assert.equal(await page.locator(".docTab.pinned").count(),1);
+  await menu(page,"最近打开");
+  const missing=page.locator(".recentRow").filter({hasText:"乙.markdown"});
+  await missing.getByText("移除").click();
+  await missing.waitFor({state:"detached"});
+  assert.equal(await read(b+".moved"),"移走");
+  console.log("E04 missing tab skipped, pinned source position and remove recent OK");
+}});

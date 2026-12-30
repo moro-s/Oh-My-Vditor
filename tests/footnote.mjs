@@ -19,6 +19,8 @@ await runDesktop(async (page, context) => {
   for (const [mode, sample] of cases) {
     for (const insert of ["", "新"]) {
       await page.route("**/demo.md", route => route.fulfill({ body: sample, contentType: "text/plain" }), { times: 1 });
+      // Let the previous mode's debounced tab metadata finish before unloading.
+      await page.waitForTimeout(300);
       await page.reload();
       await page.getByText("无待保存修改").waitFor();
       await page.locator(`[data-view=${mode}]`).click();

@@ -128,3 +128,50 @@ test("S04/S05 first save, cancel, failed save-as, export and binding changes",as
     {handle:"甲.md",text:"第一版"},{handle:"乙.md",text:"第三版"}]);
   assert.equal(n.saved,"第三版");
 });
+test("S07/R05: a delayed real persistence acknowledgement preserves edits and queues save-as",async t=>{
+  const writes=[],drafts=new Map();
+  const started=Promise.withResolvers(), resume=Promise.withResolvers();
+  const picking=Promise.withResolvers(), picked=Promise.withResolvers();
+  globalThis.window={__TAURI__:{core:{async invoke(cmd,args){
+    if(cmd==="checkpoint") {
+      drafts.set(args.key,args.text);
+      return 1;
+    }
+    if(cmd==="discard_draft") drafts.delete(args.key);
+    if(cmd==="save_document"){
+      writes.push(args);
+      started.resolve();
+      await resume.promise;
+    }
+    if(cmd==="save_copy") {
+      picking.resolve(args);
+      await picked.promise;
+      return {handle:"乙",key:"乙",name:"乙",text:args.text};
+    }
+  }}}};
+  const {persistence}=await import("../web/persistence.ts?inflight");
+  const n={name:"甲",key:"甲",handle:"甲",draftKey:"id",saved:"原稿",draft:{text:"第一版"},revision:1,epoch:0};
+  const channel=persistence(n,()=>2000,()=>false,()=>{});
+  t.after(()=>{channel.cancel();delete globalThis.window;});
+  const save=channel.flush();
+  await started.promise;
+  n.draft.text="第二版";
+  n.revision++;
+  const copying=channel.flush("saveAs");
+  assert.equal(n.writing,true);
+  assert.equal(drafts.get("id"),"第一版");
+  resume.resolve();
+  assert.equal(await save,false);
+  assert.equal((await picking.promise).text,"第二版");
+  assert.equal(drafts.get("id"),"第二版");
+  n.draft.text="第三版";
+  n.revision++;
+  picked.resolve();
+  await copying;
+  assert.equal(n.saved,"第二版");
+  assert.equal(n.draft.text,"第三版");
+  assert.equal(drafts.get(n.draftKey),"第三版");
+  await channel.flush("save");
+  assert.deepEqual(writes,[{handle:"甲",text:"第一版"},{handle:"乙",text:"第三版"}]);
+  assert.equal(drafts.size,0);
+});

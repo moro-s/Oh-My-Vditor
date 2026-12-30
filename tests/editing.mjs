@@ -8,7 +8,7 @@ let a,b;
 const demo=await readFile("samples/demo.md","utf8");
 const link="_resources/0123456789abcdef0123456789abcdef.png";
 const body=demo+"\n![同名图]("+link+")\n\n<script>document.title='unsafe'</script>\n\n![禁止远程](https://invalid.example/image.png)\n";
-const next=body.replace("mc^2","mc^3").replace("重开","再打开");
+const next=body.replace("待验证","已通过").replace("mc^2","mc^3").replace("重开","再打开");
 const additions=["## 标题","[链接](./示例.md)","- 列表","- [ ] 任务","> 引用","```js\nlet x = 1;\n```"].join("\n\n");
 const source="#editor textarea.vditor-sv";
 async function images(page,expected) {
@@ -66,6 +66,7 @@ await runDesktop(async (page,context)=>{
     const preview=page.locator("#editor .vditor-preview");
     await preview.locator(".katex").first().waitFor();
     await preview.locator("g.node").last().waitFor();
+    assert.match(await preview.locator("table").first().innerText(),/已通过/);
     assert.equal(await preview.locator(".katex").first().textContent(),"E=mc3");
     assert.equal(await preview.locator("g.node").last().textContent(),"再打开");
     assert.equal(await page.locator(source).inputValue(),next+"\n"+additions);
@@ -73,6 +74,18 @@ await runDesktop(async (page,context)=>{
     await page.locator("#tabs").getByText("保存与恢复",{exact:true}).click();
     assert.equal(await page.locator(".savePrefs select").first().inputValue(),"5");
     assert.equal(await page.locator(".savePrefs select").last().inputValue(),"sv");
+    await page.locator(".preferences").getByText("完成").click();
+    const input=page.locator(source);
+    await input.fill(next+"\n"+additions+"\n再编辑");
+    await page.waitForTimeout(2900);
+    assert.equal(await readFile(a,"utf8"),next+"\n"+additions);
+    await page.waitForFunction(()=>document.querySelector("#state").innerText==="已保存");
+    assert.equal(await readFile(a,"utf8"),next+"\n"+additions+"\n再编辑");
+    await page.keyboard.press("Control+n");
+    await page.locator("#dialog input").fill("新建测试");
+    await page.locator("#dialog").getByText("确定").click();
+    await input.waitFor();
+    assert.equal(await input.inputValue(),"");
     console.log("E05/W02 persisted options, offline formula and diagram reopen OK");
   },
 });

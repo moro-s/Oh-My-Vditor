@@ -606,6 +606,35 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), "12");
     }
     #[test]
+    fn interrupted_private_write_keeps_last_confirmed_draft() {
+        struct Interrupted;
+        impl Serialize for Interrupted {
+            fn serialize<S: serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error> {
+                use serde::ser::SerializeSeq;
+                let mut seq = serializer.serialize_seq(None)?;
+                seq.serialize_element("未完成")?;
+                Err(serde::ser::Error::custom("写入中断"))
+            }
+        }
+        let (dir, mut v, path, d) = setup();
+        let key = token();
+        v.save(&d.handle, "第一版").unwrap();
+        v.checkpoint(&key, Some(d.key.clone()), d.name, "第二版", "第一版", false)
+            .unwrap();
+        assert!(v.put("draft", &key, &Interrupted).is_err());
+        v.clear_history(&d.key).unwrap();
+        v.forget(&d.key).unwrap();
+        drop(v);
+        let v = Vault::new(dir.path().join("data")).unwrap();
+        let lib = v.library().unwrap();
+        assert_eq!(lib.drafts.len(), 1);
+        assert_eq!(lib.drafts[0].text, "第二版");
+        assert_eq!(fs::read_to_string(path).unwrap(), "第一版");
+    }
+    #[test]
     fn damaged_draft_and_failed_backup() {
         let (_dir, mut v, path, d) = setup();
         for s in ["第一版", "第二版"] {
