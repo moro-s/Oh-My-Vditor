@@ -1,6 +1,30 @@
 import { runDesktop } from "./desktop.mjs";
 import assert from "node:assert/strict";
 
+// The sidebar is capped at 29vw. Check both the stored drag result and
+// the effective width, even when the host window starts below 1000 CSS px.
+async function checkSidebar(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    for (const width of [null, 760, 1100]) {
+      if (width) await session.send("Emulation.setDeviceMetricsOverride", {
+        width, height: 820, deviceScaleFactor: 1, mobile: false,
+      });
+      const [viewport, preferred, actual] = await page.evaluate(() => [
+        innerWidth, parseFloat(document.body.style.getPropertyValue("--l")),
+        document.querySelector("#left").getBoundingClientRect().width,
+      ]);
+      console.log("Sidebar viewport, preference, rendered:", viewport, preferred, actual);
+      // 286 px default + 18 px drag, allowing for fractional display scaling.
+      assert.ok(Math.abs(preferred - 304) <= 1);
+      assert.ok(Math.abs(actual - Math.min(preferred, viewport * 0.29)) < 1);
+    }
+  } finally {
+    await session.send("Emulation.clearDeviceMetricsOverride");
+    await session.detach();
+  }
+}
+
 await runDesktop(async page => {
   const ui = selector => page.locator(selector);
   const click = selector => ui(selector).click();
@@ -30,7 +54,7 @@ await runDesktop(async page => {
   await page.mouse.down();
   await page.mouse.move(grip.x - 15, grip.y + 130);
   await page.mouse.up();
-  assert.ok((await ui("#left").boundingBox()).width > 286);
+  await checkSidebar(page);
   await press("F8");
   assert.equal(await ui("aside:visible").count(), 0);
   await press("F8");
@@ -144,7 +168,7 @@ await runDesktop(async page => {
     assert.match(await draft.inputValue(),/测试段落/);
     await page.getByText("稍后处理",{exact:true}).click();
     assert.equal(await page.locator("body.swapped.light").count(), 1);
-    assert.ok((await page.locator("#left").boundingBox()).width > 286);
+    await checkSidebar(page);
     await page.keyboard.press("Control+Alt+k");
     assert.equal(await page.locator("#search:focus").count(), 1);
     assert.deepEqual(await page.locator(".tabTitle").allTextContents(), ["会议记录.md"]);
