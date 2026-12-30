@@ -67,18 +67,24 @@ export function useAttachments(host:Ref<HTMLElement|undefined>,n:Note){
   function request<T>(action:string,args:Record<string,unknown>,epoch=n.scope,node=n.node){
     return invoke<T>("attachment",{epoch,node,request:{action,...args}});
   }
+  let loadTargets:(()=>Promise<void>)|undefined;
   watch(()=>[n.ready,n.scope,n.draft.source,n.mode] as const,([ready,scope,text],_,cleanup)=>{
     if(!ready || !scope || !host.value)return;
-    let live=true;
-    const timer=setTimeout(async()=>{
+    let live=true, pending:Promise<void>|undefined;
+    async function refresh(){
       try{
         const data=await request<Resources>("resources",{text});
         if(!live || disposed || scope!==w.book || !host.value)return;
         setPreviews(host.value,data.images);
         warnings.value=data.warnings;targets.value=data.targets;
-      }catch(e){if(live)warnings.value=[String(e)];}
-    },150);
-    cleanup(()=>{live=false;clearTimeout(timer);});
+      }catch(e){if(live){warnings.value=[String(e)];targets.value=[];}}
+    }
+    // Preview HTML can appear before the debounced Markdown targets arrive.
+    // An early click starts or joins the same request for this source revision.
+    const load=()=>pending??=refresh();
+    loadTargets=load;
+    const timer=setTimeout(load,150);
+    cleanup(()=>{live=false;clearTimeout(timer);loadTargets=undefined;});
   },{immediate:true,flush:"post"});
   async function follow(href:string){
     if(w.active!==n || w.busy || !n.node)return;
@@ -96,12 +102,17 @@ export function useAttachments(host:Ref<HTMLElement|undefined>,n:Note){
       }
     }catch(e){if(epoch===w.book)w.notice=String(e);}
   }
-  function click(e:MouseEvent){
+  async function click(e:MouseEvent){
     const link=(e.target as Element)?.closest("a");
     if(!link || !n.node)return;
     e.preventDefault();e.stopImmediatePropagation();
-    const href=link.getAttribute("href")||"";
-    void follow(targets.value.find(t=>renderedLink(t)===href) ?? href);
+    const href=link.getAttribute("href")||"",load=loadTargets;
+    if(!load || w.active!==n || w.busy)return;
+    await load();
+    if(disposed || load!==loadTargets || w.active!==n || n.scope!==w.book)return;
+    const target=targets.value.find(t=>t===href || renderedLink(t)===href);
+    if(!target){w.notice="链接已变化，请保存后重新打开";return;}
+    await follow(target);
   }
   function cancel(){version++;}
   async function transfer(el:HTMLElement,items:Task[]){

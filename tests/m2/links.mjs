@@ -1,5 +1,6 @@
 import {runDesktop} from "../desktop.mjs";
 import {writable} from "./writable.mjs";
+import {pick,select} from "./stage24.mjs";
 import {manifest} from "./fixtures.mjs";
 import {readFile,writeFile,stat,mkdir} from "node:fs/promises";
 import {join} from "node:path";
@@ -105,3 +106,40 @@ await runDesktop(async p=>{
   assert.equal(await p.locator("#editor .noteLinks p").count(),2);
   console.log("A06 library remote image, script, SVG and protocol stayed inert");
 },{prepare,blockedImage});
+
+const file=join(a,"首页.md");
+const raw="[跳到结论](#结论)\n\n[重复标题](#同名)\n\n## 同名\n\n前半段\n\n## 结论\n\n正文\n\n## 同名\n";
+await writeFile(file,raw);
+const before=await stat(file);
+await runDesktop(async p=>{
+  // Delay only the real targets reply. A preview can paint its encoded href first.
+  await p.evaluate(()=>{
+    const core=window.__TAURI__.core;
+    const gate=new Promise(resolve=>{window.releaseTargets=resolve;});
+    window.__TAURI__.core={...core,invoke:async(cmd,args,...rest)=>{
+      const data=await core.invoke(cmd,args,...rest);
+      if(cmd==="attachment" && args.request.action==="resources")
+        await gate;
+      return data;
+    }};
+  });
+  await pick(p);await select(p,"首页.md");
+  await p.locator("#editor [data-view=sv]").click();
+  const selected=()=>p.waitForFunction(()=>{const el=document.querySelector("#editor textarea.vditor-sv");return el?.value.slice(el.selectionStart,el.selectionEnd)==="## 结论"});
+  await p.locator("#editor .vditor-preview a").getByText("跳到结论").click();
+  await p.evaluate(()=>window.releaseTargets());
+  await selected();
+  console.log("preview -> same note, unique heading selected");
+  await p.locator("#editor textarea.vditor-sv").evaluate(el=>el.setSelectionRange(0,0));
+  await p.locator("#editor .noteLinks summary").click();
+  await p.locator("#editor .noteLinks button").getByText("#结论").click();
+  await selected();
+  console.log("links -> same note, unique heading selected");
+  await p.locator("#editor .noteLinks button").getByText("#同名").click();
+  await p.getByText(/目标标题重名/).first().waitFor();
+  assert.equal(await p.locator(".tabTitle").getByText(/首页/).count(),1);
+  assert.equal(await readFile(file,"utf8"),raw);
+  assert.equal((await stat(file)).mtimeMs,before.mtimeMs);
+  await verify();
+  console.log("duplicate heading rejected; one tab; unchanged bytes and mtime");
+},{prepare});
