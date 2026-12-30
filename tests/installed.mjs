@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { join } from "node:path";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, readdir } from "node:fs/promises";
 import { prepareSession } from "./session.mjs";
 const [phase,root,app,dir]=process.argv.slice(2);
 assert.ok(["seed","upgrade","restore"].includes(phase));
@@ -27,7 +27,10 @@ if(phase==="restore") {
   const port=server.address().port;
   server.close();
   const before=await stat(join(dir,"catalog.json"),{bigint:true});
-  const child=spawn(app,[],{stdio:"inherit",env:{...process.env,
+  // Pass only the Windows user environment needed by the installed app.
+  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
+    /^(SystemRoot|SystemDrive|windir|USERPROFILE|USERDOMAIN|USERNAME|LOCALAPPDATA|APPDATA|ProgramData|ProgramFiles.*|CommonProgramFiles.*|ALLUSERSPROFILE|PUBLIC|Path|PATHEXT|ComSpec|TEMP|TMP|HOMEDRIVE|HOMEPATH|OS|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS)$/i.test(key)));
+  const child=spawn(app,[],{cwd:root,stdio:"inherit",env:{...env,
     WEBVIEW2_USER_DATA_FOLDER:join(root,"WebView2"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port+" --disable-gpu --proxy-server=http://127.0.0.1:9 --disable-background-networking"}});
   let browser;
@@ -42,13 +45,15 @@ if(phase==="restore") {
         if(i===70||i===71) console.log("WebView connection",host,e.cause?.code);
         return [];
       });
-      if(i===70) {
+      if(i===70||i===300) {
         const after=await stat(join(dir,"catalog.json"),{bigint:true});
-        console.log("Startup catalog refreshed",before.ino!==after.ino);
+        console.log("Startup catalog refreshed",before.ino!==after.ino,
+          "profile present",!!(await readdir(join(root,"WebView2")).catch(()=>[])).length,
+          "session started",(await readdir(dir)).includes("session.lock"));
         console.log("WebView targets",targets.map(t=>[t.type,t.url?.slice(0,60)]));
         console.log(execFileSync("powershell.exe",["-NoProfile","-Command",
           "Get-CimInstance Win32_Process -Filter 'Name = \"msedgewebview2.exe\"' | Where-Object ParentProcessId -eq "+child.pid+
-          " | ForEach-Object {Write-Output ('Test runtime received isolation argument: '+$_.CommandLine.Contains('--proxy-server=http://127.0.0.1:9')+' and CDP argument: '+$_.CommandLine.Contains('--remote-debugging-port="+port+"'))}; exit 0"
+          " | ForEach-Object {Write-Output ('Test runtime received isolation argument: '+$_.CommandLine.Contains('--proxy-server=http://127.0.0.1:9')+' and CDP argument: '+$_.CommandLine.Contains('--remote-debugging-port="+port+"')); Write-Output ('WebView argument names: '+(([regex]::Matches($_.CommandLine,'(?:^| )--[a-z0-9-]+').Value) -join ','))}; exit 0"
         ],{encoding:"utf8",windowsHide:true}));
       }
       if(targets.some(t=>t.url.includes("tauri.localhost"))) {ready=true;break;}
