@@ -32,6 +32,7 @@ await runDesktop(async page=>{
   await input.waitFor();
   await menu(page,"最近打开");
   await page.locator(".recentRow").filter({hasText:"甲.md"}).locator("button").first().click();
+  await page.locator("#files").waitFor({state:"hidden"});
   assert.equal(await page.locator(".docTab").count(),2);
   await writeFile(a,"外部甲");
   assert.equal(await input.inputValue(),"甲");

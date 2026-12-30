@@ -6,6 +6,9 @@ import { unpack } from "./markdown.js";
 import type { Mode, Snapshot, mountEditor } from "./editor";
 
 export interface FileData {
+  node?: string;
+  locate?: {offset:number; length:number};
+  relative?: string;
   key?: string;
   handle?: string;
   name: string;
@@ -77,10 +80,11 @@ export const useWorkspace = defineStore("workspace", () => {
   const prefs = reactive({ ...defaults });
   const keys = reactive({ ...defaultKeys });
   const notice = ref("");
-  const options = reactive({ auto:true, delay:2, restore:true, mode:"ir" as Mode });
+  const options = reactive({ restoreWorkspace:false, auto:true, delay:2, restore:true, mode:"ir" as Mode });
   const prefKey = "workspace.preferences.v1";
   try {
     const data = JSON.parse(localStorage.getItem(prefKey) || "{}");
+    if (typeof data.options?.restoreWorkspace==="boolean") options.restoreWorkspace=data.options.restoreWorkspace;
     if (typeof data.options?.auto==="boolean") options.auto=data.options.auto;
     if (typeof data.options?.restore==="boolean") options.restore=data.options.restore;
     if ([1,2,5,10,30].includes(data.options?.delay)) options.delay=data.options.delay;
@@ -103,6 +107,8 @@ export const useWorkspace = defineStore("workspace", () => {
   const query = ref("");
   const tag = ref("");
   const notes = ref<Note[]>([]);
+  const book = ref("");
+  let nextId = 0;
   const live = computed(() => notes.value.filter(n => !n.deleted));
   const tabs = ref<number[]>([]);
   const opened = computed(() => tabs.value.map(id => notes.value.find(n => n.id === id)!)
@@ -119,6 +125,7 @@ export const useWorkspace = defineStore("workspace", () => {
   const channels = markRaw(new Map<number, ReturnType<typeof persistence>>());
   function channel(n:Note) { return channels.get(n.id)!; }
   function update(n:Note, draft:Snapshot) {
+    if (n.node) return;
     const changed=n.draft.text!==draft.text;
     n.draft=draft;
     if (!changed) return;
@@ -126,7 +133,7 @@ export const useWorkspace = defineStore("workspace", () => {
     channel(n).changed();
   }
   function leave(n=active.value) {
-    if (!n || busy.value || session(n)?.editor.composing) return;
+    if (!n || n.node || busy.value || session(n)?.editor.composing) return;
     session(n)?.editor.refresh();
     if (dirty(n) || n.checkpoint!==undefined) void channel(n).flush();
   }
@@ -134,8 +141,8 @@ export const useWorkspace = defineStore("workspace", () => {
     for (const n of notes.value) if (dirty(n)) channel(n).changed();
   });
   function select(n: Note) {
-    if (busy.value || session()?.editor.composing || n.deleted) return;
-    if (current.value!==n.id) leave();
+    if ((busy.value && !n.node) || session()?.editor.composing || n.deleted) return;
+    if (current.value!==n.id) {leave(); headings.value=[];position.value=progress.value=0;}
     n.retained=false;
     if (!tabs.value.includes(n.id)) tabs.value.push(n.id);
     current.value = n.id;
@@ -150,15 +157,15 @@ export const useWorkspace = defineStore("workspace", () => {
       return existing;
     }
     const { text } = file;
-    const id = notes.value.length + 1;
+    const id = ++nextId;
     notes.value.push({ ...file, id, folder, key:file.key || crypto.randomUUID(), draftKey:crypto.randomUUID(), conflict:false, revision:0, epoch:0,
       writing:false, recovered:false, failure:"", stamp:0, scroll:initial?.scroll??0, sourceScroll:initial?.source_scroll??0,
       tags: [], star: false, pinned: initial?.pinned??false, deleted: false,
       saved: text, draft: { source: unpack(text).source, text, review: false }, ready: false,
       mode: initial?.mode??options.mode, opened: new Date().toLocaleString("sv-SE").slice(0, 16) });
-    query.value = tag.value = "";
+    if (!file.node) query.value = tag.value = "";
     const n=notes.value.at(-1)!;
-    channels.set(id,persistence(n,()=>options.auto ? options.delay*1000 : 0,
+    if (!file.node) channels.set(id,persistence(n,()=>options.auto ? options.delay*1000 : 0,
       ()=>!!session(n)?.editor.composing, msg=>notice.value=msg));
     select(n);
     return n;
@@ -166,8 +173,59 @@ export const useWorkspace = defineStore("workspace", () => {
   const closing=ref<Note[]>([]);
   const quitting=ref(false);
   const closeError=ref("");
+  // Park single-file buffers separately. A library node never has a save
+  // channel, an M1 file handle, or a path that can be submitted for writing.
+  let parked: {notes:Note[]; tabs:number[]; current:number; query:string; tag:string}|undefined;
+  function enterBook(epoch:string) {
+    parked ??= {notes:notes.value,tabs:tabs.value,current:current.value,query:query.value,tag:tag.value};
+    book.value=epoch;
+    notes.value=[]; tabs.value=[]; current.value=0;
+    query.value=tag.value="";
+    headings.value=[]; position.value=progress.value=0;
+  }
+  function resumeSession(){
+    if(!parked) return;
+    book.value="";
+    notes.value=parked.notes; tabs.value=parked.tabs; current.value=parked.current;
+    query.value=parked.query; tag.value=parked.tag;
+    headings.value=[]; position.value=progress.value=0;
+    parked=undefined;
+  }
+  const switching=ref(false);
+  let decision: ((ok:boolean)=>void)|undefined;
+  async function prepareSwitch(){
+    if(busy.value || session()?.editor.composing) return false;
+    busy.value=true;
+    closeError.value="";
+    if(book.value) return true;
+    for(const item of notes.value) session(item)?.editor.refresh();
+    await Promise.all(notes.value.map(item=>channel(item).flush()));
+    const pending=notes.value.filter(n=>!(n.retained && n.checkpoint===n.draft.text && !n.failure)
+      && (dirty(n)||n.failure||n.recovered));
+    if(!pending.length) return true;
+    switching.value=true;
+    quitting.value=false;
+    closing.value=pending;
+    return new Promise<boolean>(resolve=>{decision=resolve;});
+  }
+  function endSwitch(ok:boolean){
+    closing.value=[];
+    switching.value=false;
+    busy.value=ok;
+    decision?.(ok);
+    decision=undefined;
+  }
+  async function rememberBook() {
+    await invoke("remember_library",{epoch:book.value,tabs:opened.value.map(n=>({
+      id:n.node,mode:n.mode,scroll:n.scroll,source_scroll:n.sourceScroll,pinned:n.pinned,active:n.id===current.value,
+    }))});
+  }
   async function remember() {
     if (!desktop) return;
+    if(book.value){
+      try {await rememberBook();} catch(e){notice.value="工作区标签页记录失败 · "+String(e);}
+      return;
+    }
     const tabs=options.restore ? opened.value.filter(n=>n.handle).map(n=>({
       key:n.key,mode:n.mode,scroll:n.scroll,source_scroll:n.sourceScroll,pinned:n.pinned,active:n.id===current.value,
     })) : [];
@@ -175,6 +233,7 @@ export const useWorkspace = defineStore("workspace", () => {
     catch(e){notice.value="标签页记录失败 · "+String(e);}
   }
   async function finishClose() {
+    if(switching.value) return endSwitch(true);
     if (quitting.value && desktop) {
       await remember();
       await desktop.window.getCurrentWindow().destroy();
@@ -186,6 +245,7 @@ export const useWorkspace = defineStore("workspace", () => {
     }
   }
   function cancelClose() {
+    if(switching.value) return endSwitch(false);
     closing.value=[];
     quitting.value=busy.value=false;
   }
@@ -194,6 +254,14 @@ export const useWorkspace = defineStore("workspace", () => {
     busy.value=true;
     quitting.value=!n;
     closeError.value="";
+    if(book.value){
+      if(n){
+        detach(n);
+        notes.value=notes.value.filter(item=>item.id!==n.id);
+      }
+      await finishClose();
+      return;
+    }
     const group=n?[n]:notes.value;
     for (const item of group) session(item)?.editor.refresh();
     await Promise.all(group.map(item=>channel(item).flush()));
@@ -242,7 +310,7 @@ export const useWorkspace = defineStore("workspace", () => {
     editor.switchMode(next);
     n.mode = next;
   }
-  return { options, channel, update, leave, closing, quitting, closeError, finishClose, cancelClose, library, catalog,
+  return { book, switching, enterBook, resumeSession, prepareSwitch, rememberBook, options, channel, update, leave, closing, quitting, closeError, finishClose, cancelClose, library, catalog,
     reopen, start, remember, prefs, keys, focus, folders, collapsed, query, tag, notes, live, tabs, opened, current, active,
     sessions, session, headings, position, progress, notice, busy, select, add, close, detach, mode };
 });

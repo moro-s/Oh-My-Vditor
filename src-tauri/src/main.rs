@@ -3,6 +3,8 @@ use std::{io::Write, path::Path, sync::Mutex};
 use tauri::{Manager, State};
 use vault::{Document, Library, Snapshot, Tab, Vault};
 mod images;
+mod library;
+mod names;
 mod storage;
 mod vault;
 
@@ -148,6 +150,7 @@ fn main() {
                 Some(id) => std::env::temp_dir().join(format!("omv-test-{id}")),
                 None => dir,
             };
+            app.manage(library::Books::new(dir.clone()));
             app.manage(Mutex::new(Vault::new(dir).map_err(std::io::Error::other)?));
             Ok(())
         })
@@ -165,7 +168,17 @@ fn main() {
             checkpoint,
             discard_draft,
             history,
-            clear_history
+            clear_history,
+            library::begin_workspace_session,
+            library::workspaces,
+            library::choose_library,
+            library::manage_library,
+            library::scan_library,
+            library::cancel_scan,
+            library::open_node,
+            library::search_library,
+            library::remember_library,
+            library::close_library
         ])
         .run(tauri::generate_context!())
         .expect("启动失败");

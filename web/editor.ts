@@ -44,7 +44,13 @@ function value(editor: Editor) {
 }
 
 export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
-  images: Record<string, string>, initial: Snapshot, mode: Mode, update: (s: Snapshot) => void) {
+  images: Record<string, string>, initial: Snapshot, mode: Mode, update: (s: Snapshot) => void, readOnly=false) {
+  function protect() {
+    if(!readOnly) return;
+    root.querySelectorAll<HTMLElement>('[contenteditable="true"]').forEach(el=>el.contentEditable="false");
+    root.querySelectorAll("textarea").forEach(el=>el.readOnly=true);
+    root.querySelectorAll("input").forEach(el=>el.disabled=true);
+  }
   const original = unpack(text);
   let { source, review } = initial;
   let baseline: string | undefined;
@@ -55,6 +61,7 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
 
   function refresh() {
     if (disposed || composing || baseline === undefined) return;
+    if(readOnly) {update(initial);return;}
     const next = project(source, baseline, value(editor));
     const ambiguous = mixed(original) && original.source.split("\n").length !== next.source.split("\n").length;
     update({ source: next.source, review: review || next.review || ambiguous, text: encode(original, next.source) });
@@ -76,7 +83,8 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
       for (const item of Array.from(bar.children)) {
         if (!item.querySelector("[data-type=edit-mode]")) tools.append(item);
       }
-      installSourceHistory(editor,tools,refresh);
+      if(!readOnly) installSourceHistory(editor,tools,refresh);
+      protect();
       editor.clearStack();
       cancelPendingHistory(editor);
       baseline = value(editor);
@@ -85,6 +93,16 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
   });
   const events = new AbortController();
   const { signal } = events;
+  if(readOnly){
+    for(const event of ["beforeinput","cut","paste","drop","dragover"]) root.addEventListener(event,e=>{
+      e.preventDefault();e.stopImmediatePropagation();
+    },{capture:true,signal});
+    root.addEventListener("keydown",e=>{
+      if(e.ctrlKey && ["a","c"].includes(e.key.toLowerCase())) return;
+      if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageDown","PageUp","Home","End","Tab"].includes(e.key)) return;
+      e.preventDefault();e.stopImmediatePropagation();
+    },{capture:true,signal});
+  }
   tools.addEventListener("click", event => {
     if (!(event.target instanceof Element) || !event.target.closest("[data-type=undo],[data-type=redo]")) return;
     const mode = editor.getCurrentMode();
@@ -124,13 +142,14 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
     },
     switchMode(next: Mode) {
       if (!this.ready || next === editor.getCurrentMode()) return;
-      const current = project(source, baseline!, value(editor));
+      const current = readOnly ? initial : project(source, baseline!, value(editor));
       source = current.source;
       review ||= current.review;
       baseline = undefined;
       range = undefined;
       root.querySelector<HTMLButtonElement>('.vditor-toolbar button[data-mode="' + next + '"]')!.click();
       editor.setValue(source, true);
+      protect();
       cancelPendingHistory(editor);
       baseline = value(editor);
       refresh();

@@ -56,6 +56,9 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
     if (n.checkpoint===text) return;
     n.stamp=await invoke<number>("checkpoint",{key:n.draftKey,document:n.key,name:n.name,text,base:n.saved,review});
     n.checkpoint=text;
+    // For unbound notes the only background write is the recovery draft.
+    // Never clear a bound document’s disk failure on a draft acknowledgement.
+    if(!n.handle && !n.conflict) n.failure="";
   }
   async function perform(kind:Operation) {
     if (kind==="discard") {

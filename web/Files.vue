@@ -43,7 +43,7 @@ async function resolve(n:Note, action:"save"|"saveAs"|"discard"|"checkpoint") {
     w.closeError="";
     if(w.closing.length===1) await w.finishClose();
     else {
-      if(!w.quitting) w.detach(n);
+      if(!w.quitting && !w.switching) w.detach(n);
       w.closing=w.closing.filter(item=>item!==n);
     }
   } finally {processing.value=false;}
@@ -175,7 +175,7 @@ defineExpose({show});
 <template>
   <Find ref="find"/>
   <dialog ref="closeDialog" id="pending" aria-label="未保存的修改" @cancel.prevent="closeCancelled">
-    <div class="caption">{{ w.quitting?'退出前处理未保存的修改':'关闭前处理未保存的修改' }}</div>
+    <div class="caption">{{ w.switching?'切换工作区前处理未保存的修改':w.quitting?'退出前处理未保存的修改':'关闭前处理未保存的修改' }}</div>
     <div class="fileBody">
       <div v-for="n in w.closing" :key="n.id" class="pendingRow">
         <strong>{{ n.name }}</strong>

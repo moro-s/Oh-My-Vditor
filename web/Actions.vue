@@ -7,6 +7,8 @@ import Preferences from "./Preferences.vue";
 import { desktop, dirty, shortcuts, useWorkspace, type Action, type FileData, type Note } from "./workspace";
 
 const emit=defineEmits<{files:[kind:string]}>();
+import { useBooks, readOnly } from "./books";
+const books=useBooks();
 const w = useWorkspace();
 const menu = ref<InstanceType<typeof Menu>>();
 const settings = ref("");
@@ -37,6 +39,10 @@ function compare() {
 }
 async function file(action: "open" | "save" | "saveAs" | "export", n = w.active) {
   if (!desktop || w.busy || w.session()?.editor.composing) return;
+  if(w.book){
+    if(action!=="open"){w.notice=readOnly;return;}
+    if(!window.confirm("关闭当前笔记库并返回本次会话打开文件？") || !await books.run("close")) return;
+  }
   w.busy = true;
   try {
     if (action === "open") {
@@ -116,6 +122,7 @@ function restore(n: Note) {
 }
 function preferences(page = "外观与编辑") { settings.value = page; }
 function run(action: Action) {
+  if(w.book && ["save","saveAs","note","folder","replace"].includes(action)){w.notice=readOnly;return;}
   switch (action) {
     case "open": case "save": case "saveAs": return file(action);
     case "find": case "replace": return emit("files",action==="find"?"查找":"替换");
@@ -186,6 +193,23 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
       { label: "关闭标签", run: n.pinned ? undefined : () => w.close(n) },
     ] : [],
   };
+  const openBook:Item={label:"打开笔记库",icon:FolderOpen,run:()=>books.run("choose")};
+  const settingsItem:Item={label:"工作区设置",run:()=>preferences("工作区")};
+  const newSpace:Item={label:"新建工作区",icon:FolderPlus,run:()=>preferences("新建工作区")};
+  const workspaces:Item[]=[openBook,newSpace,settingsItem];
+  if(books.list.length) workspaces.push({label:"最近工作区",children:books.list.map(item=>({
+    label:item.name+" · "+item.path,run:()=>books.run("switch",item.key),
+  }))});
+  if(w.book){
+    workspaces.push({label:"重新扫描",run:()=>books.run("refresh")},{label:"关闭笔记库",run:()=>books.run("close")});
+    menus.文件=[command("open", FolderOpen),...workspaces,comparison,{label:"退出",run:()=>w.close()}];
+    menus.编辑=[command("find"),{label:"替换",key:"只读"}];
+    menus.笔记=[...["新建笔记","新建文件夹","更名","移动到文件夹","删除"].map(label=>({label,key:"笔记库只读"})),comparison];
+    menus.space=workspaces;
+  }else{
+    menus.space=[...workspaces,command("open",FolderOpen),recent];
+    menus.文件.splice(1,0,openBook,newSpace);
+  }
   menu.value?.show(event, menus[kind]);
 }
 defineExpose({ show, compare, create, edit, run, preferences });

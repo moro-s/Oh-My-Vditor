@@ -1,0 +1,195 @@
+import { computed, reactive, ref, shallowRef, watch } from "vue";
+import { defineStore } from "pinia";
+import { desktop, invoke } from "./persistence";
+import { useWorkspace } from "./workspace";
+import type { Mode } from "./editor";
+
+export type Workspace = { key:string; name:string; path:string };
+type List = { entries:Workspace[]; last?:string };
+export type Node = { id:string; path:string; directory:boolean; readonly:boolean };
+type Page = { id:string; active:boolean; pinned:boolean; scroll:number; source_scroll:number; mode:Mode };
+type Tree = { epoch:string; nodes:Node[]; warnings:string[]; tabs:Page[] };
+type Hit = { id:string; body:boolean; offset:number; snippet:string };
+export type Operation = "choose"|"create"|"switch"|"rename"|"remove"|"refresh"|"close";
+export const readOnly = "笔记库当前只读，编辑和文件操作将在后续阶段开放";
+
+export const useBooks = defineStore("books",()=>{
+  const w=useWorkspace();
+  const list=ref<Workspace[]>([]);
+  const key=ref("");
+  const current=computed(()=>list.value.find(b=>b.key===key.value));
+  const nodes=shallowRef<Node[]>([]);
+  const byId=computed(()=>new Map(nodes.value.map(n=>[n.id,n])));
+  const expanded=reactive(new Set<string>());
+  const warnings=ref<string[]>([]);
+  const request=ref("");
+  const hits=shallowRef<Hit[]>([]);
+  const searching=ref(false);
+  const searchError=ref("");
+  const problem=ref("");
+  let opening=0;
+
+  async function catalog(){
+    const data=await invoke<List>("workspaces");
+    list.value=data.entries;
+    return data.last;
+  }
+  function reset(){
+    opening++;
+    key.value="";
+    nodes.value=[]; warnings.value=[]; hits.value=[];
+    expanded.clear();
+    w.resumeSession();
+  }
+  function reveal(path:string) {
+    const parts=path.split("/");
+    for(let i=1;i<parts.length;i++) expanded.add(parts.slice(0,i).join("/"));
+  }
+  watch(()=>w.active?.relative,path=>{
+    if(path) reveal(path);
+  });
+  watch(()=>[w.book,w.query] as const,([epoch,query],_,cleanup)=>{
+    hits.value=[];
+    searchError.value="";
+    searching.value=!!(epoch && query);
+    if(!searching.value) return;
+    let live=true;
+    const timeout=setTimeout(async()=>{
+      try {
+        const rows=await invoke<Hit[]>("search_library",{epoch,query});
+        if(live) hits.value=rows;
+      } catch(e){if(live) searchError.value=String(e);}
+      finally {if(live) searching.value=false;}
+    },100);
+    cleanup(()=>{live=false;clearTimeout(timeout);});
+  },{flush:"sync"});
+
+  async function open(id:string,hit?:Hit){
+    if(w.busy || !w.book) return;
+    const seq=++opening, epoch=w.book, query=w.query;
+    const node=byId.value.get(id);
+    if(!node || node.directory) return;
+    try{
+      const text=await invoke<string>("open_node",{epoch,id});
+      if(epoch!==w.book || seq!==opening || w.busy || (hit && query!==w.query)) return;
+      const existing=w.notes.find(n=>n.node===id);
+      if(existing && existing.text!==text){
+        await run("refresh");
+        w.notice="文件内容有变化，已重新读取，请核对命中位置";
+        return;
+      }
+      if(existing) w.select(existing);
+      const n=existing || add(node,text);
+      reveal(node.path);
+      if(hit?.body) {
+        const actual=n.draft.source.slice(hit.offset,hit.offset+query.length);
+        if(actual.toLowerCase()!==query.toLowerCase()){
+          w.notice="命中内容已改变，请重新扫描";
+          return;
+        }
+        n.locate={offset:hit.offset,length:query.length};
+        if(n.mode!=="sv"){
+          if(n.ready) w.mode("sv");
+          else { n.mode="sv"; if(existing) n.epoch++; }
+        }
+        w.notice="已在源码分屏中定位匹配文字";
+      } else w.notice=node.path;
+    }catch(e){if(seq===opening && epoch===w.book) w.notice=String(e);}
+  }
+  function add(node:Node,text:string,tab?:Page){
+    return w.add({name:node.path.split("/").at(-1)!,node:node.id,relative:node.path,text,images:{}},
+      "",tab && {...tab,key:node.id});
+  }
+
+  async function activate(target:string,refresh:boolean){
+    const previous=w.book || null;
+    if(previous) await w.rememberBook();
+    else await w.remember();
+    const query=refresh?w.query:"";
+    request.value=crypto.randomUUID();
+    let tree:Tree;
+    try {
+      tree=await invoke<Tree>("scan_library",{key:target,previous,request:request.value});
+    }finally{request.value="";}
+    opening++;
+    const pages=refresh || w.options.restore ? tree.tabs : [];
+    const loaded=new Map<string,string>();
+    for(const tab of pages){
+      try {loaded.set(tab.id,await invoke<string>("open_node",{epoch:tree.epoch,id:tab.id}));}
+      catch(e){tree.warnings.push(String(e));}
+    }
+    w.enterBook(tree.epoch);
+    nodes.value=tree.nodes;
+    key.value=target;
+    if(!refresh) expanded.clear();
+    warnings.value=tree.warnings;
+    let selected=0;
+    for(const tab of pages) {
+      const text=loaded.get(tab.id), node=byId.value.get(tab.id);
+      if(node && text!==undefined) {
+        const note=add(node,text,tab);
+        if(tab.active) selected=note.id;
+      }
+    }
+    if(selected) w.current=selected;
+    w.query=query;
+    w.notice=tree.warnings.length?"部分项目未加载，请查看左栏明细":"本地笔记库 · 只读";
+    await catalog();
+  }
+  async function run(action:Operation,target=key.value,name?:string){
+    if(w.busy || !desktop) return false;
+    problem.value="";
+    const changing=action!=="rename" && !(action==="remove" && target!==key.value);
+    if(changing) {
+      if(!await w.prepareSwitch()) return false;
+    } else w.busy=true;
+    try {
+      if(action==="choose" || action==="create"){
+        const id=await invoke<string|null>("choose_library",{name:action==="create"?name:null});
+        if(!id) return false;
+        target=id;
+        await catalog();
+      }
+      if(action==="rename" || action==="remove"){
+        const data=await invoke<List>("manage_library",{key:target,name:action==="rename"?name:null});
+        list.value=data.entries;
+        if(action==="remove" && target===key.value) reset();
+        w.notice=action==="rename"?"工作区名称已更新":"已移除工作区，磁盘文件保持不变";
+      }else if(action==="close"){
+        await w.rememberBook();
+        await invoke("close_library",{epoch:w.book});
+        reset();
+        w.notice="已返回本次会话";
+      }else{
+        await activate(target,!!w.book && key.value===target);
+        if(action!=="refresh"){w.prefs.left=true;w.focus=false;}
+      }
+      return true;
+    }catch(e){
+      const reason=String(e);
+      if(action==="refresh" && !reason.includes("取消") && w.book){
+        // Never leave a substituted or inaccessible root visible as current.
+        await invoke("close_library",{epoch:w.book}).catch(()=>invoke("begin_workspace_session"));
+        reset();
+      }
+      problem.value=w.notice=reason;
+      return false;
+    }finally{w.busy=false;}
+  }
+  async function start(){
+    if(!desktop) return;
+    try{
+      await invoke("begin_workspace_session");
+      const last=await catalog();
+      if(last && w.options.restoreWorkspace && !w.library?.drafts.length && !w.library?.warnings.length)
+        await run("switch",last);
+    }catch(e){problem.value=w.notice=String(e);}
+    window.addEventListener("focus",()=>{
+      if(w.book && !w.busy && !document.querySelector("dialog[open]")) void run("refresh");
+    });
+  }
+  function cancel(){
+    if(request.value) void invoke("cancel_scan",{request:request.value}).catch(e=>w.notice=String(e));
+  }
+  return { list,current,key,nodes,byId,hits,expanded,warnings,request,problem,searching,searchError,open,run,start,cancel };
+});

@@ -58,6 +58,16 @@ pub struct Parent {
 
 pub fn guard(path: &Path) -> Result<Parent, String> {
     crate::check_path(path)?;
+    if path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().contains(':'))
+    {
+        return Err("禁止数据流".into());
+    }
+    directory(path.parent().ok_or("无效目录")?)
+}
+
+pub fn directory(path: &Path) -> Result<Parent, String> {
     if !path.is_absolute()
         || !matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
         || path.components().any(|c| {
@@ -68,13 +78,7 @@ pub fn guard(path: &Path) -> Result<Parent, String> {
         return Err("仅支持本机绝对路径，禁止目录跳转或数据流".into());
     }
     let mut dirs = vec![];
-    for parent in path
-        .ancestors()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-    {
+    for parent in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         let file = OpenOptions::new()
             .access_mode(FILE_READ_ATTRIBUTES)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -82,6 +86,9 @@ pub fn guard(path: &Path) -> Result<Parent, String> {
             .open(parent)
             .map_err(|e| format!("无法检查文件目录（{e}）"))?;
         identify(&file)?;
+        if !file.metadata().map_err(|e| e.to_string())?.is_dir() {
+            return Err("目标不是目录".into());
+        }
         dirs.push(file);
     }
     let id = identify(dirs.last().ok_or("无效父目录")?)?;
@@ -89,6 +96,10 @@ pub fn guard(path: &Path) -> Result<Parent, String> {
 }
 
 pub fn read(path: &Path) -> Result<(Id, String), String> {
+    read_checked(path, None)
+}
+
+pub fn read_checked(path: &Path, expected: Option<&Id>) -> Result<(Id, String), String> {
     let mut file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
@@ -96,6 +107,9 @@ pub fn read(path: &Path) -> Result<(Id, String), String> {
         .open(path)
         .map_err(|e| format!("文件不存在、被占用或无权读取（{e}）"))?;
     let id = identify(&file)?;
+    if expected.is_some_and(|v| v != &id) {
+        return Err("文件已替换，请刷新".into());
+    }
     let mut text = String::new();
     file.read_to_string(&mut text)
         .map_err(|e| format!("无法读取 UTF-8 文件（{e}）"))?;

@@ -1,5 +1,6 @@
 //! NTFS experiments only. No IPC or arbitrary paths from the renderer.
 use super::*;
+use crate::names::segment;
 use std::{fs, os::windows::fs::symlink_file, path::PathBuf, process::Command};
 
 #[test]
@@ -140,33 +141,6 @@ fn outside_sentinel_hardlink_symlink_junction_and_loop() {
     }
     assert_eq!(fs::metadata(&marker).unwrap().modified().unwrap(), stamp);
     assert_eq!(fs::read_to_string(marker).unwrap(), "不动");
-}
-
-fn segment(name: &str) -> Result<(), String> {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap()
-        .trim_end()
-        .to_ascii_uppercase();
-    if name.is_empty()
-        || name.ends_with([' ', '.'])
-        || name
-            .chars()
-            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c))
-        || matches!(
-            stem.as_str(),
-            "CON" | "NUL" | "AUX" | "PRN" | "CONIN$" | "CONOUT$"
-        )
-        || ["COM", "LPT"].iter().any(|p| {
-            stem.strip_prefix(p)
-                .is_some_and(|n| n.chars().count() == 1 && "0123456789¹²³".contains(n))
-        })
-        || matches!(name.to_ascii_lowercase().as_str(), ".git" | ".omv")
-    {
-        return Err("不允许的名称".into());
-    }
-    Ok(())
 }
 
 // Only link syntax may traverse parents. Reject encoded structural delimiters.

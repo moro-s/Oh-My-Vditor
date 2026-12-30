@@ -35,6 +35,16 @@ function track() {
     source.scrollTop=resumeSource;
     resumeSource=0;
   }
+  if(note.locate && note.mode==="sv" && source && source.clientHeight) {
+    const {offset,length}=note.locate;
+    note.locate=undefined;
+    resume=resumeSource=0;
+    source.focus({preventScroll:true});
+    source.setSelectionRange(offset,offset+length);
+    const lines=source.value.slice(0,offset).split("\n").length-1;
+    source.scrollTop=lines*parseFloat(getComputedStyle(source).lineHeight)-source.clientHeight/3;
+    el.scrollTop=el.scrollHeight*(lines/source.value.split("\n").length);
+  }
   if(resume>0) {
     if(el.scrollHeight<=el.clientHeight) return;
     el.scrollTop=resume;
@@ -81,7 +91,7 @@ onMounted(() => {
       note.ready = true;
     }
     schedule();
-  });
+  },!!note.node);
   function format(command: string) {
     tools.value?.querySelector<HTMLButtonElement>('[data-type="' + command + '"]')?.click();
   }
@@ -93,7 +103,7 @@ watch(() => props.active, async active => {
   w.session(note)?.editor.restore();
   schedule();
 });
-watch(() => note.mode, schedule);
+watch(() => [note.mode,note.locate], schedule);
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
   observer?.disconnect();
@@ -101,13 +111,15 @@ onBeforeUnmount(() => {
   source?.removeEventListener("scroll",trackSource);
   w.session(note)?.editor.destroy();
   w.sessions.delete(note.id);
+  note.ready=false;
 });
 </script>
 
 <template>
   <section :inert="!note.ready" v-show="active" :id="active ? 'editor' : undefined" class="pane" :class="{ splitview: note.mode === 'sv' }">
     <div class="toolbar">
-      <div class="format" ref="tools"></div>
+      <div class="format" ref="tools" v-show="!note.node"></div>
+      <span v-if="note.node" class="bookPath truncate" :title="note.relative">只读　{{ note.relative }}</span>
       <div class="mode" role="group" aria-label="编辑模式">
         <button v-for="(icon,id) in modes" :key="id" :data-view="id" :aria-pressed="id === note.mode"
           :aria-label="shortcuts[id][0]" :title="[shortcuts[id][0], w.keys[id]].filter(Boolean).join(' · ')"
@@ -118,9 +130,9 @@ onBeforeUnmount(() => {
       <article :class="{ compact: sameTitle }">
         <div class="heading">
           <span v-if="!sameTitle" class="title truncate" :title="note.name">{{ name }}</span>
-          <button class="tool favorite" :class="{on: note.star}" title="收藏笔记" :aria-pressed="note.star"
+          <button v-if="!note.node" class="tool favorite" :class="{on: note.star}" title="收藏笔记" :aria-pressed="note.star"
             @click="note.star = !note.star"><Star class="star"/></button>
-          <button class="tool" title="更多操作" @click="$emit('more', $event)"><Ellipsis/></button>
+          <button v-if="!note.node" class="tool" title="更多操作" @click="$emit('more', $event)"><Ellipsis/></button>
         </div>
         <div class="meta"><Calendar class="date"/><span title="本次打开时间">{{ note.opened }}</span>
           <span v-if="note.tags.length" class="sep"></span>

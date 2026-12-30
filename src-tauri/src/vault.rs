@@ -29,7 +29,7 @@ fn digest(text: &str) -> String {
     use base64::prelude::*;
     BASE64_STANDARD.encode(Sha256::digest(text.as_bytes()))
 }
-fn store(path: &Path, data: &impl Serialize) -> Result<()> {
+pub(crate) fn store(path: &Path, data: &impl Serialize) -> Result<()> {
     let mut tmp =
         tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
     serde_json::to_writer(&mut tmp, data).map_err(|e| e.to_string())?;
@@ -39,7 +39,7 @@ fn store(path: &Path, data: &impl Serialize) -> Result<()> {
     tmp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }
-fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
+pub(crate) fn load<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let data = fs::read(path).map_err(|e| e.to_string())?;
     serde_json::from_slice(&data).map_err(|e| e.to_string())
 }
