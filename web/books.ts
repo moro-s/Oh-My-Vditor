@@ -30,10 +30,10 @@ export const useBooks = defineStore("books",()=>{
   const searching=ref(false);
   const searchError=ref("");
   const problem=ref("");
-  const operation=ref<{kind:Kind;target?:Target}>();
+  const operation=ref<{kind:Kind;target?:Target;destination?:string}>();
   const recovery=ref(0);
-  function edit(kind:Kind,target?:Target){
-    if(w.book && !w.busy && !w.session()?.editor.composing) operation.value={kind,target};
+  function edit(kind:Kind,target?:Target,destination?:string){
+    if(w.book && !w.busy && !w.session()?.editor.composing) operation.value={kind,target,destination};
   }
   let opening=0;
 

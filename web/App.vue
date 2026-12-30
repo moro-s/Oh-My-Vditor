@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from "vue";
-import { ChevronDown, ChevronRight, ChevronsDownUp, CircleCheck, Columns3, FileText, List, Maximize,
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch, watchEffect } from "vue";
+import { ChevronLeft, ChevronDown, ChevronRight, ChevronsDownUp, CircleCheck, Columns3, FileText, List, Maximize,
   Minimize, Moon, Pin, Plus, Settings, Sun, X } from "@lucide/vue";
+import Menu from "./Menu.vue";
 import { status } from "./persistence";
 import BookOperations from "./BookOperations.vue";
 import Files from "./Files.vue";
@@ -21,14 +22,41 @@ const p = w.prefs;
 watchEffect(() => {
   for (const [id] of ranges) document.body.style.setProperty("--" + id, p[id] + "px");
   document.body.classList.toggle("light", p.light);
+  document.body.classList.toggle("denseUI", p.compact);
   document.body.classList.toggle("noleft", !p.left || w.focus);
   document.body.classList.toggle("noright", !p.right || w.focus);
   document.body.classList.toggle("swapped", p.swapped);
 });
 watch(() => w.current, () => folded.clear());
-watch(() => [w.current, ...w.opened.map(n => n.id)], () => {
-  nextTick(() => document.querySelector(".docTab.current")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
-});
+const documents=ref<HTMLElement>(), tabMenu=ref<InstanceType<typeof Menu>>();
+const overflow=ref(false), previous=ref(false), more=ref(false);
+function measure(){
+  const el=documents.value;
+  if(!el)return;
+  const rest=el.scrollWidth-el.clientWidth;
+  overflow.value=!p.wrapTabs && rest>(overflow.value?49:1);
+  previous.value=el.scrollLeft>1;
+  more.value=el.scrollLeft+1<rest;
+}
+function reveal(){
+  measure();
+  nextTick(()=>documents.value?.querySelector(".docTab.current")?.scrollIntoView({block:"nearest",inline:"nearest"}));
+}
+const resize=new ResizeObserver(reveal);
+onMounted(()=>resize.observe(documents.value!));
+onBeforeUnmount(()=>resize.disconnect());
+watch(()=>[w.current,p.wrapTabs,p.compact,...w.opened.flatMap(n=>[n.id,n.name,n.relative,n.pinned,dirty(n)])],reveal,{flush:"post"});
+function scrollByTab(direction:number){
+  const el=documents.value!;
+  el.scrollBy({left:direction*el.clientWidth*.8,behavior:"smooth"});
+}
+function wheel(e:WheelEvent){
+  if(!p.wrapTabs){e.preventDefault();documents.value!.scrollLeft+=e.deltaY || e.deltaX;}
+}
+function showTabs(e:MouseEvent){
+  tabMenu.value?.show(e,w.opened.map(n=>({label:n.relative||n.name,icon:n.pinned?Pin:FileText,
+    key:n.id===w.current?"✓":dirty(n)?"●":"",run:()=>{w.select(n);reveal();}})));
+}
 const rows = computed(() => {
   const result = [];
   const base = Math.min(...w.headings.map(h => h.level));
@@ -119,8 +147,10 @@ onMounted(async () => {
     <Library @menu="(e,type,target) => controls?.show(e,type,target)" @create="group => controls?.create(group)" @drag="drag" @settings="page => controls?.preferences(page)"
       @tags="controls?.edit('编辑标签', w.active)"/>
     <main>
-      <div id="tabStrip">
-        <div id="documents" @wheel.prevent="($event.currentTarget as HTMLElement).scrollLeft += $event.deltaY || $event.deltaX">
+      <div id="tabStrip" :class="{wrapTabs:p.wrapTabs}">
+        <Menu ref="tabMenu"/>
+        <button v-if="overflow" class="tabArrow" title="向前滚动" :disabled="!previous" @click="scrollByTab(-1)"><ChevronLeft/></button>
+        <div id="documents" ref="documents" @wheel="wheel" @scroll="measure">
           <div v-for="n in w.opened" :key="n.id" class="docTab" :class="{current:n.id === w.current,pinned:n.pinned}"
             @contextmenu.prevent="controls?.show($event,'tab',n)">
             <button class="pinTab" :title="n.pinned ? '取消固定' : '固定标签'" @click="n.pinned = !n.pinned">
@@ -130,7 +160,9 @@ onMounted(async () => {
             <button class="closeTab" v-if="!n.pinned" title="关闭标签" @click="w.close(n)"><X/></button>
           </div>
         </div>
+        <button v-if="overflow" class="tabArrow" title="向后滚动" :disabled="!more" @click="scrollByTab(1)"><ChevronRight/></button>
         <button id="tabAdd" title="新建笔记" @click="controls?.create()"><Plus/></button>
+        <button v-if="w.opened.length>1" id="tabList" title="已打开的文档" @click="showTabs"><ChevronDown/></button>
       </div>
       <div v-if="!w.active" id="emptySpace"><FileText/>{{ w.book ? "请从笔记树选择文件，或搜索当前工作区" : "未打开笔记" }}
         <button v-if="!w.book" id="emptyCreate" @click="controls?.create()">新建笔记</button>

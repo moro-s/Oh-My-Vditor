@@ -35,6 +35,7 @@ pub enum Request {
     Cancel {
         token: String,
     },
+    ExportSource,
     Resources {
         text: String,
     },
@@ -372,6 +373,7 @@ fn execute(scan: &mut Scan, node: String, request: Request) -> Result<Value> {
             .filter(|i| i.node == node)
             .ok_or("导入已失效")?
             .finish(&path, |_| Ok(())),
+        ExportSource => Ok(json!(disk)),
         Resources { text } => Ok(resources(scan, &path, &text)),
         Navigate { href } => navigate(scan, &path, &disk, &href),
         ResolveId { href } => {

@@ -2,6 +2,7 @@ use rfd::AsyncFileDialog;
 use std::{io::Write, path::Path, sync::Mutex};
 use tauri::{Manager, State};
 use vault::{Document, Library, Snapshot, Tab, Vault};
+mod export;
 mod images;
 mod library;
 mod names;
@@ -26,9 +27,20 @@ fn check_path(path: &Path) -> Result<(), String> {
 
 fn write_copy(path: &Path, text: &str) -> Result<(), String> {
     let _guard = storage::guard(path)?;
+    publish_copy(path, text.as_bytes())
+}
+
+fn publish_copy(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    publish_with(path, |file| file.write_all(bytes))
+}
+
+fn publish_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
     let parent = path.parent().ok_or("无效目录")?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    tmp.write_all(text.as_bytes())
+    write(tmp.as_file_mut())
         .and_then(|_| tmp.as_file().sync_all())
         .map_err(|e| format!("写入临时文件失败：{e}"))?;
     tmp.persist_noclobber(path).map_err(|e| {
@@ -157,6 +169,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_document,
             save_copy,
+            export::layout,
+            export::save_export,
             save_document,
             disk_version,
             reload_document,
@@ -209,6 +223,29 @@ mod tests {
         assert!(write_copy(&path, "覆盖").is_err());
         assert_eq!(storage::read(&path).unwrap().1, text);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn partial_export_denial_disk_full_and_target_race() {
+        for ext in ["md", "png", "pdf", "html"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(format!("测试 副本.{ext}"));
+            for code in [5, 112] {
+                let result = publish_with(&path, |file| {
+                    file.write_all(b"partial")?;
+                    Err(std::io::Error::from_raw_os_error(code))
+                });
+                assert!(result.is_err());
+                assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+            }
+            let result = publish_with(&path, |file| {
+                file.write_all(b"copy")?;
+                fs::write(&path, b"concurrent")
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"concurrent");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     #[test]

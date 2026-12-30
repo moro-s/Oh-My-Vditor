@@ -84,7 +84,10 @@ onMounted(async()=>{
     catch(e){error.value=String(e);}
   }else{
     initialize(target.value);
-    if(kind.value==="delete")await submit();
+    if(kind.value==="move" && books.operation?.destination){
+      parent.value=books.operation.destination;
+      await submit();
+    }else if(kind.value==="delete")await submit();
   }
 });
 </script>

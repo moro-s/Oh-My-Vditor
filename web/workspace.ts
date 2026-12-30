@@ -53,7 +53,7 @@ export interface Session {
 
 
 export const defaults = { l: 286, r: 228, h: 232, font: 16, width: 900,
-  light: false, left: true, right: true, swapped: false };
+  compact: false, wrapTabs: false, light: false, left: true, right: true, swapped: false };
 export const ranges = [
   ["font", "正文字号", 13, 23], ["width", "正文最大宽度", 600, 1200],
   ["l", "笔记列表宽度", 224, 420], ["r", "目录宽度", 180, 360], ["h", "标签区域高度", 80, 400],
@@ -95,7 +95,7 @@ export const useWorkspace = defineStore("workspace", () => {
     for (const [id, , min, max] of ranges) {
       if (Number.isInteger(data.prefs?.[id])) prefs[id] = Math.min(max, Math.max(min, data.prefs[id]));
     }
-    for (const id of ["light", "left", "right", "swapped"] as const) {
+    for (const id of ["compact", "wrapTabs", "light", "left", "right", "swapped"] as const) {
       if (typeof data.prefs?.[id] === "boolean") prefs[id] = data.prefs[id];
     }
     for (const id of actions) if (typeof data.keys?.[id] === "string") keys[id] = data.keys[id];

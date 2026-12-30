@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed,ref,watch } from "vue";
+import { useTreeDrag } from "./treeDrag";
+import { exportMenu } from "./exportMenu";
 import Organize from './Organize.vue';
 import { Star, Hash, Tags, ListFilter, Ellipsis, ChevronDown, ChevronRight, FileText, Folder, RefreshCw, Search, X, NotebookText, LockKeyhole, Plus, Trash2, FilePlus2, FolderPlus, FilePenLine } from "@lucide/vue";
 import Menu, {type Item} from "./Menu.vue";
@@ -35,6 +37,7 @@ const visible=computed(()=>{
   }
   visit("",0);return rows;
 });
+const {startDrag,drag}=useTreeDrag(expanded,fold);
 function sorting(e:MouseEvent){
   const orders={default:"默认顺序",name:"按名称",modified:"按修改时间",created:"按创建时间"} as const;
   menu.value?.show(e,[
@@ -54,6 +57,7 @@ function show(event:MouseEvent,node:Node){
   entries.push({label:"更名",icon:FilePenLine,run:()=>books.edit("rename",node)},
     {label:"移动到文件夹",icon:Folder,run:()=>books.edit("move",node)},
     {label:"删除",icon:Trash2,danger:true,run:()=>books.edit("delete",node)});
+  if(!node.directory)entries.splice(-1,0,exportMenu({node:node.id,name:node.path.split("/").at(-1)!}));
   menu.value?.show(event,entries);
 }
 function fold(path:string) {
@@ -87,7 +91,8 @@ function fold(path:string) {
     <summary>未加载 {{books.warnings.length}} 项 · 查看原因</summary>
     <div v-for="(warning,i) in books.warnings" :key="i">{{warning}}</div>
   </details>
-  <div id="list" class="scroller">
+  <div v-if="drag" class="dragLabel" :style="{left:drag.x+'px',top:drag.y+'px'}">{{drag.label}}</div>
+  <div id="list" class="scroller" :class="{moving:drag}">
     <template v-if="w.query">
       <span class="empty" v-if="books.searching">正在搜索…</span>
       <span class="empty" v-else-if="books.searchError">{{books.searchError}}</span>
@@ -99,8 +104,9 @@ function fold(path:string) {
       </button>
     </template>
     <template v-else>
-      <div v-for="n in visible" :key="n.id" :class="{folderLine:n.directory}">
-      <button @contextmenu.prevent="show($event,n)" class="entry" :style="{'--depth':n.depth}"
+      <div v-for="n in visible" :key="n.id" :data-folder="n.directory?n.id:undefined"
+        :class="{folderLine:n.directory,dropTarget:drag?.folder===n.id}">
+      <button @pointerdown="startDrag($event,n)" @contextmenu.prevent="show($event,n)" class="entry" :style="{'--depth':n.depth}"
         :class="{directory:n.directory,document:!n.directory,active:w.active?.node===n.id}"
         :aria-expanded="n.directory ? expanded(n.path) : undefined"
         :title="n.path" @click="n.directory?fold(n.path):books.open(n.id)">

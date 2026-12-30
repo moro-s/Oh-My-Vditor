@@ -6,6 +6,11 @@ import { actions, defaults, defaultKeys, keyName, ranges, shortcuts, useWorkspac
 
 const props = defineProps<{ page: string }>();
 defineEmits<{ close: [] }>();
+const appearance = [
+  {key:"compact",label:"界面风格",choices:["现代","紧凑"]},
+  {key:"light",label:"界面主题",choices:["深色","浅色"]},
+  {key:"wrapTabs",label:"标签页布局",choices:["单行","多行"]}
+] as const;
 const pages = { 外观与编辑: SlidersHorizontal, 保存与恢复: Save, 工作区: Library, 同步: RefreshCw, 快捷键: Keyboard };
 const page = ref(props.page==="新建工作区"?"工作区":props.page);
 const dialog = ref<HTMLDialogElement>();
@@ -47,6 +52,13 @@ function record(e: KeyboardEvent) {
       <div id="settingsPane"><h2 id="settingsTitle">{{ page }}</h2>
         <div id="options">
           <div v-if="page === '外观与编辑'" id="ranges">
+            <div v-for="option in appearance" :key="option.key" class="appearance">
+              {{option.label}}
+              <div role="group" :aria-label="option.label">
+                <button v-for="(item,i) in option.choices" :key="item" :aria-pressed="w.prefs[option.key]===!!i"
+                  @click="w.prefs[option.key]=!!i">{{item}}</button>
+              </div>
+            </div>
             <label v-for="[id, label, min, max] in ranges" :key="id">{{ label }}
               <input type="range" :min="min" :max="max" v-model.number="w.prefs[id]"><span>{{ w.prefs[id] }} px</span>
             </label>

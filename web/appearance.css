@@ -1,0 +1,98 @@
+/* Theme and density are independent of editor typography. */
+body{
+  --bar:40px;--tab:36px;--tools:42px;--row:34px;--foot:28px;--radius:8px;
+  --back:#1b1e26;--top:#14171e;--panel:#171a22;--line:#2a303c;--soft:#222733;
+  --on:#293959;--accent:#98baff;--muted:#a1adc3;--dim:#8c98af;
+  --button:#93b5ff;--ink:#10203e;--lift:0 14px 45px #060d2260;
+  grid-template-rows:var(--bar) minmax(0,1fr) var(--foot);
+}
+body.light{
+  --back:#fff;--top:#f7f9fd;--panel:#f2f5fb;--line:#dde4f0;--soft:#e9eef8;
+  --on:#dce8ff;--accent:#2452bb;--button:#325ed4;--ink:white;--lift:0 14px 46px #21386626;
+}
+body.denseUI{
+  --bar:32px;--tab:30px;--tools:34px;--row:28px;--foot:24px;--radius:4px;
+  --back:#1c2023;--panel:#171b1e;--top:#14181b;--soft:#252b30;--hover:#2b3339;
+  --line:#363d43;--on:#1e4142;--accent:#73dbcb;--button:#75d4c6;--ink:#0b2725;
+  --lift:0 5px 20px #0004;--muted:#a7b5b7;--dim:#93a1a6;
+}
+body.denseUI.light{
+  --back:#fff;--panel:#f5f8f7;--top:#edf3f2;--soft:#e7edeb;--line:#d5dedb;--hover:#e2ebe9;
+  --on:#d4efea;--accent:#006b62;--button:#08756a;--ink:white;--muted:#536865;--dim:#627975;
+  --lift:0 4px 18px #15262322;
+}
+button,#finder,.folderLine,#content input:not([type=range]),#content select{border-radius:var(--radius)}
+#tools .tool{width:28px;height:28px}
+.denseUI #menus button{padding:3px 9px;min-height:25px}
+.denseUI #tools{gap:3px}
+.denseUI header{padding-right:9px}
+.toolbar{height:var(--tools)}
+#list .entry,#tags .entry,#outline .row{height:var(--row)}
+#list .entry,.folderLine,#tags .entry{margin-bottom:1px}
+.denseUI #list,.denseUI #tags{padding-inline:6px}
+.denseUI #list .entry{gap:6px;font-size:13px}
+.denseUI #labels .caption,.denseUI #left>.caption{height:36px}
+.denseUI .shelf{height:46px}
+.denseUI #finder{height:29px;margin:0 10px 6px}
+.denseUI #syncBar{height:39px}
+.denseUI #right .caption{height:42px}
+body:not(.denseUI) .entry.active{box-shadow:inset 3px 0 var(--accent)}
+body .actions button.primary,body .bookButtons .primary,body #add{background:var(--button);color:var(--ink)}
+.actions button{min-height:32px;padding-inline:14px}
+body #add:hover,.actions .primary:hover{filter:brightness(1.08)}
+body:not(.denseUI) .docTab{border:0;border-radius:7px 7px 0 0}
+body:not(.denseUI) .docTab.current{background:color-mix(in srgb,var(--accent) 11%,var(--back))}
+body:not(.denseUI) .docTab.current:before{inset:0 8px auto;border-radius:2px}
+body:not(.denseUI) #tabStrip{padding-inline:5px}
+.denseUI #tabStrip,.denseUI .toolbar{background:var(--panel)}
+.denseUI .mode,.denseUI .mode button{border-radius:4px}
+.denseUI .mode button[aria-pressed=true]{box-shadow:inset 0 -2px var(--accent)}
+.denseUI #sync{background:transparent;border:1px solid var(--line);height:27px}
+.denseUI .preferences #content{height:min(432px,76vh)}
+.denseUI #add{height:26px}
+.popup button.danger:hover{background:color-mix(in srgb,#db4559 14%,var(--panel));color:var(--fg)}
+.popup button .extension{color:var(--muted);font-size:12px}
+.format .vditor-toolbar__item>button{min-width:24px}
+#tabStrip .tabTitle{min-width:24px}
+.denseUI .actions button{padding:4px 11px;min-height:28px}
+.popup,dialog{border-radius:calc(var(--radius) * 1.6);box-shadow:var(--lift)}
+.popup{padding:6px;min-width:172px}
+.popup button{min-height:35px}
+.popup button:hover,.popup button:focus-visible{background:var(--on);color:var(--accent)}
+.denseUI .popup{padding:3px}
+.denseUI .popup button{min-height:28px;padding:4px 9px}
+.denseUI dialog .caption{height:40px;padding-inline:14px}
+.denseUI #settingsPane{padding:14px 18px}
+.denseUI #tabs button{padding:6px 9px}
+.denseUI #ranges label{min-height:36px}
+dialog .caption button,#labels button.tool,#right .tool,.pinTab,.closeTab,#tabAdd,.tabArrow,#tabList,#left .caption button.tool{min-width:24px;min-height:24px}
+.appearance{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:9px}
+.appearance div{display:flex;background:var(--panel);padding:3px;border-radius:var(--radius);border:1px solid var(--line)}
+.appearance button{min-width:68px;padding:2px 9px;font-size:13px;border-radius:calc(var(--radius) * .75)}
+.appearance button[aria-pressed=true]{color:var(--accent);background:var(--on);font-weight:600}
+#tabStrip{height:auto;min-height:var(--tab)}
+#documents{height:var(--tab);min-width:0}
+.docTab{height:var(--tab);gap:2px;padding:0 5px}
+#tabAdd,#tabList,.tabArrow{flex:none;width:24px;height:24px;color:var(--muted)}
+#tabAdd{margin:0 4px}
+#tabList{margin:0 6px 0 auto}
+.tabArrow:disabled{opacity:.3}
+#tabStrip .popup{width:min(415px,85vw)}
+#tabStrip .popup button{white-space:normal;overflow-wrap:anywhere}
+#tabStrip .popup button span{max-width:none}
+.wrapTabs #documents{height:auto;flex-wrap:wrap;align-content:flex-start;max-height:calc(var(--tab) * 3);overflow:auto;scrollbar-width:thin}
+.wrapTabs .docTab{max-width:min(320px,100%);border-bottom:1px solid var(--line)}
+.wrapTabs .tabTitle{max-width:245px}
+.docTab .tabTitle:focus-visible:after{content:attr(title);position:fixed;z-index:12;top:calc(var(--bar) + 3 * var(--tab));left:50%;transform:translateX(-50%);max-width:70vw;white-space:normal;overflow-wrap:anywhere;padding:6px 12px;border:1px solid var(--line);background:var(--panel);box-shadow:var(--lift);border-radius:var(--radius);pointer-events:none}
+#list .dropTarget{background:var(--on);outline:1px solid var(--accent);outline-offset:-1px}
+.dragLabel{position:fixed;z-index:35;pointer-events:none;max-width:205px;padding:7px 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--on);color:var(--accent);border:1px solid var(--accent);box-shadow:var(--lift);border-radius:var(--radius);font-size:12px}
+#list.moving *{cursor:grabbing}
+@media(max-height:600px){
+  .wrapTabs #documents{max-height:calc(var(--tab) * 2)}
+  .preferences #content{height:77vh}
+}
+@media(max-width:950px){
+  #list .entry{font-size:13px}
+  #left .caption{padding-inline:9px;gap:5px}
+  #left .caption button.tool{width:24px;height:24px}
+}

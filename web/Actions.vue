@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import { FilePlus2, FolderPlus, FolderOpen, Save, Star, Tags, Folder, FilePenLine, Trash2, Upload,
+import { exportMenu } from "./exportMenu";
+import { FilePlus2, FolderPlus, FolderOpen, Save, Star, Tags, Folder, FilePenLine, Trash2,
   ArrowLeftRight, PanelLeft, PanelRight, Columns3, History } from "@lucide/vue";
 import Menu, { type Item } from "./Menu.vue";
 import Preferences from "./Preferences.vue";
@@ -37,7 +38,7 @@ function compare() {
   raw.value = editor.raw();
   review.value?.showModal();
 }
-async function file(action: "open" | "save" | "saveAs" | "export", n = w.active) {
+async function file(action: "open" | "save" | "saveAs", n = w.active) {
   if (!desktop || w.busy || w.session()?.editor.composing) return;
   if(w.book && action==="open"){
     if(!window.confirm("关闭当前笔记库并返回本次会话打开文件？") || !await books.run("close")) return;
@@ -157,19 +158,17 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
       run: () => { p.left = p.right = !(p.left || p.right); w.focus = false; } },
     { label: "左右互换", icon: ArrowLeftRight, run: () => { p.swapped = !p.swapped; } },
   ];
+  const output=exportMenu(n?{note:n,name:n.name}:undefined);
   const noteItems: Item[] = n ? [
     { label: "更名", icon: FilePenLine, run: () => edit("更名", n) },
     { label: "移动到文件夹", icon: Folder, run: () => edit("移动到文件夹", n) },
-    { label: "导出", icon: Upload, children: [
-      { label: "图片", key: "暂未开放" }, { label: "Markdown", key: ".md", run: () => file("export", n) },
-      { label: "PDF", key: "暂未开放" }, { label: "HTML", key: "暂未开放" },
-    ] },
+    output,
     { label: "删除", icon: Trash2, danger: true, run: () => edit("删除", n) },
   ] : [];
   const menus: Record<string, Item[]> = {
     文件: [command("open", FolderOpen), ...newItems, { ...command("save", Save), run: n && (() => file("save")) },
       {...command("saveAs"),label:n?.node?"另存副本":"另存为",run:n && (()=>file("saveAs"))},
-      {label:"最近打开",run:()=>emit("files","最近打开")},
+      output, {label:"最近打开",run:()=>emit("files","最近打开")},
       {label:"恢复草稿",run:()=>emit("files","恢复草稿")},
       {label:"历史版本",run:n?.handle ? ()=>emit("files","历史版本") : undefined},
       {label:"比较磁盘版本",run:n?.handle ? ()=>emit("files","比较磁盘版本") : undefined},
@@ -207,7 +206,7 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
     const bin={label:"最近删除",icon:History,run:()=>books.edit("trash")};
     menus.文件=menus.文件.filter(item=>item!==recent);
     menus.文件.splice(1,0,...workspaces);
-    menus.笔记=[...newItems,bin,comparison];
+    menus.笔记=[...newItems,output,bin,comparison];
     if(n?.node){
       const item=books.byId.get(n.node);
       menus.more=[
@@ -215,7 +214,7 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
         {label:"编辑标签",icon:Tags,run:()=>{books.sheet={kind:"assign",node:n.node!};}},
         {label:"更名",icon:FilePenLine,run:()=>books.edit("rename",item)},
         {label:"移动到文件夹",icon:Folder,run:()=>books.edit("move",item)},
-        {label:"导出 Markdown 副本",icon:Upload,run:()=>file("export",n)},
+        output,
         {label:"删除",icon:Trash2,danger:true,run:()=>books.edit("delete",item)},
       ];
     }
