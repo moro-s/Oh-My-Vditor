@@ -38,6 +38,10 @@ Get-FileHash -LiteralPath $PreviousInstaller,$CandidateInstaller,$CandidateExe |
 Invoke-InstallerTestStep $PreviousInstaller @('/S','/NS')
 if (-not (Test-Path -LiteralPath $app)) {throw 'Base installation missing'}
 $firstVersion = (Get-ItemProperty -LiteralPath $registry).DisplayVersion
+foreach ($base in @(${env:ProgramFiles(x86)},$env:LOCALAPPDATA,$env:ProgramFiles)) {
+    Get-ChildItem "$base/Microsoft/EdgeWebView/Application/*/msedgewebview2.exe" -ErrorAction SilentlyContinue |
+        ForEach-Object {Write-Output "WebView2 runtime $($_.VersionInfo.FileVersion)"}
+}
 Test-InstalledEditor 'seed'
 $notes = Join-Path $root '测试文件'
 $backup = Join-Path $root 'backup'

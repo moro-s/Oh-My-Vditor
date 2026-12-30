@@ -46,6 +46,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
+          cache-on-failure: true
 
       - name: Install locked frontend dependencies
         run: npm ci --no-fund --no-audit
@@ -68,6 +69,9 @@ jobs:
           if ($LASTEXITCODE) {exit 1}
           $config = Get-Content src-tauri/installer.json -Raw | ConvertFrom-Json -AsHashtable
           $config['version'] = '0.0.0-test.1'
+          # The seed package carries the official Tauri offline prerequisite.
+          # The candidate remains identical to the regular installer build.
+          $config.bundle.windows.webviewInstallMode = @{type='offlineInstaller';silent=$true}
           $file = Join-Path $env:RUNNER_TEMP 'previous.json'
           $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $file -Encoding utf8
           $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'src-tauri/target'

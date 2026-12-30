@@ -29,15 +29,19 @@ if(phase==="restore") {
   const child=spawn(app,[],{env:{...process.env,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port+" --proxy-server=http://127.0.0.1:9 --disable-background-networking"}});
   let browser;
+  console.log("Testing installed program",phase,child.pid);
   try {
-    for(let i=0;i<200;i++){
+    let ready=false;
+    for(let i=0;i<450;i++){
       if(child.exitCode!==null) throw Error("Installed app exited "+child.exitCode);
       const targets=await fetch("http://127.0.0.1:"+port+"/json/list").then(r=>r.json()).catch(()=>[]);
-      if(targets.some(t=>t.url.includes("tauri.localhost"))) break;
+      if(targets.some(t=>t.url.includes("tauri.localhost"))) {ready=true;break;}
       await wait(100);
     }
+    assert.ok(ready,"Installed WebView did not expose the application within 45 s");
     browser=await chromium.connectOverCDP("http://127.0.0.1:"+port);
     const page=browser.contexts()[0].pages()[0];
+    console.log("WebView",browser.version());
     const input=page.locator("#editor textarea.vditor-sv");
     await input.waitFor();
     if(phase==="seed"){
