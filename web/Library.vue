@@ -34,7 +34,7 @@ function fold(folder: string) {
       <button id="space" :title="books.current?.path || '工作区'" @click="$emit('menu',$event,'space')"><Library class="library"/><span class="truncate">{{books.current?.name || '本次会话'}}</span><ChevronDown class="down"/></button>
       <button id="add" @click="$emit('menu',$event,'new')"><Plus class="plus"/>新建<ChevronDown class="down"/></button>
     </div>
-    <BookTree v-if="w.book"/>
+    <BookTree v-if="w.book" @drag="$emit('drag',$event,'h')"/>
     <template v-else>
     <label id="finder"><Search/><input id="search" placeholder="搜索本次会话" v-model="w.query" @input="w.collapsed.clear()">
       <kbd v-if="!w.query && w.keys.search">{{ w.keys.search.replaceAll('+',' ') }}</kbd>

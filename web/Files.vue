@@ -165,6 +165,7 @@ async function reconcile(action:"reload"|"merge"|"saveAs") {
     if(action==="merge" && mixed(doc) && doc.source.split("\n").length!==merged.value.split("\n").length)
       throw Error("混合换行无法安全映射，请另存本地稿");
     const file=await scoped<FileData>(w.book,"reload_document",{node:n.node,handle:n.handle,expected:disk.value});
+    if(w.book)w.savedRevision++;
     const local=action==="merge"?encode(doc,merged.value):file.text;
     Object.assign(n,file,{saved:file.text,failure:"",recovered:action==="merge",conflict:false});
     replaceBuffer(n,local);

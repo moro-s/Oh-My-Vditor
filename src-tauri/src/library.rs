@@ -19,10 +19,16 @@ use uuid::Uuid;
 
 #[path = "attachments.rs"]
 pub mod attachments;
+#[path = "index.rs"]
+pub mod index;
+#[path = "joplin.rs"]
+pub mod joplin;
 #[path = "members.rs"]
 pub mod members;
 #[path = "operations.rs"]
 pub mod operations;
+#[path = "organize.rs"]
+pub mod organize;
 
 type Result<T> = std::result::Result<T, String>;
 fn token() -> String {
@@ -60,6 +66,8 @@ struct Entry {
     tabs: Vec<Saved>,
     #[serde(default)]
     changes: operations::Log,
+    #[serde(default)]
+    preferences: organize::Preferences,
 }
 impl Entry {
     fn pin(&self) -> Result<storage::Parent> {
@@ -201,6 +209,7 @@ impl StateData {
                 identity: pin.id,
                 tabs: vec![],
                 changes: Default::default(),
+                preferences: Default::default(),
             },
         );
         self.commit(data)?;
@@ -224,10 +233,13 @@ struct Node {
     path: String,
     directory: bool,
     readonly: bool,
+    created: u64,
+    modified: u64,
 }
 struct Document {
     identity: Id,
     parent: Id,
+    digest: String,
     folded: String,
     source: String,
 }
@@ -253,6 +265,7 @@ pub struct Hit {
 }
 
 struct Scan {
+    job: Option<Arc<index::Job>>,
     uploads: HashMap<String, attachments::Upload>,
     entry: Entry,
     epoch: String,
@@ -265,6 +278,7 @@ impl Scan {
     fn build(entry: Entry, cancel: &AtomicBool) -> Result<Self> {
         let _root = entry.pin()?;
         let mut scan = Self {
+            job: None,
             uploads: HashMap::new(),
             entry,
             epoch: token(),
@@ -339,6 +353,8 @@ impl Scan {
                     path: path.clone(),
                     directory: meta.is_dir(),
                     readonly: meta.permissions().readonly(),
+                    created: meta.creation_time().saturating_sub(116444736000000000) / 10,
+                    modified: meta.last_write_time().saturating_sub(116444736000000000) / 10,
                 };
                 if node.directory {
                     if path.matches('/').count() >= 64 {
@@ -359,6 +375,7 @@ impl Scan {
                         Document {
                             identity,
                             parent: parent.id.clone(),
+                            digest: vault::digest(&raw),
                             folded: source.to_ascii_lowercase(),
                             source,
                         },

@@ -132,12 +132,12 @@ pub(super) fn execute(state: &mut StateData, epoch: &str, request: Request) -> R
                 return Err("文件操作待恢复，请重新扫描".into());
             }
             let _root = scan.entry.pin()?;
-            let path = &scan
+            let member = scan
                 .nodes
-                .iter()
+                .iter_mut()
                 .find(|n| n.id == *node)
-                .ok_or("节点不存在")?
-                .path;
+                .ok_or("节点不存在")?;
+            let path = &member.path;
             let doc = scan.docs.get_mut(node).ok_or("笔记不存在")?;
             vault.matches(
                 handle,
@@ -145,24 +145,35 @@ pub(super) fn execute(state: &mut StateData, epoch: &str, request: Request) -> R
                 &doc.parent,
                 &doc.identity,
             )?;
+            let stamp = |node: &mut Node| {
+                use std::os::windows::fs::MetadataExt;
+                if let Ok(m) = fs::symlink_metadata(physical(&scan.entry.path, &node.path)) {
+                    node.created = m.creation_time().saturating_sub(116444736000000000) / 10;
+                    node.modified = m.last_write_time().saturating_sub(116444736000000000) / 10;
+                }
+            };
             match request {
                 DiskVersion { .. } => Ok(json!(vault.external(handle)?)),
                 ReloadDocument { ref expected, .. } => {
                     let file = vault.reload(handle, expected)?;
                     doc.update(expected);
+                    stamp(member);
+                    scan.job = None;
                     Ok(json!(file))
                 }
                 SaveDocument { ref text, .. } => {
                     vault.save(handle, text)?;
                     doc.identity = vault.saved_identity(handle)?;
                     doc.update(text);
+                    stamp(member);
+                    scan.job = None;
                     let mut data = state.registry.clone();
                     let entry = data
                         .entries
                         .iter_mut()
                         .find(|e| e.key == key)
                         .ok_or("库已移除")?;
-                    if let Some(tab) = entry.tabs.iter_mut().find(|t| t.path == *path) {
+                    if let Some(tab) = entry.tabs.iter_mut().find(|t| t.path == member.path) {
                         tab.identity = doc.identity.clone();
                         state.commit(data)?;
                     }
@@ -176,6 +187,7 @@ pub(super) fn execute(state: &mut StateData, epoch: &str, request: Request) -> R
 
 impl Document {
     fn update(&mut self, text: &str) {
+        self.digest = vault::digest(text);
         self.source = text
             .strip_prefix('\u{feff}')
             .unwrap_or(text)

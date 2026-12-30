@@ -10,6 +10,14 @@ const modal=ref<HTMLDialogElement>(), field=ref<HTMLInputElement>();
 const labels={note:"新建笔记",folder:"新建文件夹",move:"移动到文件夹",rename:"更名",delete:"删除",trash:"最近删除",restore:"恢复"};
 const kind=ref(books.operation!.kind);
 const target=ref(books.operation!.target);
+async function importTrash(){
+  working.value=true;error.value="";
+  try{
+    await invoke("import_trash",{epoch:w.book});
+    trash.value=await invoke("list_trash",{epoch:w.book});
+  }catch(e){error.value=String(e);}
+  finally{working.value=false;}
+}
 const trash=ref<(Target & {count:number})[]>([]);
 const error=ref(""), name=ref(""), parent=ref(""), working=ref(false);
 const folders=computed(()=>books.nodes.filter(n=>n.directory));
@@ -87,6 +95,7 @@ onMounted(async()=>{
     <form class="fileBody" @submit.prevent="submit()">
       <template v-if="kind==='trash'">
         <p class="hint" v-if="!trash.length && !error">暂无最近删除的项目</p>
+        <button v-if="!trash.length && books.warnings.some(t=>t.startsWith('.omv ·'))" type="button" :disabled="working" @click="importTrash">核验本机迁入的回收记录</button>
         <button type="button" class="binRow" v-for="item in trash" :key="item.id" @click="restore(item)">
           <Folder v-if="item.directory"/><FileText v-else/><span>{{item.path}}</span><RotateCcw/>恢复
         </button>

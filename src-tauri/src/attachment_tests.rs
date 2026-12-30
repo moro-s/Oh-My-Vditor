@@ -87,6 +87,7 @@ fn interrupted_upload_and_concurrent_names() {
 #[test]
 fn explicit_open_only() {
     let (_tmp, e) = fixture();
+    let scan = Scan::build(e.clone(), &AtomicBool::new(false)).unwrap();
     for (name, bytes) in [
         ("文.txt", "普通附件"),
         ("文.pdf", "%PDF-1.4"),
@@ -98,12 +99,12 @@ fn explicit_open_only() {
     }
     for name in ["文.txt", "文.pdf"] {
         let text = format!("[文件]({name})");
-        assert!(open(&e, "n.md", "", name, |_| panic!()).is_err());
+        assert!(open(&scan, "n.md", "", name, None, |_| panic!()).is_err());
         assert_eq!(
-            open(&e, "n.md", &text, name, |_| Err("无关联".into())).unwrap_err(),
+            open(&scan, "n.md", &text, name, None, |_| Err("无关联".into())).unwrap_err(),
             "无关联"
         );
-        open(&e, "n.md", &text, name, |file| {
+        open(&scan, "n.md", &text, name, None, |file| {
             assert_eq!(file, e.path.join(name));
             Ok(())
         })
@@ -119,13 +120,22 @@ fn explicit_open_only() {
         "javascript:alert(1)",
         "%2e%2e/文.txt",
     ] {
-        assert!(open(&e, "n.md", &format!("[文件]({name})"), name, |_| panic!()).is_err());
+        assert!(open(
+            &scan,
+            "n.md",
+            &format!("[文件]({name})"),
+            name,
+            None,
+            |_| panic!()
+        )
+        .is_err());
     }
 }
 
 #[test]
 fn preview_budgets() {
     let (_tmp, e) = fixture();
+    let scan = Scan::build(e.clone(), &AtomicBool::new(false)).unwrap();
     let mut md = String::new();
     for i in 0..6 {
         let name = format!("{i}.png");
@@ -134,13 +144,13 @@ fn preview_budgets() {
         f.set_len((8 * MIB + usize::from(i == 0)) as u64).unwrap();
         md.push_str(&format!("![]({name})\n\n"));
     }
-    let r = resources(&e.path, "n.md", &md);
+    let r = resources(&scan, "n.md", &md);
     assert_eq!(r["images"].as_object().unwrap().len(), 4);
     assert!(r["images"]["0.png"].is_null() && r["images"]["5.png"].is_null());
     drop(r);
     fs::write(e.path.join("小.png"), b"\x89PNG\r\n\x1a\n").unwrap();
     let md = "![](缺失.png)\n\n".repeat(511) + "![](小.png)\n\n![](1.png)";
-    let r = resources(&e.path, "n.md", &md);
+    let r = resources(&scan, "n.md", &md);
     assert!(r["images"]["小.png"].is_string() && r["images"]["1.png"].is_null());
     assert!(r["warnings"]
         .as_array()
@@ -150,4 +160,50 @@ fn preview_budgets() {
         .as_str()
         .unwrap()
         .contains("512"));
+}
+
+#[test]
+fn export_mappings_are_unique_scoped_and_locatable() {
+    let (_tmp, e) = fixture();
+    let a = "a".repeat(32);
+    let b = "b".repeat(32);
+    let c = "c".repeat(32);
+    let dir = e.path.join("_resources");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join(format!("{a}.png")), b"\x89PNG\r\n\x1a\n").unwrap();
+    fs::write(
+        e.path.join("导出.md"),
+        format!("---\nid: {b}\n---\n## 标题"),
+    )
+    .unwrap();
+    fs::write(e.path.join(format!("{c}.md")), "不可按文件名推断").unwrap();
+    let text=format!("📎 ![甲](:/{a}) [乙](:/{b}#标题) [未知](:/{c}) ![缺失](没有.png) [越界](../越界.md) [编码](%FF.md) [编码](%2.md)");
+    fs::write(e.path.join("一.md"), &text).unwrap();
+    let build = || Scan::build(e.clone(), &AtomicBool::new(false)).unwrap();
+    let scan = build();
+    let rows = joplin::report(&scan).unwrap();
+    assert_eq!(rows[0]["offset"], 3);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["status"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["成功", "成功", "缺失", "缺失", "越界", "不支持", "不支持"]
+    );
+    assert_eq!(
+        resources(&scan, "一.md", &text)["images"]
+            .as_object()
+            .unwrap()
+            .len(),
+        1
+    );
+    fs::write(dir.join(format!("{a}.jpg")), "冲突").unwrap();
+    fs::copy(e.path.join("导出.md"), e.path.join("重复.md")).unwrap();
+    let scan = build();
+    let rows = joplin::report(&scan).unwrap();
+    assert!(rows[..2].iter().all(|row| row["status"] == "歧义"));
+    assert!(resources(&scan, "一.md", &text)["images"]
+        .as_object()
+        .unwrap()
+        .is_empty());
+    assert_eq!(fs::read_to_string(e.path.join("一.md")).unwrap(), text);
 }

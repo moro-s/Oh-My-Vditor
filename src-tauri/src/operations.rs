@@ -33,6 +33,8 @@ struct Mark {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    imported_digest: Option<String>,
     id: String,
     original: String,
     bin: Id,
@@ -68,7 +70,12 @@ impl Record {
                 .and_then(|_| file.sync_all())
                 .map_err(io)?;
         }
-        if storage::read(&path).map_err(|_| "回收清单不可读")?.1 != expected {
+        let actual = storage::read(&path).map_err(|_| "回收清单不可读")?.1;
+        if self
+            .imported_digest
+            .as_ref()
+            .map_or(actual != expected, |hash| vault::digest(&actual) != *hash)
+        {
             return Err("回收清单已损坏或遭修改，已停止恢复".into());
         }
         Ok(())
@@ -409,6 +416,7 @@ fn put_bin(state: &mut StateData, entry: &mut Entry, p: &Preview) -> Result<Reco
     fs::create_dir(&dir).map_err(io)?;
     let bin = storage::directory(&dir)?.id;
     Ok(Record {
+        imported_digest: None,
         id,
         original: p.from.clone(),
         bin,
@@ -644,6 +652,88 @@ pub async fn apply_change(
     };
     state.active = None;
     Ok(target)
+}
+// A copied manifest cannot grant authority. Only match an exact manifest
+// already known to this profile, then rebind every ID from the new root.
+fn adopt(state: &mut StateData, epoch: &str) -> Result<usize> {
+    let scan = state.current(epoch)?;
+    let mut entry = state.entry(&scan.entry.key)?;
+    let _pin = entry.pin()?;
+    if entry.changes.owned.is_some() || entry.changes.pending() {
+        return Err("当前库已有管理记录".into());
+    }
+    let management = entry.path.join(".omv");
+    let owner = storage::directory(&management)?;
+    let dir = management.join("trash");
+    let trash = storage::directory(&dir)?;
+    if fs::read_dir(&management).map_err(io)?.count() != 1 {
+        return Err("存在未知管理文件，拒绝接管".into());
+    }
+    let registry = &state.registry;
+    let known = registry
+        .entries
+        .iter()
+        .chain(&registry.removed)
+        .flat_map(|e| &e.changes.trash)
+        .collect::<Vec<_>>();
+    for item in fs::read_dir(&dir).map_err(io)? {
+        let name = item
+            .map_err(io)?
+            .file_name()
+            .into_string()
+            .map_err(|_| "无效回收目录")?;
+        segment(&name)?;
+        let folder = dir.join(&name);
+        let bin = storage::directory(&folder)?;
+        let path = folder.join("manifest.json");
+        let count = fs::read_dir(&folder).map_err(io)?.count();
+        // A successfully restored item leaves only its inactive manifest.
+        if count == 1 && storage::binary(&path).is_ok() {
+            continue;
+        }
+        if count != 2 {
+            return Err("回收目录结构不完整".into());
+        }
+        let digest = vault::digest(&storage::read(&path)?.1);
+        let record = known
+            .iter()
+            .find(|r| {
+                r.id == name
+                    && r.imported_digest
+                        .clone()
+                        .unwrap_or_else(|| vault::digest(&serde_json::to_string(r).unwrap()))
+                        == digest
+            })
+            .ok_or("回收清单不在本机可信记录中，已保留副本")?;
+        let items = inventory(&physical(&entry.path, &record.payload()))?;
+        if items.len() != record.items.len()
+            || items
+                .iter()
+                .zip(&record.items)
+                .any(|(a, b)| a.relative != b.relative || a.hash != b.hash)
+        {
+            return Err("回收内容与原始记录不符".into());
+        }
+        entry.changes.trash.push(Record {
+            id: name,
+            original: record.original.clone(),
+            bin: bin.id,
+            items,
+            imported_digest: Some(digest),
+        });
+    }
+    let total = entry.changes.trash.len();
+    if total == 0 {
+        return Err("没有可核验的迁入记录".into());
+    }
+    entry.changes.owned = Some([owner.id, trash.id]);
+    update(state, entry.clone())?;
+    state.active.as_mut().unwrap().entry = entry;
+    Ok(total)
+}
+#[tauri::command]
+pub async fn import_trash(books: tauri::State<'_, Books>, epoch: String) -> Result<usize> {
+    adopt(&mut *books.lock()?, &epoch)
 }
 #[tauri::command]
 pub fn list_trash(books: tauri::State<'_, Books>, epoch: String) -> Result<serde_json::Value> {

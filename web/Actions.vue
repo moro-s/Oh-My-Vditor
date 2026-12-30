@@ -211,6 +211,8 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
     if(n?.node){
       const item=books.byId.get(n.node);
       menus.more=[
+        {label:books.prefs.notes[n.node]?.star?"取消收藏":"收藏笔记",icon:Star,run:()=>books.organize("star",{node:n.node})},
+        {label:"编辑标签",icon:Tags,run:()=>{books.sheet={kind:"assign",node:n.node!};}},
         {label:"更名",icon:FilePenLine,run:()=>books.edit("rename",item)},
         {label:"移动到文件夹",icon:Folder,run:()=>books.edit("move",item)},
         {label:"导出 Markdown 副本",icon:Upload,run:()=>file("export",n)},

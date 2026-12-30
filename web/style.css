@@ -393,3 +393,17 @@ footer{white-space:nowrap}
 .noteLinks button{display:block;word-break:break-all;text-align:left}
 .imports{padding:8px;background:var(--block);border-radius:6px}
 .imports>button{float:right}
+
+.labelRow,.bookFilters,.cacheInfo,.labelChoices label,#organize .rowActions{display:flex;align-items:center;gap:5px}
+.labelRow .entry{min-width:0;flex:1}
+.bookFilters,.cacheInfo{flex-wrap:wrap;margin:0 12px 7px;font-size:12px;color:var(--muted)}
+.bookFilters button,.cacheInfo button{color:var(--accent);padding:4px 6px;max-width:100%;background:var(--on)}
+.bookFilters svg{width:13px;height:13px}
+.cacheInfo progress{width:36%;accent-color:var(--accent)}
+.labelChoices{max-height:40vh}
+.labelChoices label{padding:8px;gap:8px;overflow-wrap:anywhere}
+#organize .rowActions button{padding:8px 12px}
+#organize table{font-size:13px;text-align:center;width:100%}
+#organize .reportItem{display:grid;justify-items:start;text-align:left;width:100%;gap:4px;padding:8px}
+.reportItem span{max-width:100%}
+#left .caption .tool.on{color:var(--accent)}

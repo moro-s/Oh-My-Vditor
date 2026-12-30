@@ -2,11 +2,12 @@ import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
 import { desktop, invoke, scoped } from "./persistence";
 import { useWorkspace, dirty, type FileData } from "./workspace";
+import {organization} from "./organization";
 import type { Mode } from "./editor";
 
 export type Workspace = { key:string; name:string; path:string };
 type List = { entries:Workspace[]; last?:string };
-export type Node = { id:string; path:string; directory:boolean; readonly:boolean };
+export type Node = { id:string; path:string; directory:boolean; readonly:boolean; created:number; modified:number };
 type Page = { id:string; active:boolean; pinned:boolean; scroll:number; source_scroll:number; mode:Mode };
 type Tree = { epoch:string; nodes:Node[]; warnings:string[]; tabs:Page[] };
 type Hit = { id:string; body:boolean; offset:number; snippet:string };
@@ -16,6 +17,7 @@ export type Target={id:string;path:string;directory:boolean};
 
 export const useBooks = defineStore("books",()=>{
   const w=useWorkspace();
+  const org=organization();
   const list=ref<Workspace[]>([]);
   const key=ref("");
   const current=computed(()=>list.value.find(b=>b.key===key.value));
@@ -42,6 +44,7 @@ export const useBooks = defineStore("books",()=>{
   }
   function reset(){
     opening++;
+    org.resetPrefs();
     key.value="";
     nodes.value=[]; warnings.value=[]; hits.value=[];
     expanded.clear();
@@ -70,6 +73,24 @@ export const useBooks = defineStore("books",()=>{
     cleanup(()=>{live=false;clearTimeout(timeout);});
   },{flush:"sync"});
 
+  let rebuildRequested=false;
+  async function rebuild(){
+    if(w.busy || !w.book)return;
+    rebuildRequested=true;
+    try{
+      if(await run("refresh"))w.notice="正在重建检索缓存，授权、标签、草稿和历史均保留";
+    }finally{rebuildRequested=false;}
+  }
+  watch(()=>[w.book,w.savedRevision] as const,([epoch],_,cleanup)=>{
+    if(!epoch)return;
+    const force=rebuildRequested;
+    const timer=setTimeout(async()=>{
+      const times=await org.syncIndex(force);
+      if(times && w.book===epoch)nodes.value=nodes.value.map(n=>times[n.id]?{...n,created:times[n.id][0],modified:times[n.id][1]}:n);
+    },180);
+    cleanup(()=>clearTimeout(timer));
+  });
+
   async function open(id:string,hit?:Hit,anchor?:{offset:number;length:number;line:string}){
     if(w.busy || !w.book) return;
     const seq=++opening, epoch=w.book, query=w.query;
@@ -90,18 +111,19 @@ export const useBooks = defineStore("books",()=>{
       const n=existing || add(node,file);
       reveal(node.path);
       if(hit?.body || anchor) {
-        const offset=anchor?.offset??hit!.offset;
+        let offset=anchor?.offset??hit!.offset;
         const actual=n.draft.source.slice(offset,offset+query.length);
         if(!anchor && actual.toLowerCase()!==query.toLowerCase()){
-          w.notice="命中内容已改变，请重新扫描";
-          return;
+          const lower=(s:string)=>s.replace(/[A-Z]/g,c=>c.toLowerCase());
+          offset=lower(n.draft.source).indexOf(lower(query));
+          if(offset<0){w.notice="已保存的命中在当前编辑稿中不存在，已保留缓冲";return;}
         }
         n.locate={offset,length:anchor?.length??query.length};
         if(n.mode!=="sv"){
           if(n.ready) w.mode("sv");
           else { n.mode="sv"; if(existing) n.epoch++; }
         }
-        w.notice=anchor?"已定位标题 · "+node.path:"已在源码分屏中定位匹配文字";
+        w.notice=anchor?"已定位原文 · "+node.path:"已在源码分屏中定位匹配文字";
       } else w.notice=node.path;
     }catch(e){if(seq===opening && epoch===w.book) w.notice=String(e);}
   }
@@ -141,7 +163,8 @@ export const useBooks = defineStore("books",()=>{
     nodes.value=tree.nodes;
     w.paths=Object.fromEntries(tree.nodes.map(n=>[n.id,n.path]));
     key.value=target;
-    if(!refresh) expanded.clear();
+    if(!refresh){expanded.clear();org.resetPrefs();}
+    await org.organize("list");
     warnings.value=tree.warnings;
     let selected=0;
     for(const tab of pages) {
@@ -250,5 +273,5 @@ export const useBooks = defineStore("books",()=>{
   function cancel(){
     if(request.value) void invoke("cancel_scan",{request:request.value}).catch(e=>w.notice=String(e));
   }
-  return { edit,operation,apply,recovery,list,current,key,nodes,byId,hits,expanded,warnings,request,problem,searching,searchError,open,run,start,cancel };
+  return { ...org,rebuild,edit,operation,apply,recovery,list,current,key,nodes,byId,hits,expanded,warnings,request,problem,searching,searchError,open,run,start,cancel };
 });

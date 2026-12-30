@@ -21,19 +21,39 @@ pub(super) struct Upload {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Request {
-    Start { name: String, size: usize },
-    Append { token: String, chunk: String },
-    Finish { token: String },
-    Cancel { token: String },
-    Resources { text: String },
-    Open { href: String },
-    Navigate { href: String },
+    Start {
+        name: String,
+        size: usize,
+    },
+    Append {
+        token: String,
+        chunk: String,
+    },
+    Finish {
+        token: String,
+    },
+    Cancel {
+        token: String,
+    },
+    Resources {
+        text: String,
+    },
+    Open {
+        href: String,
+        expected: Option<String>,
+    },
+    ResolveId {
+        href: String,
+    },
+    Navigate {
+        href: String,
+    },
 }
 fn ext(name: &str) -> String {
     name.rsplit_once('.')
         .map_or(String::new(), |(_, s)| s.to_ascii_lowercase())
 }
-fn raster(name: &str) -> Option<&'static str> {
+pub(super) fn raster(name: &str) -> Option<&'static str> {
     match ext(name).as_str() {
         "png" => Some("image/png"),
         "jpeg" | "jpg" => Some("image/jpeg"),
@@ -42,7 +62,7 @@ fn raster(name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-fn links(text: &str) -> impl Iterator<Item = (bool, String)> + '_ {
+pub(super) fn links(text: &str) -> impl Iterator<Item = (bool, String)> + '_ {
     Parser::new_ext(
         text.trim_start_matches('\u{feff}'),
         Options::ENABLE_FOOTNOTES | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS,
@@ -53,7 +73,8 @@ fn links(text: &str) -> impl Iterator<Item = (bool, String)> + '_ {
         _ => None,
     })
 }
-fn resources(root: &Path, path: &str, text: &str) -> Value {
+fn resources(scan: &Scan, path: &str, text: &str) -> Value {
+    let root = &scan.entry.path;
     let mut images = HashMap::new();
     let mut warnings = vec![];
     let mut targets = vec![];
@@ -77,7 +98,7 @@ fn resources(root: &Path, path: &str, text: &str) -> Value {
             continue;
         }
         let mut preview = || -> Result<String> {
-            let rel = crate::names::target(path, &href)?;
+            let rel = joplin::resolve(scan, path, href.split('#').next().unwrap())?;
             let mime = raster(&rel).ok_or("不支持的图片类型")?;
             let file = physical(root, &rel);
             let _pin = storage::directory(file.parent().ok_or("路径无效")?)?;
@@ -279,27 +300,34 @@ fn launch(path: &Path) -> Result<()> {
     Ok(())
 }
 fn open(
-    entry: &Entry,
+    scan: &Scan,
     path: &str,
     text: &str,
     href: &str,
+    expected: Option<&str>,
     run: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
     if !links(text).any(|(image, d)| !image && d == href) {
         return Err("请先保存并核对附件链接".into());
     }
-    let rel = crate::names::target(path, href)?;
-    let file = physical(&entry.path, &rel);
+    let rel = joplin::resolve(scan, path, href.split('#').next().unwrap())?;
+    if href.starts_with(":/") && expected != Some(&rel) {
+        return Err("附件映射已改变，请重试".into());
+    }
+    let file = physical(&scan.entry.path, &rel);
     let _pin = storage::directory(file.parent().ok_or("路径无效")?)?;
     let (mut input, _) = storage::binary(&file)?;
     let mut header = [0; 1024];
     let n = input.read(&mut header).map_err(io)?;
-    match ext(&rel).as_str() {
-        "pdf" if header[..n].starts_with(b"%PDF-") => {}
-        "txt" if !header[..n].contains(&0) && !header[..n].starts_with(b"MZ") => {}
-        _ => return Err("仅可打开已核验的 PDF 或 TXT".into()),
-    }
+    validate(&rel, &header[..n])?;
     run(&file)
+}
+pub(super) fn validate(rel: &str, header: &[u8]) -> Result<()> {
+    match ext(rel).as_str() {
+        "pdf" if header.starts_with(b"%PDF-") => Ok(()),
+        "txt" if !header.contains(&0) && !header.starts_with(b"MZ") => Ok(()),
+        _ => Err("仅可打开已核验的 PDF 或 TXT".into()),
+    }
 }
 fn execute(scan: &mut Scan, node: String, request: Request) -> Result<Value> {
     use Request::*;
@@ -344,10 +372,20 @@ fn execute(scan: &mut Scan, node: String, request: Request) -> Result<Value> {
             .filter(|i| i.node == node)
             .ok_or("导入已失效")?
             .finish(&path, |_| Ok(())),
-        Resources { text } => Ok(resources(&scan.entry.path, &path, &text)),
+        Resources { text } => Ok(resources(scan, &path, &text)),
         Navigate { href } => navigate(scan, &path, &disk, &href),
-        Open { href } => {
-            open(&scan.entry, &path, &disk, &href, launch)?;
+        ResolveId { href } => {
+            if !href.starts_with(":/") || !links(&disk).any(|(img, d)| !img && d == href) {
+                return Err("链接已变化".into());
+            }
+            Ok(json!(joplin::resolve(
+                scan,
+                &path,
+                href.split('#').next().unwrap()
+            )?))
+        }
+        Open { href, expected } => {
+            open(scan, &path, &disk, &href, expected.as_deref(), launch)?;
             Ok(Value::Null)
         }
         _ => unreachable!(),
@@ -368,7 +406,7 @@ pub async fn attachment(
     execute(state.active.as_mut().unwrap(), node, request)
 }
 
-fn navigate(scan: &Scan, path: &str, disk: &str, href: &str) -> Result<Value> {
+pub(super) fn navigate(scan: &Scan, path: &str, disk: &str, href: &str) -> Result<Value> {
     if !links(disk).any(|(img, d)| !img && d == href) {
         return Err("链接已变化，请保存后重新打开".into());
     }
@@ -376,7 +414,7 @@ fn navigate(scan: &Scan, path: &str, disk: &str, href: &str) -> Result<Value> {
     let rel = if link.is_empty() {
         path.to_owned()
     } else {
-        crate::names::target(path, link)?
+        joplin::resolve(scan, path, link)?
     };
     let mut matches = scan
         .nodes

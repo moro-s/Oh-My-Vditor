@@ -84,10 +84,12 @@ export function useAttachments(host:Ref<HTMLElement|undefined>,n:Note){
     if(w.active!==n || w.busy || !n.node)return;
     const epoch=w.book;
     try{
-      if(/\.(pdf|txt)(?:#|$)/i.test(href)){
-        const name=decodeURIComponent(href.split("#")[0].split("/").at(-1)!);
+      const expected=href.startsWith(":/")?await request<string>("resolve_id",{href}):undefined;
+      if(epoch!==w.book || w.active!==n)return;
+      if(/\.(pdf|txt)(?:#|$)/i.test(expected||href)){
+        const name=expected?.split("/").at(-1)??decodeURIComponent(href.split("#")[0].split("/").at(-1)!);
         if(!window.confirm("使用系统默认应用打开 "+name+"（"+name.split(".").at(-1)?.toUpperCase()+"）？"))return;
-        await request("open",{href});
+        await request("open",{href,expected});
       }else{
         const dest=await request<Destination>("navigate",{href});
         if(epoch===w.book && w.active===n)await books.open(dest.id,undefined,dest.anchor);
