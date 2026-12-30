@@ -58,6 +58,7 @@ try {
     assert.ok((await page.locator("#editor").innerText()).includes("Alpha"));
     await page.locator("#space").click();
     await page.locator("#popup").getByText("关闭笔记库",{exact:true}).click();
+    await page.locator("#space").getByText("本次会话",{exact:true}).waitFor();
     await page.locator("#editor .format [data-type=undo]").waitFor();
     assert.equal(await page.locator(".current .tabTitle").innerText(),first);
   },{cwd:root});
