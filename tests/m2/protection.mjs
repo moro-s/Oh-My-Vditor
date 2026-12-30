@@ -140,7 +140,8 @@ async function verifyDrafts(){
     await p.locator("#left [title=重新扫描]").click();
     await p.locator("#state").getByText("保存失败").waitFor();
     await p.keyboard.press("Control+s");
-    await p.locator(".compareFiles").waitFor();
+    // The comparison opens before the asynchronous disk read completes.
+    await p.locator("#files fieldset:enabled .compareFiles").waitFor();
     assert.deepEqual(await p.locator(".compareFiles textarea").evaluateAll(rows=>rows.map(el=>el.value)),["外部版本","未提交甲"]);
     assert.equal(await readFile(file,"utf8"),"外部版本");
     await p.locator(".compareFiles textarea").last().fill("人工合并");

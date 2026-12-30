@@ -18,6 +18,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - 使用 Node.js 26 运行直接加载 TypeScript 的调度测试。运行 `npm run desktop:installer` 生成需要预装 WebView2 的当前用户 NSIS 测试包。性能测试设置 `BASELINE_EXE` 和 `M0_TEST_EXE` 为两个优化版的绝对路径，用 `BASELINE_NAME` 和 `CANDIDATE_NAME` 明确名称后运行 `npm run test:performance`。
 - [M2.0 技术验证](M2.0.md)使用 Node.js 26、Windows NTFS 和可创建文件符号链接与目录联接的测试环境。用 `npm run test:m2:fixtures` 创建合成库，`npm run test:m2:search` 单独测量检索。真实剪贴板和资源管理器拖放需另跑 `npm run test:m2:windows`，仅在操作人同意替换剪贴板时点击开始。不要将自动事件计为系统操作。
 - [M2.1](M2.1.md) 的只读库命令在 `src-tauri/src/library.rs`，工作区状态在 `web/books.ts`。`npm run test:webview` 包含预置临时授权和目录权限回归。另跑 `npm run test:m2:picker`，用系统窗口实选脚本创建的临时目录。两者串行执行，均可通过 `M0_TEST_EXE` 指定优化版。只读验证要核对监视事件、文件身份、修改时间和清单。
+- [M2.2 文件操作](M2.2.md)在 `src-tauri/src/members.rs` 和 `src-tauri/src/operations.rs`。`npm test` 包含子进程中断与重试。`npm run test:webview` 依次执行 [库内操作](tests/m2/operations.mjs)和[权限与冲突](tests/m2/protection.mjs)等测试。只允许在独立的 NTFS 测试副本修改权限、建立联接或构造损坏清单。
 - 参照 [M1 专用工作流](.github/workflows/m1-acceptance.yml)和[安装验收脚本](tests/installer.ps1)，仅在 GitHub 托管的全新 Windows x64 虚拟机中使用 `-CleanDisposableVM`。核对安装附件来源与摘要后，在本机运行 `node tests/upgrade.mjs <旧版程序路径> <候选程序路径>` 验证真实草稿恢复，两个参数均指向免安装程序。
 - 先运行 `npm run build`，再运行 `node tests/picker-flow.mjs`，在临时源码副本中只替换选址结果，复测桌面保存与导出。原生对话框验证用 `node tests/native.mjs`，需要操作人员在各窗口按提示选址。
 - 复验 Actions 附件时，核对来源和 SHA-256 后，在临时 PowerShell 会话中将 `$env:M0_TEST_EXE` 设为下载的程序绝对路径，执行 `npm run test:webview`。检查日志中的程序路径。
