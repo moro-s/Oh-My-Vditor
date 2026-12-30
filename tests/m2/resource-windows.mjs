@@ -18,7 +18,7 @@ export async function start(p,dropOnly){
       ctx.fillStyle="#ff0000";ctx.fillRect(0,0,32,32);
       const png=await new Promise(r=>canvas.toBlob(r));
       await navigator.clipboard.write([new ClipboardItem({"image/png":png})]);
-      status.textContent="正在准备，请稍候";
+      status.textContent=window.operatorStarted?"红图已就绪，请点一下正文，再按一次 Ctrl+V":"正在准备，请稍候";
       window.operatorStarted=true;
     };
     if(dropOnly){
@@ -30,10 +30,30 @@ export async function start(p,dropOnly){
       if(!e.isTrusted || !e.target.closest("#editor textarea,#editor pre"))return;
       const data=e.clipboardData??e.dataTransfer;
       if(!data.files.length)return;
+      const file=data.files[0];
+      if(type==="paste" && (dropOnly || window.observed.length>=9)){
+        e.preventDefault();e.stopImmediatePropagation();
+        status.textContent="收到粘贴，已忽略。请按住鼠标左键拖入："+(window.expectedDrop||[]).join("、");
+        return;
+      }
+      if(type==="paste" && !dropOnly && window.observed.length<9 &&
+         (data.files.length!==1 || file.type!=="image/png" || file.name!=="image.png")){
+        e.preventDefault();e.stopImmediatePropagation();
+        status.textContent="未收到剪贴板位图，请点按钮重新准备红图，然后再按 Ctrl+V。";
+        b.textContent="重新准备红图";
+        status.append(b);
+        return;
+      }
+      if(type==="drop" && window.expectedDrop){
+        const names=Array.from(data.files,f=>f.name).sort();
+        if(JSON.stringify(names)!==JSON.stringify(window.expectedDrop)){
+          e.preventDefault();e.stopImmediatePropagation();
+          status.textContent="请重新拖入："+window.expectedDrop.join("、");
+          return;
+        }
+      }
       window.observed.push({type,count:data.files.length});
-      status.textContent=type==="paste" && (dropOnly || window.observed.length>9)
-        ? "收到的是粘贴。请用鼠标从资源管理器同时拖入四个文件，不要按 Ctrl+V"
-        : "正在自动校验，请等候下一条提示";
+      status.textContent="正在自动校验，请等候下一条提示";
     },true);
   },dropOnly);
   console.log("Ready for operator");
@@ -44,12 +64,23 @@ export async function paste(p,index,mode,word){
   await prompt(p,index+"/9　"+label+" · "+word+"　请按一次 Ctrl+V");
   await p.waitForFunction(i=>window.observed.length>=i,index,{timeout});
   assert.deepEqual(await p.evaluate(()=>window.observed.at(-1)),{type:"paste",count:1});
+  console.log("Windows clipboard image.png",index);
   await p.locator("#editor .imports").getByText(/已插入/).first().waitFor();
 }
-export async function drop(p){
-  await prompt(p,"请从「来源」同时拖入 4 个文件，放在左侧源码“投放位置”文字上");
-  await p.waitForFunction(()=>window.observed.some(e=>e.type==="drop"),null,{timeout});
-  assert.deepEqual(await p.evaluate(()=>window.observed.at(-1)),{type:"drop",count:4});
+export async function drop(p,names){
+  const previous=await p.evaluate(list=>{
+    window.expectedDrop=list.sort();
+    document.querySelector("#operator").textContent=list.length===1 && list[0]==="报告 (1).pdf"
+      ?"请只拖入「报告 (1).pdf」，放在左侧源码已有图片的 _attachments 路径中间"
+      :list.length===1
+      ?"请从「来源」只拖入「"+list[0]+"」，放在左侧源码文字上"
+      :"请从「来源」同时拖入 4 个文件，放在左侧源码“投放位置”文字上";
+    return window.observed.length;
+  },names);
+  console.log("Waiting for Windows drop",names);
+  await p.waitForFunction(n=>window.observed.slice(n).some(e=>e.type==="drop"),previous,{timeout});
+  assert.deepEqual(await p.evaluate(()=>window.observed.at(-1)),{type:"drop",count:names.length});
+  console.log("Windows drop",names);
 }
 export async function launch(p){
   // Only a click on a known fixture by the operator requests an open.

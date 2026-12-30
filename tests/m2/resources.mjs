@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import * as operator from "./resource-windows.mjs";
 const manual=process.argv.includes("--windows");
 const dropOnly=manual && process.argv.includes("--drop-only");
+const pasteOnly=manual && process.argv.includes("--paste-only");
 const skipPaste=dropOnly || process.argv.includes("--links");
+assert.ok(!(pasteOnly && skipPaste),"Choose either --paste-only or --drop-only");
 const root=generate(resolve(".m0-test"),["A"]);
 const dir=join(root,"A/库"),source=join(root,"A/来源");
 const original=manifest(source);
@@ -100,11 +102,11 @@ async function images(p,widths){
     return JSON.stringify(list.map(i=>i.naturalWidth))===JSON.stringify(expected);
   },widths);
 }
-async function drag(session,target,items,last="drop"){
+async function drag(session,target,items,last="drop",x=40){
   const box=await target.boundingBox();
   const data={items:[],files:items.map(name=>join(source,name)),dragOperationsMask:1};
   for(const type of ["dragEnter","dragOver",last])
-    await session.send("Input.dispatchDragEvent",{type,x:box.x+40,y:box.y+14,data});
+    await session.send("Input.dispatchDragEvent",{type,x:box.x+x,y:box.y+14,data});
 }
 async function verify(p){
   await open(p);
@@ -113,9 +115,9 @@ async function verify(p){
     await images(p,[32,32,32]);
     const pixels=await p.locator("#editor .vditor-preview img").evaluateAll(list=>list.map(img=>{
       const c=document.createElement("canvas").getContext("2d");c.drawImage(img,0,0);
-      return [...c.getImageData(0,0,1,1).data];
+      return img.naturalHeight===32 && c.getImageData(0,0,32,32).data.every((v,i)=>v===[255,0,0,255][i%4]);
     }));
-    assert.ok(pixels.every(x=>x.join()==="255,0,0,255"));
+    assert.deepEqual(pixels,[true,true,true]);
   }
   console.log("A01 three modes pixel check after restart OK");
 }
@@ -149,6 +151,7 @@ await runDesktop(async(p,context)=>{
       }
     }
     assert.equal((await readdir(join(dir,"_attachments"))).length,9);
+    if(pasteOnly)return;
   }
   await select(p,"链接.md","sv");
   const click=label=>p.locator("#editor .vditor-preview a").getByText(label,{exact:true}).click();
@@ -167,15 +170,25 @@ await runDesktop(async(p,context)=>{
   await select(p,"色块.md","sv");await images(p,colors.map(()=>16));
   console.log("L01 navigation and A03/A06 independent images, malformed and unsupported sources OK");
   await select(p,"投放.md","sv");
-  if(manual)await operator.drop(p);
+  if(manual)await operator.drop(p,[special,"图.png","报告 (1).pdf","文本.txt"]);
   else {
     const session=await context.newCDPSession(p);
     const names=[special,"报告 (1).pdf","文本.txt"];
     const before=manifest(dir);
+    await editor(p,"sv").evaluate(el=>{
+      el.setSelectionRange(0,2);
+      const dataTransfer=new DataTransfer();
+      dataTransfer.setData("text/plain",el.value.slice(0,2));
+      for(const type of ["dragover","drop"]){
+        el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+      }
+    });
     await drag(session,p.locator("#left"),names);
     await drag(session,editor(p,"sv"),names,"dragCancel");
     await p.waitForTimeout(350);
     assert.deepEqual(manifest(dir),before);
+    assert.equal(await editor(p,"sv").inputValue(),"投放位置\n");
+    assert.equal(await p.locator("#editor .imports").count(),0);
     await drag(session,editor(p,"sv"),names);
   }
   await p.waitForFunction(n=>document.querySelector("#editor .imports")?.innerText.match(/已插入/g)?.length===n,manual?4:3);
@@ -186,25 +199,41 @@ await runDesktop(async(p,context)=>{
     assert.deepEqual(await readFile(join(dir,"_attachments",name)),await readFile(join(source,name)));
   if(manual){
     assert.deepEqual(await readFile(join(dir,"_attachments","图.png")),await readFile(join(source,"图.png")));
-    await operator.launch(p);
   }
-  if(!manual){
+  {
     await select(p,"单项.md","sv");
-    const session=await context.newCDPSession(p);
+    const session=manual?null:await context.newCDPSession(p);
+    const expectedLinks=[];
+    const directory=join(dir,"_attachments");
     for(const name of ["图.png","报告 (1).pdf","文本.txt"]){
-      await drag(session,editor(p,"sv"),[name]);
+      const previous=await readFile(join(dir,"单项.md"),"utf8");
+      const files=new Set(await readdir(directory));
+      if(manual)await operator.drop(p,[name]);
+      else await drag(session,editor(p,"sv"),[name],"drop",name.endsWith(".pdf")?130:40);
       await p.locator("#editor .imports").getByText(/已插入/).waitFor();
       await saved(p);
       const result=await readFile(join(dir,"单项.md"),"utf8");
-      const links=Array.from(result.matchAll(/\]\(_attachments\/([^)]+)\)/g));
-      const latest=links.map(m=>decodeURIComponent(m[1])).find(file=>file.endsWith(name.slice(-4)));
-      assert.ok(latest,result);
-      assert.deepEqual(await readFile(join(dir,"_attachments",latest)),await readFile(join(source,name)));
+      const added=(await readdir(directory)).filter(file=>!files.has(file));
+      assert.equal(added.length,1);
+      const [latest]=added;
+      const encoded=latest.replaceAll(" ","%20").replaceAll("(","%28").replaceAll(")","%29");
+      const link=(name.endsWith(".png")?"!":"")+"["+latest+"](_attachments/"+encoded+")";
+      expectedLinks.push(link);
+      for(const expected of expectedLinks)assert.ok(result.includes(expected),result);
+      if(!manual && expectedLinks.length===2)assert.ok(result.includes(expectedLinks.join("")),result);
+      assert.equal(result.replace(link,""),previous);
+      assert.deepEqual(await readFile(join(directory,latest)),await readFile(join(source,name)));
       await p.locator("#editor .imports").getByText("关闭").click();
     }
-    console.log("A02 individual PNG, PDF, TXT and outside drop OK");
+    await images(p,[32]);
+    await p.waitForFunction(()=>document.querySelectorAll("#editor .vditor-preview a").length===2);
+    console.log("A02 individual PNG, PDF, TXT OK");
+  }
+  if(manual){
+    await select(p,"投放.md","sv");
+    await operator.launch(p);
   }
   assert.deepEqual(manifest(source),baseline);
   assert.equal(original.rows.length,3);
-  console.log("A02/A03 multi-file drag, cancel, exact bytes and encoded names OK");
+  console.log("A02/A03 multi-file drag, exact bytes and encoded names OK");
 },{prepare,replacedImage:/^http:\/\/tauri\.localhost\/(?:_attachments\/|(?:%[\dA-F]{2})+\/|(?:%[\dA-F]{2})+\.(?:png|jpg|webp|gif)$)/i,afterRestart:skipPaste?undefined:verify});

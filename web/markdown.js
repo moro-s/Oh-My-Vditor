@@ -1,3 +1,14 @@
+// A file dropped inside a generated attachment must not split its label or URL.
+export function attachmentDropOffset(source, offset) {
+  const links = /!?\[[^\[\]\r\n]*\]\((?:\.\.\/)*_attachments\/[^\s()]+\)/g;
+  for (const link of source.matchAll(links)) {
+    if (offset <= link.index) break;
+    const end = link.index + link[0].length;
+    if (offset < end) return end;
+  }
+  return offset;
+}
+
 // Compare the editor with its own initial serialization, not the disk bytes.
 export function unpack(text) {
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";

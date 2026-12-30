@@ -1,4 +1,25 @@
 use super::*;
+
+// Exercise the same shell call as PDF/TXT without changing the operator's
+// file associations. No new type is accepted by the application's open().
+#[test]
+#[ignore = "interactive Windows shell check on an isolated plain-text file"]
+fn shell_without_association() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp
+        .path()
+        .join(format!("无关联.omv{}", uuid::Uuid::new_v4().simple()));
+    fs::write(&file, "普通附件").unwrap();
+    let message = check_association(&file).unwrap_err();
+    assert_eq!(launch(&file).unwrap_err(), message);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "普通附件");
+    println!("{message}");
+    assert!(message.contains("默认应用") && message.contains("重试"));
+    for good in ["报告 (1).pdf", "文本.txt"] {
+        check_association(Path::new(good)).unwrap();
+    }
+}
+
 fn fixture() -> (tempfile::TempDir, Entry) {
     let t = tempfile::tempdir().unwrap();
     let root = t.path().join("库");

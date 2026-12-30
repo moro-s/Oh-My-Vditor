@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { unpack, project, encode } from "../web/markdown.js";
+import { unpack, project, encode, attachmentDropOffset } from "../web/markdown.js";
+
+test("file drops preserve adjacent attachment labels and encoded paths", () => {
+  const prefix = "笔记📎\n[普通链接](笔记.md)\n";
+  const image = "![图 (2).png](_attachments/图%20%282%29.png)";
+  const pdf = "[报告 (1).pdf](../../_attachments/报告%20%281%29.pdf)";
+  const text = prefix + image + pdf + "\n结束";
+  let start = 0;
+  for (const part of [prefix, image, pdf, "\n结束"]) {
+    for (let i = 0; i <= part.length; i++) {
+      const target = i && (part === image || part === pdf) ? part.length : i;
+      assert.equal(attachmentDropOffset(text, start + i), start + target);
+    }
+    start += part.length;
+  }
+  assert.equal(attachmentDropOffset("", 0), 0);
+});
 
 test("unchanged UTF-8, BOM, mixed line endings and missing final newline", () => {
   for (const text of ["", "\uFEFF中文\r\n段落", "a\nb\r\n", "段落\n\n"]) {

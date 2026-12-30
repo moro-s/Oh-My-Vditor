@@ -3,6 +3,7 @@ import {useWorkspace,type Note} from "./workspace";
 import {useBooks} from "./books";
 import {invoke} from "./persistence";
 import {setPreviews,renderedLink} from "./images.js";
+import {attachmentDropOffset} from "./markdown.js";
 
 type Resources={images:Record<string,string>;warnings:string[];targets:string[]};
 type Result={name:string;href:string;markdown:string};
@@ -47,7 +48,8 @@ function atDrop(el:HTMLElement,e:DragEvent){
     const offset=r && r.startContainer===mirror.firstChild ? r.startOffset : -1;
     mirror.remove();
     if(offset<0)return false;
-    el.setSelectionRange(offset,offset);
+    const position=attachmentDropOffset(el.value,offset);
+    el.setSelectionRange(position,position);
   }else{
     const r=doc.caretRangeFromPoint(e.clientX,e.clientY);
     if(!r || !el.contains(r.startContainer))return false;

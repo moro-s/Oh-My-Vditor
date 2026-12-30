@@ -208,7 +208,38 @@ impl Upload {
     }
 }
 
+// ShellExecuteW can report success for the Windows "Open with" chooser.
+// Ask for a registered handler without the Unknown fallback first.
+fn check_association(path: &Path) -> Result<()> {
+    use windows_sys::Win32::UI::Shell::{
+        AssocQueryStringW, ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID,
+    };
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .ok_or("缺少扩展名")?;
+    let name = format!(".{ext}\0").encode_utf16().collect::<Vec<_>>();
+    let mut out = [0u16; 512];
+    let mut len = out.len() as u32;
+    // SAFETY: name is NUL-terminated, len is the size of out in UTF-16 units.
+    let status = unsafe {
+        AssocQueryStringW(
+            ASSOCF_INIT_IGNOREUNKNOWN,
+            ASSOCSTR_PROGID,
+            name.as_ptr(),
+            std::ptr::null(),
+            out.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if status != 0 || out[0] == 0 {
+        return Err("未找到可用的默认应用，请设置文件关联后重试".into());
+    }
+    Ok(())
+}
+
 fn launch(path: &Path) -> Result<()> {
+    check_association(path)?;
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "shell32")]
     extern "system" {
