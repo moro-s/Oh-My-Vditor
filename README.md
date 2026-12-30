@@ -55,7 +55,7 @@ npm run desktop
 | `npm run desktop` | 构建内嵌静态资源的调试程序，不生成安装包 |
 | `npm run desktop:release` | 生成 Windows 优化版 `src-tauri/target/release/oh-my-vditor.exe` |
 | `npm test` | 运行 vue-tsc 严格类型检查，运行 Markdown 保真及 Rust 文件测试 |
-| `npm run test:desktop` | 构建并依次运行四个隔离的 Windows 测试窗口，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](tests/footnote.mjs)和[工作区交互](tests/workspace.mjs) |
+| `npm run test:desktop` | 构建并依次运行四组 Windows 测试，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](tests/footnote.mjs)和[工作区交互及进程重启](tests/workspace.mjs)。每组使用独立的临时配置 |
 | `npm run test:webview` | 跳过构建，复测 `M0_TEST_EXE` 指定的本机程序，默认选择调试版 |
 
 **M0 有条件通过。** [Windows 构建 b62a0e2](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52687799081) 已通过脚注、多级列表和 Joplin 图片预览复验。跨段修改仍可能重排表格。遇到提示时请先取消另存并核对“将写入副本”。详见 [M0 验证记录](M0.md)。
