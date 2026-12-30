@@ -1,0 +1,118 @@
+import type Editor from "vditor";
+import { project, encode, unpack } from "./markdown.js";
+import { setPreviews } from "./images.js";
+
+export type Mode = ReturnType<Editor["getCurrentMode"]>;
+export type Snapshot = { text: string; source: string; review: boolean };
+declare const Vditor: typeof Editor;
+declare const mermaid: { initialize(options: Record<string, unknown>): void };
+
+// Preloaded locally so Vditor cannot initialize a diagram with loose HTML handling.
+const initialize = mermaid.initialize.bind(mermaid);
+mermaid.initialize = options => initialize({ ...options, securityLevel: "strict" });
+
+// The source textarea preserves intentional trailing newlines that getValue() trims.
+function value(editor: Editor) {
+  const mode = editor.getCurrentMode();
+  if (mode === "sv") return editor.vditor.element.querySelector<HTMLTextAreaElement>(".vditor-sv")!.value;
+
+  // Vditor 4.0.1 appends reference definitions and footnotes on every input,
+  // including IME cancellation. Compare the same layout on both sides without
+  // moving live nodes (selection/undo) or changing the raw export in Compare.
+  const { element } = editor.vditor[mode]!;
+  const definitions = [":scope > [data-type=link-ref-defs-block]", ":scope > [data-type=footnotes-block]"];
+  const blocks = definitions.flatMap(selector => [...element.querySelectorAll(selector)]);
+  if (blocks.every((block, i) => block === element.children[element.children.length - blocks.length + i])) {
+    return editor.getValue();
+  }
+  const copy = element.cloneNode(true) as HTMLElement;
+  for (const selector of definitions) copy.append(...copy.querySelectorAll(selector));
+  const { lute } = editor.vditor;
+  const markdown = mode === "ir" ? lute.VditorIRDOM2Md(copy.innerHTML) : lute.VditorDOM2Md(copy.innerHTML);
+  return markdown.replaceAll("\u00a0", " ");
+}
+
+export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
+  images: Record<string, string>, initial: Snapshot, mode: Mode, update: (s: Snapshot) => void) {
+  const original = unpack(text);
+  let { source, review } = initial;
+  let baseline: string | undefined;
+  let composing = false;
+  let disposed = false;
+  let range: Range | undefined;
+  setPreviews(root, images);
+
+  function refresh() {
+    if (disposed || composing || baseline === undefined) return;
+    const next = project(source, baseline, value(editor));
+    update({ source: next.source, review: review || next.review, text: encode(original, next.source) });
+  }
+  const editor: Editor = new Vditor(root, {
+    cdn: new URL("./vendor", location.href).href,
+    lang: "zh_CN", mode, value: source, height: "auto", placeholder: "开始写作…",
+    cache: { enable: false }, link: { isOpen: false }, image: { isPreview: false },
+    toolbar: ["undo", "redo", "|", "headings", "bold", "italic", "strike", "|", "list",
+      "ordered-list", "check", "quote", "|", "inline-code", "code", "link", "table", "edit-mode"],
+    toolbarConfig: { pin: false },
+    preview: { mode: "both", actions: [], delay: 120, math: { engine: "KaTeX" },
+      hljs: { renderMenu(_code, menu) { menu.replaceChildren(); menu.hidden = true; } },
+      markdown: { sanitize: true }, render: { media: { enable: false } } },
+    undoDelay: 250, input: refresh,
+    after() {
+      if (disposed) return;
+      const bar = root.querySelector(".vditor-toolbar")!;
+      for (const item of Array.from(bar.children)) {
+        if (!item.querySelector("[data-type=edit-mode]")) tools.append(item);
+      }
+      editor.clearStack();
+      baseline = value(editor);
+      refresh();
+    },
+  });
+  const events = new AbortController();
+  const { signal } = events;
+  root.addEventListener("compositionstart", () => { composing = true; }, { signal });
+  root.addEventListener("compositionend", () => {
+    composing = false;
+    requestAnimationFrame(refresh);
+  }, { signal });
+  document.addEventListener("selectionchange", () => {
+    const selection = window.getSelection();
+    if (selection?.rangeCount && root.contains(selection.anchorNode)) {
+      range = selection.getRangeAt(0).cloneRange();
+    }
+  }, { signal });
+  return {
+    refresh,
+    get ready() { return !composing && baseline !== undefined; },
+    get composing() { return composing; },
+    raw: () => editor.getValue(),
+    restore() {
+      if (editor.getCurrentMode() === "sv") {
+        root.querySelector<HTMLTextAreaElement>(".vditor-sv")?.focus({ preventScroll: true });
+      } else if (range && root.contains(range.commonAncestorContainer)) {
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      }
+    },
+    switchMode(next: Mode) {
+      if (!this.ready || next === editor.getCurrentMode()) return;
+      const current = project(source, baseline!, value(editor));
+      source = current.source;
+      review ||= current.review;
+      baseline = undefined;
+      range = undefined;
+      root.querySelector<HTMLButtonElement>('.vditor-toolbar button[data-mode="' + next + '"]')!.click();
+      editor.setValue(source, true);
+      baseline = value(editor);
+      refresh();
+    },
+    destroy() {
+      disposed = true;
+      events.abort();
+      setPreviews(root, {});
+      editor.destroy();
+    },
+  };
+}

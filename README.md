@@ -2,7 +2,7 @@
 
 一个以本地 `.md` 文件为中心的开源桌面编辑器原型。你可以在正文中编辑表格、查看公式和流程图，另存后仍能用其他编辑器打开笔记，用 Git 检查修改范围。
 
-> **M0 · Windows 技术原型**　已支持打开 UTF-8 Markdown、三种编辑模式、离线公式和流程图、源码对比及另存新副本。尚无安装包或正式版本。初始说明中的 QinMD 沿用仓库名 Oh-My-Vditor。
+> **M0.5 · Windows 本地开发版**　已支持打开 UTF-8 Markdown、三种编辑模式、离线公式和流程图、源码对比及另存新副本。尚无安装包或正式版本。初始说明中的 QinMD 沿用仓库名 Oh-My-Vditor。
 
 [开发与协作](AGENTS.md) · [路线图](RoadMap.md) · [版本与发布](Release.md) · [许可证](LICENSE)
 
@@ -16,7 +16,7 @@
 
 ## 技术方案与待验证项
 
-原型使用 Rust + [Tauri 2](https://v2.tauri.app/) + [Vditor](https://github.com/Vanessa219/vditor)。下表包含后续笔记库与同步计划，M0 仅处理单个文件。
+前端采用 Vue 3、TypeScript、Pinia 和 Vite。桌面端使用 Rust + [Tauri 2](https://v2.tauri.app/) + [Vditor](https://github.com/Vanessa219/vditor)。下表包含后续笔记库与同步计划，M0.5 可以同时打开多份文件。
 
 | 层次 | 职责 | 首要验证 |
 | --- | --- | --- |
@@ -26,7 +26,9 @@
 
 [Vditor 4.0.1](https://cdn.jsdelivr.net/npm/vditor@4.0.1/README.md) 已锁定。编辑器、KaTeX、Mermaid、中文语言包和公式字体由本地构建提供。
 
-## 在 Windows 上运行 M0
+## 在 Windows 上运行 M0.5
+
+[界面设计规范](UI-Design.md) · [开发与验收计划](M0.5-Plan.md) · [定版交互原型](prototypes/workspace/README.md)
 
 需要 [Tauri 2 的 Windows 构建环境](https://v2.tauri.app/start/prerequisites/)、Rust MSVC 工具链、Node.js 与 npm。实测版本为 Rust 1.98.1、Node.js 26.13.1、npm 12.2.3、WebView2 158.0.4370.45。首次安装与编译需要联网取得依赖。
 
@@ -40,22 +42,29 @@ npm run desktop
 
 启动后会打开[会议记录样例](samples/demo.md)。用 `Ctrl+O` 打开 `.md` 或 `.markdown`，用 `Ctrl+S` 另存为**尚不存在**的文件。点击“对比源码”查看原文、Vditor 原始导出与拟写入的副本。文件读取和写入由系统对话框限定。
 
+- 点击“新建”建立会话笔记或文件夹。笔记列表支持右键操作、搜索和标签筛选。“文件 → 最近删除”可恢复本次会话删除的笔记。关闭标签后仍可点笔记重新打开。
+- 标签左侧可固定或取消固定。使用右上角布局按钮换边或隐藏侧栏，拖动分隔线调节尺寸。按 F8 进入或退出专注，Ctrl+, 打开全局设置。Ctrl+Alt+7、8、9 分别切换所见即所得、即时渲染与源码分屏。
+- **退出前逐篇另存。** 只有界面偏好与快捷键跨会话保留。更名、移动、删除、标签和收藏仅影响会话。同步和图片、PDF、HTML 导出尚未开放。Markdown 导出走另存副本，保留原始文件。
+
 **请使用测试副本。** 切换模式会重置撤销历史，关闭窗口没有草稿恢复。多处复杂编辑可能触发格式重排提示，建议先在源码分屏核对。附件管理、自动保存和同步尚未实现。
 
 | 命令 | 用途 |
 | --- | --- |
-| `npm run build` | 将前端和所需本地资源复制到 `dist` |
+| `npm run build` | 用 Vite 打包前端并复制离线资源到 `dist` |
 | `npm run dev` | 启动 Tauri 开发窗口，前端修改后重新运行以刷新静态副本 |
 | `npm run desktop` | 构建内嵌静态资源的调试程序，不生成安装包 |
 | `npm run desktop:release` | 生成 Windows 优化版 `src-tauri/target/release/oh-my-vditor.exe` |
-| `npm test` | 检查前端入口语法，运行 Markdown 保真及 Rust 文件测试 |
-| `npm run test:desktop` | 构建并依次运行三个隔离的 Windows 测试窗口，验证离线渲染、图片预览、中文输入和[脚注及多级列表保真](tests/footnote.mjs) |
+| `npm test` | 运行 vue-tsc 严格类型检查，运行 Markdown 保真及 Rust 文件测试 |
+| `npm run test:desktop` | 构建并依次运行四个隔离的 Windows 测试窗口，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](tests/footnote.mjs)和[工作区交互](tests/workspace.mjs) |
+| `npm run test:webview` | 跳过构建，复测 `M0_TEST_EXE` 指定的本机程序，默认选择调试版 |
 
 **M0 有条件通过。** [Windows 构建 b62a0e2](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52687799081) 已通过脚注、多级列表和 Joplin 图片预览复验。跨段修改仍可能重排表格。遇到提示时请先取消另存并核对“将写入副本”。详见 [M0 验证记录](M0.md)。
 
 打开 Joplin 导出的 Markdown 时，请保留原有目录结构。三种模式可预览行内图片，路径形如 `../../_resources/0123456789abcdef0123456789abcdef.png`。文件名须为 32 位十六进制 ID，支持 PNG、JPEG、GIF 和 WebP。每次打开最多检查 512 处匹配，单图限 8 MiB，合计限 32 MiB。另存仅写 Markdown，不复制图片。将副本移到其他目录可能导致原有相对路径失效。
 
-### 下载 Windows x64 测试构建
+### 下载 Windows x64 测试构建（远端分支）
+
+M0.5 开发分支仅在本机验收，以下说明适用于已推送的构建。
 
 登录 GitHub，在 [Actions](https://github.com/moro-s/Oh-My-Vditor/actions) 中打开目标提交对应的 **Windows build** 成功记录，从 **Artifacts** 下载 `Oh-My-Vditor-windows-x64-<提交哈希>`。附件保留 14 天。
 

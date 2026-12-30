@@ -1,0 +1,114 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from "vue";
+import { Calendar, Columns2, Ellipsis, Eye, Hash, Pencil, Star } from "@lucide/vue";
+import { mountEditor } from "./editor";
+import { useWorkspace, shortcuts, tagColor, type Note, type Heading } from "./workspace";
+
+const props = defineProps<{ note: Note; active: boolean }>();
+defineEmits<{ more: [event: MouseEvent] }>();
+const w = useWorkspace();
+const note = props.note;
+const name = computed(() => note.name.replace(/\.md$|\.markdown$/i, ""));
+// Keep the actual heading editable while avoiding a second display title.
+const sameTitle = computed(() => note.draft.source.match(/^#\s+([^\n]+)/)?.[1].trim() === name.value);
+const host = ref<HTMLElement>();
+const paper = ref<HTMLElement>();
+const tools = ref<HTMLElement>();
+const modes = { wysiwyg: Eye, ir: Pencil, sv: Columns2 };
+let headings: Heading[] = [];
+let preview: HTMLElement;
+let observer: MutationObserver;
+let frame = 0;
+
+function scroller() { return note.mode === "sv" ? preview : paper.value!; }
+function track() {
+  if (!props.active || !note.ready) return;
+  const el = scroller();
+  const top = el.getBoundingClientRect().top;
+  const height = el.scrollHeight - el.clientHeight;
+  w.progress = height > 0 ? Math.min(100, Math.round(el.scrollTop * 100 / height)) : 100;
+  w.position = Math.max(0, headings.findLastIndex(h => h.target.getBoundingClientRect().top <= top + 40));
+}
+function outline() {
+  if (!props.active || !note.ready) return;
+  const container = note.mode === "sv" ? preview : host.value!.querySelector(".vditor-" + note.mode + " pre[contenteditable]");
+  if (!container) return;
+  headings = Array.from(container.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"), target => ({
+    target, title: target.innerText.replace(/^#+\s*/, "").trim(), level: Number(target.tagName[1]),
+  })).filter(h => h.title);
+  w.headings = headings;
+  track();
+}
+function schedule() {
+  cancelAnimationFrame(frame);
+  frame = requestAnimationFrame(outline);
+}
+function jump(index: number) {
+  const target = headings[index]?.target;
+  if (!target) return;
+  const el = scroller();
+  el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top - 18;
+  w.position = index;
+}
+onMounted(() => {
+  const root = host.value!;
+  const editor = mountEditor(root, tools.value!, note.text, note.images, note.draft, note.mode, snapshot => {
+    note.draft = snapshot;
+    if (!note.ready) {
+      preview = root.querySelector<HTMLElement>(".vditor-preview")!;
+      observer = new MutationObserver(schedule);
+      observer.observe(preview, { subtree: true, childList: true });
+      preview.addEventListener("scroll", track);
+      note.ready = true;
+    }
+    schedule();
+  });
+  function format(command: string) {
+    tools.value?.querySelector<HTMLButtonElement>('[data-type="' + command + '"]')?.click();
+  }
+  w.sessions.set(note.id, { editor, format, jump });
+});
+watch(() => props.active, async active => {
+  if (!active) return;
+  await nextTick();
+  w.session(note)?.editor.restore();
+  schedule();
+});
+watch(() => note.mode, schedule);
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame);
+  observer?.disconnect();
+  preview?.removeEventListener("scroll", track);
+  w.session(note)?.editor.destroy();
+  w.sessions.delete(note.id);
+});
+</script>
+
+<template>
+  <section v-show="active" :id="active ? 'editor' : undefined" class="pane" :class="{ splitview: note.mode === 'sv' }">
+    <div class="toolbar">
+      <div class="format" ref="tools"></div>
+      <div class="mode" role="group" aria-label="编辑模式">
+        <button v-for="(icon,id) in modes" :key="id" :data-view="id" :aria-pressed="id === note.mode"
+          :aria-label="shortcuts[id][0]" :title="[shortcuts[id][0], w.keys[id]].filter(Boolean).join(' · ')"
+          @click="w.mode(id)"><component :is="icon"/></button>
+      </div>
+    </div>
+    <div class="paper scroller" ref="paper" @scroll="track">
+      <article :class="{ compact: sameTitle }">
+        <div class="heading">
+          <span v-if="!sameTitle" class="title truncate" :title="note.name">{{ name }}</span>
+          <button class="tool favorite" :class="{on: note.star}" title="收藏笔记" :aria-pressed="note.star"
+            @click="note.star = !note.star"><Star class="star"/></button>
+          <button class="tool" title="更多操作" @click="$emit('more', $event)"><Ellipsis/></button>
+        </div>
+        <div class="meta"><Calendar class="date"/><span title="本次打开时间">{{ note.opened }}</span>
+          <span v-if="note.tags.length" class="sep"></span>
+          <button v-for="tag in note.tags" :key="tag" class="chip" :style="{'--tag': tagColor(tag)}"
+            @click="w.tag = tag; w.prefs.left = true; w.focus = false"><Hash class="hash"/>{{ tag }}</button>
+        </div>
+        <div ref="host"></div>
+      </article>
+    </div>
+  </section>
+</template>

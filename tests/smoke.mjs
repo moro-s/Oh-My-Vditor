@@ -41,7 +41,9 @@ await runDesktop(async page => {
   await page.locator("#compare").click();
   assert.equal(await page.locator("#output").inputValue(), next);
   const assets = await page.evaluate(() => performance.getEntriesByType("resource").map(e => e.name));
-  assert.deepEqual(assets.filter(url => !url.startsWith("http://tauri.localhost/")), []);
+  // Tauri's local IPC listener protects unsaved tabs on window close.
+  assert.deepEqual(assets.filter(url => !url.startsWith("http://tauri.localhost/") &&
+    url !== "http://ipc.localhost/plugin%3Aevent%7Clisten"), []);
   assert.ok(assets.some(url => url.endsWith(".woff2")));
   console.log("Local resources:", assets.length, "No external URLs. Formula and graph updates OK.");
   await page.locator("#review button").click();

@@ -1,0 +1,76 @@
+<script setup lang="ts">
+import { ref, onMounted } from "vue";
+import { SlidersHorizontal, Library, RefreshCw, Keyboard, X } from "@lucide/vue";
+import { actions, defaults, defaultKeys, keyName, ranges, shortcuts, useWorkspace, type Action } from "./workspace";
+
+const props = defineProps<{ page: string }>();
+defineEmits<{ close: [] }>();
+const pages = { 外观与编辑: SlidersHorizontal, 工作区: Library, 同步: RefreshCw, 快捷键: Keyboard };
+const page = ref(props.page);
+const dialog = ref<HTMLDialogElement>();
+const recording = ref<Action>();
+const hint = ref("");
+const w = useWorkspace();
+onMounted(() => dialog.value!.showModal());
+
+function record(e: KeyboardEvent) {
+  const action = recording.value;
+  if (!action || e.isComposing || e.key === "Tab") return;
+  e.preventDefault();
+  e.stopPropagation();
+  hint.value = "";
+  const combo = keyName(e);
+  if (e.key === "Escape") recording.value = undefined;
+  else if (e.key === "Backspace" || e.key === "Delete") {
+    w.keys[action] = "";
+    recording.value = undefined;
+  } else if (combo) {
+    const other = actions.find(id => id !== action && w.keys[id] === combo);
+    if (other) hint.value = "已用于“" + shortcuts[other][0] + "”";
+    else if (/^Ctrl\+(Z|Y|X|C|V|A|B|I|R|W|T|L|P|F|U|Shift\+Z|Alt\+[1-6])$|^Alt\+F4$|^F(5|12)$/.test(combo)) {
+      hint.value = "该组合由编辑器或系统保留";
+    } else {
+      w.keys[action] = combo;
+      recording.value = undefined;
+    }
+  } else if (!["Control", "Alt", "Shift"].includes(e.key)) hint.value = "请使用 Ctrl、Alt 组合键或功能键";
+}
+</script>
+
+<template>
+  <dialog ref="dialog" class="preferences" aria-label="全局设置" @close="$emit('close')" @keydown.capture="record">
+    <div class="caption">全局设置<span class="spacer"></span><button title="关闭" @click="dialog?.close()"><X/></button></div>
+    <div id="content">
+      <nav id="tabs"><button v-for="(icon, key) in pages" :key="key" :class="{active: page === key}"
+        @click="page = key; recording = undefined; hint = ''"><component :is="icon"/>{{ key }}</button></nav>
+      <div id="settingsPane"><h2 id="settingsTitle">{{ page }}</h2>
+        <div id="options">
+          <div v-if="page === '外观与编辑'" id="ranges">
+            <label v-for="[id, label, min, max] in ranges" :key="id">{{ label }}
+              <input type="range" :min="min" :max="max" v-model.number="w.prefs[id]"><span>{{ w.prefs[id] }} px</span>
+            </label>
+          </div>
+          <template v-else-if="page === '快捷键'">
+            <div id="keyRows"><div v-for="id in actions" :key="id" class="keyRow">{{ shortcuts[id][0] }}
+              <button class="keyCap" :class="{recording: recording === id}" :aria-label="shortcuts[id][0]"
+                @click="recording = id; hint = ''" @blur="recording = undefined">
+                {{ recording === id ? '请按组合键' : w.keys[id] || '未设置' }}</button>
+            </div></div>
+            <span id="keyHint" role="status" :class="{warning: hint}">{{ hint || '点击按键录制，Esc 取消，退格键清除。' }}</span>
+          </template>
+          <template v-else-if="page === '工作区'">
+            <p class="context">当前会话 · {{ w.live.length }} 篇笔记</p>
+            <p>用“文件 → 打开文件”添加 Markdown。文件夹、标签和收藏仅在本次会话有效。退出前请逐篇另存需要保留的修改。</p>
+            <p class="hint">本地笔记库和目录选择计划在 M2 开放。</p>
+          </template>
+          <template v-else><p class="context">仅本地</p><p>同步尚未启用。WebDAV 和 Git 将在同步与冲突处理完成后开放。</p></template>
+          <div class="actions">
+            <button v-if="page === '外观与编辑'" @click="Object.assign(w.prefs, defaults)">恢复默认布局</button>
+            <button v-if="page === '快捷键'" @click="Object.assign(w.keys, defaultKeys); hint = ''">恢复默认快捷键</button>
+            <button class="primary" @click="dialog?.close()">完成</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+</template>
