@@ -1,7 +1,7 @@
 // W05 is run only on an isolated test machine. Use the installed program's
 // actual private data directory across the two installations and uninstall.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
@@ -27,7 +27,9 @@ if(phase==="restore") {
   const port=server.address().port;
   server.close();
   const child=spawn(app,[],{env:{...process.env,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port+" --proxy-server=http://127.0.0.1:9 --disable-background-networking"}});
+    WEBVIEW2_USER_DATA_FOLDER:join(root,"WebView2"),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port+" --disable-gpu --proxy-server=http://127.0.0.1:9 --disable-background-networking"}});
+  child.stderr.on("data",chunk=>console.log("WebView stderr",String(chunk).slice(0,250)));
   let browser;
   console.log("Testing installed program",phase,child.pid);
   try {
@@ -35,6 +37,12 @@ if(phase==="restore") {
     for(let i=0;i<450;i++){
       if(child.exitCode!==null) throw Error("Installed app exited "+child.exitCode);
       const targets=await fetch("http://127.0.0.1:"+port+"/json/list").then(r=>r.json()).catch(()=>[]);
+      if(i===70 || i===300) {
+        console.log("WebView targets",targets.map(t=>[t.type,t.url?.slice(0,60)]));
+        console.log(execFileSync("powershell.exe",["-NoProfile","-Command",
+          "Get-Process -Name oh-my-vditor,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId,MainWindowTitle | Format-Table; exit 0"
+        ],{encoding:"utf8",windowsHide:true}));
+      }
       if(targets.some(t=>t.url.includes("tauri.localhost"))) {ready=true;break;}
       await wait(100);
     }

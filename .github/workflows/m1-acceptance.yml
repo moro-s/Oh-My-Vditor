@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   installation:
@@ -39,10 +40,42 @@ jobs:
           node-version: "26.13.1"
           cache: npm
 
+      - name: Check for an identical application from a prior run
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only a change to the test harness may reuse a previous pair.
+          $query = "repos/$env:GITHUB_REPOSITORY/actions/artifacts?per_page=20"
+          $response = gh api $query | ConvertFrom-Json
+          if ($LASTEXITCODE) {exit 1}
+          foreach ($a in $response.artifacts) {
+            $sha = $a.workflow_run.head_sha
+            if ($a.expired -or $a.name -ne "M1-windows-x64-$sha" -or $a.workflow_run.head_branch -ne $env:GITHUB_REF_NAME) {continue}
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($a.workflow_run.id)" | ConvertFrom-Json
+            if ($run.event -ne 'push' -or $run.path -ne '.github/workflows/m1-acceptance.yml' -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) {continue}
+            git merge-base --is-ancestor $sha HEAD
+            if ($LASTEXITCODE) {continue}
+            git diff --quiet $sha HEAD -- src-tauri web samples package.json package-lock.json scripts
+            if ($LASTEXITCODE) {continue}
+            $zip = Join-Path $env:RUNNER_TEMP 'm1.zip'
+            gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$($a.id)/zip" > $zip
+            if ($LASTEXITCODE -or ("sha256:" + (Get-FileHash $zip).Hash) -ne $a.digest) {throw 'Artifact digest mismatch'}
+            Expand-Archive -LiteralPath $zip -DestinationPath artifact
+            $sources = Get-Content artifact/SOURCE.txt
+            if ($sources -notcontains "candidate $sha" -or $sources -notcontains "previous $env:PREVIOUS") {throw 'Unexpected installer source'}
+            Write-Output "Rechecking verified test builds from $sha, artifact $($a.id)"
+            'found=true' >> $env:GITHUB_OUTPUT
+            break
+          }
+          exit 0
+
       - name: Set up Rust for MSVC
+        if: steps.reuse.outputs.found != 'true'
         run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
 
       - name: Cache Cargo dependencies
+        if: steps.reuse.outputs.found != 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
@@ -52,15 +85,19 @@ jobs:
         run: npm ci --no-fund --no-audit
 
       - name: Check Rust formatting
+        if: steps.reuse.outputs.found != 'true'
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
       - name: Test Markdown, build local assets and test storage
+        if: steps.reuse.outputs.found != 'true'
         run: npm test
 
       - name: Check Rust warnings
+        if: steps.reuse.outputs.found != 'true'
         run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Build previous test installer in a separate worktree
+        if: steps.reuse.outputs.found != 'true'
         run: |
           git worktree add --detach previous $env:PREVIOUS
           if ($LASTEXITCODE) {exit 1}
@@ -82,6 +119,7 @@ jobs:
           Copy-Item src-tauri/target/release/bundle/nsis/*test.1_x64-setup.exe artifact/previous.exe
           Copy-Item src-tauri/target/release/oh-my-vditor.exe artifact/previous-app.exe
       - name: Build candidate installer
+        if: steps.reuse.outputs.found != 'true'
         run: |
           npm run desktop:installer
           if ($LASTEXITCODE) {exit 1}
@@ -97,7 +135,7 @@ jobs:
           ./tests/installer.ps1 -PreviousInstaller artifact/previous.exe -CandidateInstaller artifact/candidate.exe -CandidateExe artifact/oh-my-vditor.exe -CleanDisposableVM | Tee-Object artifact/W05.txt
 
       - name: Upload test builds and evidence
-        if: always()
+        if: always() && steps.reuse.outputs.found != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: M1-windows-x64-${{ github.sha }}
