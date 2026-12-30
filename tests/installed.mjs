@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { join } from "node:path";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { prepareSession } from "./session.mjs";
 const [phase,root,app,dir]=process.argv.slice(2);
 assert.ok(["seed","upgrade","restore"].includes(phase));
@@ -26,28 +26,36 @@ if(phase==="restore") {
   await once(server,"listening");
   const port=server.address().port;
   server.close();
-  const child=spawn(app,[],{env:{...process.env,
+  const before=await stat(join(dir,"catalog.json"),{bigint:true});
+  const child=spawn(app,[],{stdio:"inherit",env:{...process.env,
     WEBVIEW2_USER_DATA_FOLDER:join(root,"WebView2"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port="+port+" --disable-gpu --proxy-server=http://127.0.0.1:9 --disable-background-networking"}});
-  child.stderr.on("data",chunk=>console.log("WebView stderr",String(chunk).slice(0,250)));
   let browser;
   console.log("Testing installed program",phase,child.pid);
   try {
     let ready=false;
+    let host="127.0.0.1";
     for(let i=0;i<450;i++){
       if(child.exitCode!==null) throw Error("Installed app exited "+child.exitCode);
-      const targets=await fetch("http://127.0.0.1:"+port+"/json/list").then(r=>r.json()).catch(()=>[]);
-      if(i===70 || i===300) {
+      host=i%2===0?"127.0.0.1":"[::1]";
+      const targets=await fetch("http://"+host+":"+port+"/json/list").then(r=>r.json()).catch(e=>{
+        if(i===70||i===71) console.log("WebView connection",host,e.cause?.code);
+        return [];
+      });
+      if(i===70) {
+        const after=await stat(join(dir,"catalog.json"),{bigint:true});
+        console.log("Startup catalog refreshed",before.ino!==after.ino);
         console.log("WebView targets",targets.map(t=>[t.type,t.url?.slice(0,60)]));
         console.log(execFileSync("powershell.exe",["-NoProfile","-Command",
-          "Get-Process -Name oh-my-vditor,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name,Id,SessionId,MainWindowTitle | Format-Table; exit 0"
+          "Get-CimInstance Win32_Process -Filter 'Name = \"msedgewebview2.exe\"' | Where-Object ParentProcessId -eq "+child.pid+
+          " | ForEach-Object {Write-Output ('Test runtime received isolation argument: '+$_.CommandLine.Contains('--proxy-server=http://127.0.0.1:9')+' and CDP argument: '+$_.CommandLine.Contains('--remote-debugging-port="+port+"'))}; exit 0"
         ],{encoding:"utf8",windowsHide:true}));
       }
       if(targets.some(t=>t.url.includes("tauri.localhost"))) {ready=true;break;}
       await wait(100);
     }
     assert.ok(ready,"Installed WebView did not expose the application within 45 s");
-    browser=await chromium.connectOverCDP("http://127.0.0.1:"+port);
+    browser=await chromium.connectOverCDP("http://"+host+":"+port);
     const page=browser.contexts()[0].pages()[0];
     console.log("WebView",browser.version());
     const input=page.locator("#editor textarea.vditor-sv");
