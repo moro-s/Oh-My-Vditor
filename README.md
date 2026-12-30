@@ -6,7 +6,9 @@
 
 [开发与协作](AGENTS.md) · [路线图](RoadMap.md) · [版本与发布](Release.md) · [许可证](LICENSE)
 
-M0.5 已通过 Windows 构建复验。M1 开发分支已通过 32 项验收，已合入 `release/v0.1.0`。详见 [M1 开发计划](M1-Plan.md)、[验收标准](M1-Acceptance.md)和[实测报告](M1.md)。
+M0.5 已通过 Windows 构建复验。M1 已通过 32 项验收，合入 `release/v0.1.0` 后通过 [Windows Build #9](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52734094228) 下载复验。详见 [M1 开发计划](M1-Plan.md)、[验收标准](M1-Acceptance.md)和[实测报告](M1.md)。
+
+M2 仍处于规划阶段，见[本地笔记库与附件开发计划](M2-Plan.md)和[验收标准](M2-Acceptance.md)。当前程序的会话文件夹仍只影响本次会话。
 
 ## 想解决的三个问题
 
