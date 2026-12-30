@@ -53,10 +53,15 @@ function apply(all:boolean) {
   cursor.value=Math.max(0,hits.value.findIndex(i=>i>=start+replacement.value.length));
   select(0);
 }
+// Native dialogs restore the previously focused control synchronously.
+// The close event runs later and must not steal focus from a new target.
+function restoreIfUnfocused() {
+  if (!dialog.value?.open && document.activeElement===document.body) w.session()?.editor.restore();
+}
 defineExpose({show});
 </script>
 <template>
-  <dialog ref="dialog" id="find" @close="w.session()?.editor.restore()">
+  <dialog ref="dialog" id="find" @close="restoreIfUnfocused">
     <div class="caption">{{ replace?'查找和替换':'查找' }} · Markdown 源码</div>
     <div class="fileBody">
       <label class="field">查找内容<input ref="field" v-model="query" @input="cursor=0" @keydown.enter.prevent="select($event.shiftKey?-1:1)"></label>

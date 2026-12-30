@@ -112,6 +112,29 @@ async function check(page){
   await ui("#find:visible").waitFor();
   await page.keyboard.press("Escape");
   await ui("#search").fill("");
+  const report="甲库乙篇 会议纪要 beta\n";
+  assert.equal(await ui("#editor textarea.vditor-sv").inputValue(),report);
+  // WebView queues close after dialog.close(). A user can already have
+  // selected a different field before the old close listener runs.
+  await page.keyboard.press("Control+h");
+  await ui("#find:visible").waitFor();
+  const focus=await page.evaluate(async()=>{
+    const dialog=document.querySelector("#find");
+    const closed=new Promise(resolve=>dialog.addEventListener("close",resolve,{once:true}));
+    dialog.close();
+    const field=document.querySelector("#search");
+    field.focus();
+    await closed;
+    return document.activeElement.id;
+  });
+  assert.equal(focus,"search","late find close must not focus the Markdown selection");
+  await page.keyboard.type("beta");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Backspace");
+  assert.equal(await ui("#search").inputValue(),"");
+  assert.equal(await ui("#editor textarea.vditor-sv").inputValue(),report);
+  assert.equal(await readFile(join(a,"项目乙/周报.md"),"utf8"),report);
+  console.log("Find close preserved search focus, editor selection and saved bytes");
   assert.equal(await ui(".docTab").count(),2);
   console.log("Q01 search, source selection and per-note find OK");
   await page.screenshot({path:".m0-test/m21-workspace.png"});
