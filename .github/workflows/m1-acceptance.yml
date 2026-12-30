@@ -1,0 +1,102 @@
+name: M1 Windows acceptance
+
+on:
+  push:
+    branches: [feature/m1-file-editor]
+    paths:
+      - '.github/workflows/m1-acceptance.yml'
+      - 'src-tauri/**'
+      - 'web/**'
+      - 'scripts/**'
+      - 'samples/**'
+      - 'package*.json'
+      - 'tests/installed.mjs'
+      - 'tests/installer.ps1'
+      - 'tests/session.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  installation:
+    name: W05 clean Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      RUSTUP_TOOLCHAIN: 1.98.1
+      CARGO_INCREMENTAL: "0"
+      PREVIOUS: 28dee8fec7103e14482db3248162ce5e188c453cbd0278095e39425c2856b0eb
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          cache: npm
+
+      - name: Set up Rust for MSVC
+        run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rustfmt,clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install locked frontend dependencies
+        run: npm ci --no-fund --no-audit
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Test Markdown, build local assets and test storage
+        run: npm test
+
+      - name: Check Rust warnings
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build previous test installer in a separate worktree
+        run: |
+          git worktree add --detach previous $env:PREVIOUS
+          if ($LASTEXITCODE) {exit 1}
+          Push-Location previous
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) {exit 1}
+          $config = Get-Content src-tauri/installer.json -Raw | ConvertFrom-Json -AsHashtable
+          $config['version'] = '0.0.0-test.1'
+          $file = Join-Path $env:RUNNER_TEMP 'previous.json'
+          $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $file -Encoding utf8
+          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'src-tauri/target'
+          npm run tauri -- build --ci --config $file --bundles nsis -- --locked
+          if ($LASTEXITCODE) {exit 1}
+          Pop-Location
+          New-Item -ItemType Directory -Path artifact | Out-Null
+          Copy-Item src-tauri/target/release/bundle/nsis/*test.1_x64-setup.exe artifact/previous.exe
+          Copy-Item src-tauri/target/release/oh-my-vditor.exe artifact/previous-app.exe
+      - name: Build candidate installer
+        run: |
+          npm run desktop:installer
+          if ($LASTEXITCODE) {exit 1}
+          Copy-Item src-tauri/target/release/bundle/nsis/*_0.0.0_x64-setup.exe artifact/candidate.exe
+          Copy-Item src-tauri/target/release/oh-my-vditor.exe artifact/oh-my-vditor.exe
+          Copy-Item LICENSE,README.md artifact/
+          Get-ChildItem artifact/*.exe | ForEach-Object { "$( (Get-FileHash $_.FullName).Hash )  $($_.Name)" } | Set-Content artifact/SHA256SUMS.txt
+          "previous $env:PREVIOUS","candidate $env:GITHUB_SHA" | Set-Content artifact/SOURCE.txt
+      - name: Install, open offline, upgrade, uninstall and restore
+        timeout-minutes: 8
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,OSArchitecture
+          ./tests/installer.ps1 -PreviousInstaller artifact/previous.exe -CandidateInstaller artifact/candidate.exe -CandidateExe artifact/oh-my-vditor.exe -CleanDisposableVM | Tee-Object artifact/W05.txt
+
+      - name: Upload test builds and evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: M1-windows-x64-${{ github.sha }}
+          path: artifact/
+          if-no-files-found: warn
+          retention-days: 14

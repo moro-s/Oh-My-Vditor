@@ -123,6 +123,11 @@ function remove(v:Version) {
     const live=w.notes.find(n=>n.draftKey===v.key);
     if(live && dirty(live)) throw Error("该草稿仍在编辑，请通过关闭标签处理");
     await invoke("discard_draft",{key:v.key});
+    if(live) {
+      live.checkpoint=undefined;
+      live.stamp=0;
+      live.recovered=false;
+    }
     versions.value=(await w.catalog()).drafts;
     selected.value=versions.value[0];
   });

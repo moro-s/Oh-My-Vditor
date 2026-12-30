@@ -6,7 +6,7 @@ import { unpack } from "./markdown.js";
 export type Version = { key:string; document?:string; name:string; text:string; time:number; review:boolean; base:string };
 export type Catalog = {
   recent: {key:string; name:string; folder:string}[];
-  tabs: {key:string; mode:Mode; scroll:number; pinned:boolean; active:boolean}[];
+  tabs: {key:string; mode:Mode; scroll:number; source_scroll:number; pinned:boolean; active:boolean}[];
   drafts: Version[];
   warnings: string[];
   bytes: number;
@@ -35,7 +35,7 @@ export function status(n: Note) {
   if (!n.ready) return "正在载入…";
   if (n.writing) return "保存中…";
   if (n.failure) return "保存失败";
-  if (n.saved === n.draft.text) return n.handle ? "已保存" : "无待保存修改";
+  if (n.saved === n.draft.text && !n.recovered) return n.handle ? "已保存" : "无待保存修改";
   if (n.draft.review) return "需核对格式";
   if (n.recovered) return "待确认恢复";
   if (n.checkpoint === n.draft.text) return n.handle ? "未保存 · 已留草稿" : "草稿已保留";
@@ -91,7 +91,9 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
         const previous=n.handle;
         await discard();
         Object.assign(n,file,{saved:text,failure:"",recovered:false,conflict:false,draftKey:crypto.randomUUID()});
-        replaceBuffer(n,text);
+        const latest=n.draft;
+        replaceBuffer(n,latest.text,latest.text!==text && latest.review);
+        if(latest.text!==text) await checkpoint();
         if (previous) await invoke("release_document",{handle:previous});
         notify("已另存为 "+n.name+"，请核对相对图片路径");
       } else notify("已导出 "+file.name);
@@ -99,8 +101,7 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
     }
     if (text===n.saved && !n.recovered) {
       await discard();
-      n.failure="";
-      return true;
+      return !n.failure;
     }
     if (kind==="auto" && (!delay() || !n.handle || n.failure || n.recovered || n.deleted || n.retained)) {
       await checkpoint();

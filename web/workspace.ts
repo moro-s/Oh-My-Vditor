@@ -26,6 +26,7 @@ export interface Note extends FileData {
   checkpoint?: string;
   stamp: number;
   scroll: number;
+  sourceScroll: number;
   folder: string;
   tags: string[];
   star: boolean;
@@ -151,7 +152,8 @@ export const useWorkspace = defineStore("workspace", () => {
     const { text } = file;
     const id = notes.value.length + 1;
     notes.value.push({ ...file, id, folder, key:file.key || crypto.randomUUID(), draftKey:crypto.randomUUID(), conflict:false, revision:0, epoch:0,
-      writing:false, recovered:false, failure:"", stamp:0, scroll:initial?.scroll??0, tags: [], star: false, pinned: initial?.pinned??false, deleted: false,
+      writing:false, recovered:false, failure:"", stamp:0, scroll:initial?.scroll??0, sourceScroll:initial?.source_scroll??0,
+      tags: [], star: false, pinned: initial?.pinned??false, deleted: false,
       saved: text, draft: { source: unpack(text).source, text, review: false }, ready: false,
       mode: initial?.mode??options.mode, opened: new Date().toLocaleString("sv-SE").slice(0, 16) });
     query.value = tag.value = "";
@@ -167,7 +169,7 @@ export const useWorkspace = defineStore("workspace", () => {
   async function remember() {
     if (!desktop) return;
     const tabs=options.restore ? opened.value.filter(n=>n.handle).map(n=>({
-      key:n.key,mode:n.mode,scroll:n.scroll,pinned:n.pinned,active:n.id===current.value,
+      key:n.key,mode:n.mode,scroll:n.scroll,source_scroll:n.sourceScroll,pinned:n.pinned,active:n.id===current.value,
     })) : [];
     try {await invoke("remember_tabs",{tabs});}
     catch(e){notice.value="标签页记录失败 · "+String(e);}
@@ -195,7 +197,8 @@ export const useWorkspace = defineStore("workspace", () => {
     const group=n?[n]:notes.value;
     for (const item of group) session(item)?.editor.refresh();
     await Promise.all(group.map(item=>channel(item).flush()));
-    const pending=group.filter(item=>dirty(item)||item.failure||item.recovered);
+    const pending=group.filter(item=>!(item.retained && item.checkpoint===item.draft.text && !item.failure)
+      && (dirty(item)||item.failure||item.recovered));
     if (!pending.length) {
       if(n) detach(n);
       await finishClose();

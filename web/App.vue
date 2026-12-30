@@ -88,7 +88,7 @@ onMounted(async () => {
   if(!w.active) w.add({ name: "会议记录.md", text: await fetch("./demo.md").then(r => r.text()), images: {} });
   if(w.library?.drafts.length || w.library?.warnings.length) files.value?.show("恢复草稿");
   let timer:number;
-  watch(()=>[w.current,w.options.restore,...w.opened.map(n=>[n.key,n.pinned,n.mode,n.scroll])],()=>{
+  watch(()=>[w.current,w.options.restore,...w.opened.map(n=>[n.key,n.pinned,n.mode,n.scroll,n.sourceScroll])],()=>{
     clearTimeout(timer);
     timer=window.setTimeout(()=>w.remember(),500);
   });

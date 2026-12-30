@@ -164,7 +164,7 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
       {label:"恢复草稿",run:()=>emit("files","恢复草稿")},
       {label:"历史版本",run:n?.handle ? ()=>emit("files","历史版本") : undefined},
       {label:"比较磁盘版本",run:n?.handle ? ()=>emit("files","比较磁盘版本") : undefined},
-      comparison, recent],
+      comparison, recent, {label:"退出",run:()=>w.close()}],
     编辑: [command("find"),command("replace"),...[["撤销","undo"],["重做","redo"],["粗体","bold"],["斜体","italic"]].map(([label, key]) =>
       ({ label, run: n && (() => w.session()?.format(key)) }))],
     视图: [...layout, command("focus"), command("wysiwyg"), command("ir"), command("sv")],

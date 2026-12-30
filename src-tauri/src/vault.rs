@@ -82,6 +82,8 @@ pub struct Tab {
     key: String,
     mode: String,
     scroll: f64,
+    #[serde(default)]
+    source_scroll: f64,
     pinned: bool,
     active: bool,
 }
@@ -187,10 +189,9 @@ impl Vault {
         let parent = storage::guard(path)?;
         let (identity, text) = storage::read(path)?;
         let path = path.canonicalize().map_err(|e| e.to_string())?;
-        let found = self
-            .open
-            .iter()
-            .find(|(_, b)| b.loc.identity == identity || b.loc.path == path);
+        let found = self.open.iter().find(|(_, b)| {
+            b.loc.identity == identity && b.loc.path == path && b.loc.parent == parent.id
+        });
         if let Some((handle, b)) = found {
             return Ok(Document {
                 key: b.loc.key.clone(),
@@ -204,7 +205,7 @@ impl Vault {
             .catalog
             .recent
             .iter()
-            .find(|r| r.identity == identity && r.parent == parent.id)
+            .find(|r| r.identity == identity && r.parent == parent.id && r.path == path)
             .map(|r| r.key.clone())
             .unwrap_or_else(token);
         let loc = Location {
@@ -299,7 +300,17 @@ impl Vault {
         let _guard = loc.check()?;
         let (id, current) = storage::read(&loc.path)?;
         if id != loc.identity {
-            return Err("文件已被替换，请另存后重新打开".into());
+            // A post-commit metadata failure can leave a live handle on the old
+            // identity. A retry may acknowledge only our exact staged version.
+            let receipt = load::<Pending>(&self.path("pending", &loc.key)?).ok();
+            if current != text
+                || !receipt.is_some_and(|p| {
+                    p.old == loc.identity && p.next == id && p.checksum == digest(&current)
+                })
+            {
+                return Err("文件已被替换，请另存后重新打开".into());
+            }
+            loc.identity = id;
         }
         if current != text {
             if current != b.base {
@@ -327,11 +338,19 @@ impl Vault {
                     }
                     Ok(())
                 })?;
-            history.truncate(10);
-            if history.len() == 10 {
+        }
+        if self
+            .path("pending", &loc.key)?
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            let mut history = self.history(&loc.key)?;
+            if history.len() > 10 {
+                history.truncate(10);
                 self.put("history", &loc.key, &history)?;
             }
         }
+        self.remember(&loc)?;
         self.open.insert(
             handle.into(),
             Binding {
@@ -339,7 +358,6 @@ impl Vault {
                 base: text.into(),
             },
         );
-        self.remember(&loc)?;
         let _ = fs::remove_file(self.path("pending", &loc.key)?);
         Ok(())
     }
@@ -382,7 +400,17 @@ impl Vault {
         let mut new = Snapshot::new(key, name, text, base, review);
         new.document = document;
         let time = new.time;
-        let prev = self.snapshots("draft", key)?;
+        let prev = match self.snapshots("draft", key) {
+            Ok(items) => items,
+            Err(_) => {
+                // Preserve damaged bytes before replacing the draft. Never
+                // overwrite the last verified backup with an unreadable copy.
+                let path = self.path("draft", key)?;
+                fs::copy(&path, self.path("damaged", &token())?)
+                    .map_err(|e| format!("隔离损坏草稿失败（{e}）"))?;
+                vec![]
+            }
+        };
         if !prev.is_empty() {
             self.put("backup", key, &prev)?;
         }
@@ -461,6 +489,7 @@ impl Vault {
                 next.recent.iter().any(|r| r.key == t.key)
                     && matches!(t.mode.as_str(), "ir" | "sv" | "wysiwyg")
                     && t.scroll >= 0.0
+                    && t.source_scroll >= 0.0
             })
             .collect();
         self.catalog(next)
@@ -528,6 +557,35 @@ mod tests {
         assert!(v.save(&d.handle, "错误").is_err());
     }
     #[test]
+    fn replacement_requires_fresh_authorization() {
+        let (_dir, mut v, path, d) = setup();
+        assert!(v.save(path.to_str().unwrap(), "伪造").is_err());
+        fs::remove_file(&path).unwrap();
+        assert!(v.save(&d.handle, "不能重建").is_err());
+        assert!(!path.exists());
+        fs::write(&path, "同名新文件").unwrap();
+        let next = v.open_path(&path).unwrap();
+        assert_ne!(next.handle, d.handle);
+        assert_ne!(next.key, d.key);
+        assert_eq!(next.text, "同名新文件");
+        assert!(v.save(&d.handle, "旧修改").is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "同名新文件");
+    }
+    #[test]
+    fn retry_after_catalog_failure_does_not_rewrite() {
+        let (_dir, mut v, path, d) = setup();
+        let catalog = v.dir.join("catalog.json");
+        fs::rename(&catalog, v.dir.join("previous")).unwrap();
+        fs::create_dir(&catalog).unwrap();
+        assert!(v.save(&d.handle, "新内容").is_err());
+        let saved = storage::read(&path).unwrap();
+        assert_eq!(saved.1, "新内容");
+        fs::remove_dir(catalog).unwrap();
+        v.save(&d.handle, "新内容").unwrap();
+        assert_eq!(storage::read(&path).unwrap(), saved);
+        assert_eq!(v.history(&d.key).unwrap().len(), 1);
+    }
+    #[test]
     fn history_rotation_and_restart() {
         let (dir, mut v, path, d) = setup();
         for i in 1..=12 {
@@ -558,6 +616,14 @@ mod tests {
         let lib = v.library().unwrap();
         assert!(!lib.warnings.is_empty());
         assert_eq!(lib.drafts[0].text, "第一版");
+        v.checkpoint(&d.key, None, d.name.clone(), "第三版", "原稿", false)
+            .unwrap();
+        assert_eq!(v.library().unwrap().drafts[0].text, "第三版");
+        assert_eq!(v.snapshots("backup", &d.key).unwrap()[0].text, "第一版");
+        assert!(fs::read_dir(&v.dir)
+            .unwrap()
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().starts_with("damaged-")));
         v.discard(&d.key).unwrap();
         assert!(v.library().unwrap().drafts.is_empty());
         fs::create_dir(v.path("history", &d.key).unwrap()).unwrap();

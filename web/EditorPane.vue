@@ -20,11 +20,21 @@ let preview: HTMLElement;
 let observer: MutationObserver;
 let frame = 0;
 let resume = note.scroll;
+let source: HTMLTextAreaElement | null;
+let resumeSource = note.sourceScroll;
+
+function trackSource() {
+  if (source && props.active && note.mode==="sv") note.sourceScroll=source.scrollTop;
+}
 
 function scroller() { return note.mode === "sv" ? preview : paper.value!; }
 function track() {
   if (!props.active || !note.ready) return;
   const el = scroller();
+  if (note.mode==="sv" && source && resumeSource>0 && source.scrollHeight>source.clientHeight) {
+    source.scrollTop=resumeSource;
+    resumeSource=0;
+  }
   if(resume>0) {
     if(el.scrollHeight<=el.clientHeight) return;
     el.scrollTop=resume;
@@ -63,6 +73,8 @@ onMounted(() => {
     w.update(note,snapshot);
     if (!note.ready) {
       preview = root.querySelector<HTMLElement>(".vditor-preview")!;
+      source = root.querySelector<HTMLTextAreaElement>("textarea.vditor-sv");
+      source?.addEventListener("scroll",trackSource);
       observer = new MutationObserver(schedule);
       observer.observe(preview, { subtree: true, childList: true });
       preview.addEventListener("scroll", track);
@@ -86,6 +98,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
   observer?.disconnect();
   preview?.removeEventListener("scroll", track);
+  source?.removeEventListener("scroll",trackSource);
   w.session(note)?.editor.destroy();
   w.sessions.delete(note.id);
 });
