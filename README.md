@@ -28,7 +28,7 @@
 
 ## 在 Windows 上运行 M0.5
 
-[界面设计规范](UI-Design.md) · [开发与验收计划](M0.5-Plan.md) · [定版交互原型](prototypes/workspace/README.md)
+[界面设计规范](UI-Design.md) · [开发与验收计划](M0.5-Plan.md) · [M0.5 本机验收](M0.5.md) · [定版交互原型](prototypes/workspace/README.md)
 
 需要 [Tauri 2 的 Windows 构建环境](https://v2.tauri.app/start/prerequisites/)、Rust MSVC 工具链、Node.js 与 npm。实测版本为 Rust 1.98.1、Node.js 26.13.1、npm 12.2.3、WebView2 158.0.4370.45。首次安装与编译需要联网取得依赖。
 
