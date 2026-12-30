@@ -45,10 +45,28 @@ for(const mode of ["sv","ir","wysiwyg"]) {
       }
       await caret();
       if(d.list) {
+        await page.evaluate(()=>{
+          window.stopTrace?.abort();
+          window.stopTrace=new AbortController();
+          window.imeTrace=[];
+          for(const event of ["compositionstart","compositionend","blur","focus","input"]) {
+            window.addEventListener(event,e=>window.imeTrace.push([event,Math.round(e.timeStamp),e.data??"",e.isComposing,document.hasFocus()]),
+              {capture:true,signal:window.stopTrace.signal});
+          }
+        });
         await compose("xin");
-        if(d.text===mini) await page.waitForTimeout(2350);
+        if(d.text===mini) {
+          await page.waitForTimeout(2350);
+          console.log("Before cancellation",mode,JSON.stringify(await page.evaluate(()=>window.imeTrace)));
+          assert.equal(await readFile(d.path,"utf8"),d.text);
+        }
         await compose("");
         await page.waitForTimeout(350);
+        const trace=await page.evaluate(()=>{window.stopTrace.abort();return window.imeTrace;});
+        console.log("After cancellation",mode,JSON.stringify(trace));
+        assert.deepEqual(trace.filter(event=>event[0]==="compositionend").map(event=>event[2]),[""],
+          "Expected a real cancellation. An earlier focus change may commit the composition.");
+        assert.equal(await readFile(d.path,"utf8"),d.text);
         await page.keyboard.press("Control+s");
         await page.waitForTimeout(200);
         assert.equal(await readFile(d.path,"utf8"),d.text);

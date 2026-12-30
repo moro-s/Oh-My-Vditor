@@ -99,3 +99,52 @@ await runDesktop(async page=>{
   assert.ok((await readdir(profile)).some(f=>f.startsWith("damaged-")));
   console.log("R03 damaged draft, verified fallback, quarantine and retry OK");
 }});
+let lastSnapshot;
+await runDesktop(async page=>{
+  await state(page,"已保存");
+  const input=page.locator(source);
+  const calls=[];
+  page.on("request",req=>{
+    const u=new URL(req.url());
+    if(u.hostname==="ipc.localhost") calls.push(u.pathname);
+  });
+  const {stat}=await import("node:fs/promises");
+  const before=await stat(file,{bigint:true});
+  for(const mode of ["ir","wysiwyg","sv"]) await page.locator("#editor [data-view="+mode+"]").click();
+  await page.keyboard.press("Control+s");
+  await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+  await page.waitForTimeout(4100);
+  assert.ok(!calls.includes("/save_document") && !calls.includes("/save_copy"));
+  const after=await stat(file,{bigint:true});
+  assert.equal(after.ino,before.ino);
+  assert.equal(after.mtimeNs,before.mtimeNs);
+  assert.equal(await readFile(file,"utf8"),"初始基线");
+  await page.locator("#tools [title=全局设置]").click();
+  await txt(page,"#tabs","保存与恢复");
+  await page.locator(".savePrefs input").first().uncheck();
+  await txt(page,".preferences","完成");
+  const t0=performance.now();
+  const versions=[];
+  while(performance.now()-t0<11200) {
+    const v="连续编辑第"+(versions.length+1)+"次";
+    versions.push(v);
+    await input.fill(v);
+    await page.waitForTimeout(380);
+  }
+  const draft=(await readdir(profile)).find(f=>f.startsWith("draft-"));
+  const snap=JSON.parse(await readFile(join(profile,draft),"utf8"))[0];
+  lastSnapshot=snap.text;
+  assert.ok(versions.includes(lastSnapshot));
+  assert.ok(calls.includes("/checkpoint"));
+  assert.ok(!calls.includes("/save_document"));
+  assert.equal(await readFile(file,"utf8"),"初始基线");
+  console.log("S01/R01 no-write after two delays; continuous checkpoints",versions.length,versions.indexOf(lastSnapshot)+1);
+},{prepare:opened("初始基线"),afterRestart:async page=>{
+  assert.equal(await page.locator("#files textarea").inputValue(),lastSnapshot);
+  page.once("dialog",dialog=>dialog.accept());
+  await txt(page,"#files","丢弃草稿");
+  await page.locator("#files textarea").waitFor({state:"detached"});
+  assert.ok(!(await readdir(profile)).some(f=>f.startsWith("draft-")));
+  assert.equal(await readFile(file,"utf8"),"初始基线");
+  console.log("R01 continuous snapshot verified after crash and explicitly discarded");
+}});

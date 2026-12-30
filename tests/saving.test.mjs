@@ -175,3 +175,60 @@ test("S07/R05: a delayed real persistence acknowledgement preserves edits and qu
   assert.deepEqual(writes,[{handle:"甲",text:"第一版"},{handle:"乙",text:"第三版"}]);
   assert.equal(drafts.size,0);
 });
+test("S04/S05: native picker substitute on disk preserves links, originals and existing files",async t=>{
+  const {mkdtemp,readFile,writeFile,rm}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const root=await mkdtemp(join(tmpdir(),"omv-picker-"));
+  const disk=name=>readFile(join(root,name),"utf8");
+  const original="原稿 [链接](./相对路径.md)";
+  const next=original+" 修改";
+  await writeFile(join(root,"原稿.md"),original);
+  await writeFile(join(root,"重名.md"),"不覆盖");
+  let chosen;
+  const picks=[];
+  globalThis.window={__TAURI__:{core:{async invoke(cmd,args){
+    if(cmd==="checkpoint") return Date.now();
+    if(cmd==="save_copy") {
+      picks.push(chosen);
+      if(!chosen) return null;
+      await writeFile(join(root,chosen),args.text,{flag:"wx"});
+      return {name:chosen,handle:chosen,key:chosen,text:await disk(chosen)};
+    }
+    if(cmd==="save_document") await writeFile(join(root,args.handle),args.text);
+  }}}};
+  t.after(async()=>{delete globalThis.window;await rm(root,{recursive:true,force:true});});
+  const {persistence, status}=await import("../web/persistence.ts?paths");
+  for(const name of ["样例.md","新建.md","原稿.md"]){
+    const bound=name==="原稿.md";
+    const n={key:name,handle:bound?name:undefined,name,draftKey:name,saved:bound?original:"",
+      draft:{text:next},revision:1,epoch:0,ready:true};
+    const c=persistence(n,()=>0,()=>false,()=>{});
+    await c.flush();
+    if(bound){
+      chosen="导出.md";
+      assert.equal(await c.flush("export"),true);
+      assert.match(status(n),/未保存/);
+      assert.equal(n.handle,"原稿.md");
+      assert.equal(await disk(chosen),next);
+    }
+    chosen=null;
+    assert.equal(await c.flush(bound?"saveAs":"save"),false);
+    assert.equal(n.draft.text,next);
+    chosen="重名.md";
+    assert.equal(await c.flush(bound?"saveAs":"save"),false);
+    assert.equal(await disk(chosen),"不覆盖");
+    assert.equal(n.handle,bound?name:undefined);
+    chosen="新路径 "+name;
+    assert.equal(await c.flush(bound?"saveAs":"save"),true);
+    assert.equal(await disk(chosen),next);
+    n.draft.text=next+" 续写";
+    n.revision++;
+    await c.flush("save");
+    assert.equal(await disk(chosen),next+" 续写");
+    assert.equal(await disk("原稿.md"),original);
+    if(bound) assert.equal(await disk("导出.md"),next);
+    c.cancel();
+  }
+  assert.equal(picks.length,10);
+});

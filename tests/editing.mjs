@@ -30,6 +30,11 @@ await runDesktop(async (page,context)=>{
     await mkdir(dirname(img));
     await writeFile(img,Buffer.from(png[i],"base64"));
   }
+  // The initial note may still be importing bundled KaTeX. Do not
+  // interrupt that request while reloading the newly created fixtures.
+  await page.locator("#editor .vditor-preview .katex").first().waitFor();
+  await page.locator("#editor .vditor-preview g.node").first().waitFor();
+  await page.waitForLoadState("networkidle");
   await page.reload();
   await images(page,32);
   await page.locator(".tabTitle").last().click();
@@ -89,3 +94,45 @@ await runDesktop(async (page,context)=>{
     console.log("E05/W02 persisted options, offline formula and diagram reopen OK");
   },
 });
+const lines=["开头","标题","链接","列表","任务","引用","代码","最后一段"];
+const expected=["开头","## 标题","[链接](https://)","* 列表","* [ ] 任务","> 引用","```\n代码\n```","最后一段"].join("\n\n");
+let formatted;
+await runDesktop(async page=>{
+  const input=page.locator(source);
+  await input.waitFor();
+  await page.keyboard.press("F8");
+  for(const [index,command] of ["headings","link","list","check","quote","code"].entries()) {
+    await input.evaluate((el,word)=>{
+      el.focus();
+      const pos=el.value.indexOf(word);
+      if(pos<0) throw Error("Missing target");
+      el.setSelectionRange(pos,pos+word.length);
+    },lines[index+1]);
+    await page.locator("#editor .format button[data-type="+command+"]").click();
+    if(command==="headings") await page.locator("#editor .format button[data-tag=h2]").click();
+  }
+  assert.equal(await input.inputValue(),expected);
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(()=>document.querySelector("#state").innerText==="已保存");
+  for(const mode of ["ir","wysiwyg","sv"]) await page.locator("#editor [data-view="+mode+"]").click();
+  assert.equal(await input.inputValue(),expected);
+  await page.locator("#tools [title=全局设置]").click();
+  for(const i of [0,1]){
+    const slider=page.locator("#ranges input").nth(i);
+    await slider.press("Home");
+    await slider.press("ArrowRight");
+  }
+  await page.locator(".preferences").getByText("完成").click();
+  await page.waitForTimeout(800);
+},{prepare:async dir=>{
+  formatted=join(dir,"格式.md");
+  await prepareSession(dir,[{path:formatted,text:lines.join("\n\n")}]);
+},afterRestart:async page=>{
+  assert.equal(await readFile(formatted,"utf8"),expected);
+  assert.equal(await page.locator(source).inputValue(),expected);
+  await page.locator("#editor [data-view=ir]").click();
+  const css=await page.locator("#editor .vditor-ir pre").first().evaluate(el=>[
+    getComputedStyle(el).fontSize,getComputedStyle(el.closest("article")).maxWidth]);
+  assert.deepEqual(css,["14px","601px"]);
+  console.log("E02/E05 six toolbar formats, mode changes, disk, restart, font and width OK");
+}});
