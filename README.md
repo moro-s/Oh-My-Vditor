@@ -8,7 +8,7 @@
 
 M0.5 已通过 Windows 构建复验。M1 已通过 32 项验收，合入 `release/v0.1.0` 后通过 [Windows Build #9](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52734094228) 下载复验。详见 [M1 开发计划](M1-Plan.md)、[验收标准](M1-Acceptance.md)和[实测报告](M1.md)。
 
-M2 仍处于规划阶段，见[本地笔记库与附件开发计划](M2-Plan.md)和[验收标准](M2-Acceptance.md)。当前程序的会话文件夹仍只影响本次会话。
+本地开发分支已增加 [M2.0 技术验证](M2.0.md)，见[本地笔记库与附件开发计划](M2-Plan.md)和[验收标准](M2-Acceptance.md)。当前程序的会话文件夹仍只影响本次会话。应用图标保留在 Windows 标题栏，菜单栏从“文件”开始。
 
 ## 想解决的三个问题
 
@@ -61,10 +61,13 @@ npm run desktop
 | `npm run desktop` | 构建内嵌静态资源的调试程序，不生成安装包 |
 | `npm run desktop:release` | 生成 Windows 优化版 `src-tauri/target/release/oh-my-vditor.exe` |
 | `npm run desktop:installer` | 在 `src-tauri/target/release/bundle/nsis/` 生成当前用户的 Windows x64 测试安装包。测试机需已装 WebView2，构建时可能联网下载 NSIS 工具 |
-| `npm test` | 运行 vue-tsc 严格类型检查，运行 Markdown 保真及 Rust 文件测试 |
+| `npm test` | 运行 vue-tsc 严格类型检查，运行 Markdown 保真、检索及 Rust 文件测试。M2.0 使用 Node.js 26，NTFS 临时目录须可创建符号链接和联接 |
 | `npm run test:desktop` | 构建并依次运行 Windows 测试，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](tests/footnote.mjs)、[工作区交互及进程重启](tests/workspace.mjs)、[真实临时文件保存](tests/files.mjs)及[字节保真](tests/fidelity.mjs)。每组使用独立的临时配置 |
 | `npm run test:webview` | 跳过构建，复测 `M0_TEST_EXE` 指定的本机程序，默认选择调试版 |
-| `npm run test:performance` | 将 `M05_BASELINE` 和 `M0_TEST_EXE` 分别设为 M0.5 和 M1 的优化版绝对路径后运行。每项预热一次，再测五次 |
+| `npm run test:performance` | 用 `BASELINE_EXE`、`M0_TEST_EXE` 指定两个优化版绝对路径，`BASELINE_NAME`、`CANDIDATE_NAME` 指定名称。兼容原来的 `M05_BASELINE`。预热一次，再测五次 |
+| `npm run test:m2:fixtures` | 在 .m0-test 下新建合成库与清单，不读取用户笔记 |
+| `npm run test:m2:search` | 在隔离的 WebView2 测量合成库检索原型，程序选择同 test:webview |
+| `npm run test:m2:windows` | 使用测试窗口验证系统粘贴与资源管理器拖放。点击开始会覆盖系统剪贴板，详见[步骤](M2.0.md) |
 
 **M0 有条件通过。** [Windows 构建 b62a0e2](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52687799081) 已通过脚注、多级列表和 Joplin 图片预览复验。跨段修改仍可能重排表格。遇到提示时请先取消另存并核对“拟保存内容”。详见 [M0 验证记录](M0.md)。
 

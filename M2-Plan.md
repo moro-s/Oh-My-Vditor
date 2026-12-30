@@ -1,6 +1,6 @@
 # M2 开发计划 · 本地笔记库与附件
 
-**状态**　仅规划，未开始实现。分支 `feature/m2-local-library` 从 [M1 最终复验](M1.md#合并后-windows-最终复验)通过的 `release/v0.1.0` 提交 `32ca7f8` 创建。`v0.2.0` 是[路线图](RoadMap.md)中的建议目标。下文为建议设计，验收以 [M2 验收标准](M2-Acceptance.md)为准。
+**状态**　已开展 [M2.0 基线与技术验证](M2.0.md)。M2.1 起的用户功能尚未开放。分支 `feature/m2-local-library` 从 [M1 最终复验](M1.md#合并后-windows-最终复验)通过的 `release/v0.1.0` 提交 `32ca7f8` 创建。`v0.2.0` 是[路线图](RoadMap.md)中的建议目标。下文为建议设计，验收以 [M2 验收标准](M2-Acceptance.md)为准。
 
 ## 1. 用户应能完成的一次完整操作
 
