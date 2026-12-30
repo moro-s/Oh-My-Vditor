@@ -36,6 +36,31 @@ function patchCell(raw, old, next, start, end) {
   return raw.join("\n");
 }
 
+// Formatting before an edit and relocated definitions after it can defeat
+// both anchors. Map only unique, unchanged source lines in the same order.
+function uniquePositions(lines) {
+  const positions = new Map();
+  lines.forEach((line, i) => positions.set(line, positions.has(line) ? -1 : i));
+  return positions;
+}
+
+function patchLines(raw, old, next, start, end) {
+  if (old.length !== next.length) return;
+  const positions = uniquePositions(raw);
+  const original = uniquePositions(old);
+  let previous = -1;
+  const result = raw.slice();
+  for (let i = start; i < end; i++) {
+    if (old[i] === next[i]) continue;
+    if (!old[i].trim() || old[i].includes("|") || original.get(old[i]) !== i) return;
+    const index = positions.get(old[i]) ?? -1;
+    if (index <= previous) return;
+    result[index] = next[i];
+    previous = index;
+  }
+  return result.join("\n");
+}
+
 export function project(source, baseline, edited) {
   if (edited === baseline) return { source, review: false };
   if (source === baseline) return { source: edited, review: false };
@@ -58,7 +83,7 @@ export function project(source, baseline, edited) {
     raw.splice(prefixMatches ? start : start + offset, end - start, ...next.slice(start, next.length - tail));
     return { source: raw.join("\n"), review: false };
   }
-  const patched = patchCell(raw, old, next, start, end);
+  const patched = patchLines(raw, old, next, start, end) ?? patchCell(raw, old, next, start, end);
   return patched === undefined ? { source: edited, review: true } : { source: patched, review: false };
 }
 

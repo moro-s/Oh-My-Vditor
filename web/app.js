@@ -37,7 +37,23 @@ const editor = new Vditor("editor", {
 
 // The source textarea preserves intentional trailing newlines that getValue() trims.
 function value() {
-  return editor.getCurrentMode() === "sv" ? $("editor").querySelector(".vditor-sv").value : editor.getValue();
+  const mode = editor.getCurrentMode();
+  if (mode === "sv") return $("editor").querySelector(".vditor-sv").value;
+
+  // Vditor 4.0.1 appends reference definitions and footnotes on every input,
+  // including IME cancellation. Compare the same layout on both sides without
+  // moving live nodes (selection/undo) or changing the raw export in Compare.
+  const { element } = editor.vditor[mode];
+  const definitions = [":scope > [data-type=link-ref-defs-block]", ":scope > [data-type=footnotes-block]"];
+  const blocks = definitions.flatMap(selector => [...element.querySelectorAll(selector)]);
+  if (blocks.every((block, i) => block === element.children[element.children.length - blocks.length + i])) {
+    return editor.getValue();
+  }
+  const copy = element.cloneNode(true);
+  for (const selector of definitions) copy.append(...copy.querySelectorAll(selector));
+  const { lute } = editor.vditor;
+  const markdown = mode === "ir" ? lute.VditorIRDOM2Md(copy.innerHTML) : lute.VditorDOM2Md(copy.innerHTML);
+  return markdown.replaceAll("\u00a0", " ");
 }
 
 function snapshot() {

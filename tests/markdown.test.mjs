@@ -24,3 +24,14 @@ test("edit one sentence without reformatting a table or dropping the BOM", () =>
 test("ambiguous normalization must be disclosed", () => {
   assert.equal(project("|a|\n|a|", "| a |\n| a |\n", "| b |\n| a |\n").review, true);
 });
+
+test("preserve task spacing, footnotes and table padding between separate edits", () => {
+  const source = "- [ ]  任务\n\n- 列表项目\n\n[^1]: 注\n\n|a|\n|---|\n\n末段";
+  const baseline = "- [ ] 任务\n\n- 列表项目\n\n| a |\n| --- |\n\n末段\n\n[^1]: 注\n";
+  for (const edit of [s => s.replace("列表", "列表新"), s => s.replace("列表", "清单").replace("末段", "尾段")]) {
+    assert.deepEqual(project(source, baseline, edit(baseline)), { source: edit(source), review: false });
+  }
+  for (const [raw, before] of [[source + "\n末段", baseline], [source, baseline + "末段"]]) {
+    assert.equal(project(raw, before, before.replace("末段", "尾段")).review, true);
+  }
+});

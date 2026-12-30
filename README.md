@@ -49,7 +49,9 @@ npm run desktop
 | `npm run desktop` | 构建内嵌静态资源的调试程序，不生成安装包 |
 | `npm run desktop:release` | 生成 Windows 优化版 `src-tauri/target/release/oh-my-vditor.exe` |
 | `npm test` | 检查前端入口语法，运行 Markdown 保真及 Rust 文件测试 |
-| `npm run test:desktop` | 构建并自动打开和关闭两个隔离的 Windows 测试窗口，验证离线渲染和中文输入 |
+| `npm run test:desktop` | 构建并依次运行三个隔离的 Windows 测试窗口，验证离线渲染、中文输入和[脚注保真](tests/footnote.mjs) |
+
+**M0-001 待复验。** 在 `52c1ae6` 的可视模式下，取消拼音也可能将脚注移到文末。本地修复版已通过组合事件回归。复杂文档建议使用源码分屏，另存前核对“将写入副本”。详见 [M0 验证记录](M0.md)。
 
 ### 下载 Windows x64 测试构建
 

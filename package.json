@@ -10,7 +10,7 @@
     "desktop": "tauri build --debug --no-bundle",
     "desktop:release": "tauri build --ci --no-bundle -- --locked",
     "test": "node --check web/app.js && node --test tests/markdown.test.mjs && npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml",
-    "test:desktop": "npm run desktop && node tests/smoke.mjs && node tests/input.mjs"
+    "test:desktop": "npm run desktop && node tests/smoke.mjs && node tests/input.mjs && node tests/footnote.mjs"
   },
   "dependencies": {
     "vditor": "4.0.1"
