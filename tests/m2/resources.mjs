@@ -108,8 +108,7 @@ async function drag(session,target,items,last="drop",x=40){
   for(const type of ["dragEnter","dragOver",last])
     await session.send("Input.dispatchDragEvent",{type,x:box.x+x,y:box.y+14,data});
 }
-async function verify(p){
-  await open(p);
+async function verifyPaste(p){
   for(const mode of modes){
     await select(p,mode+".md","sv");
     await images(p,[32,32,32]);
@@ -120,6 +119,18 @@ async function verify(p){
     assert.deepEqual(pixels,[true,true,true]);
   }
   console.log("A01 three modes pixel check after restart OK");
+}
+async function verify(p){
+  await open(p);
+  if(!skipPaste)await verifyPaste(p);
+  if(pasteOnly)return;
+  await select(p,"色块.md","sv");
+  await images(p,colors.map(()=>16));
+  await select(p,"单项.md","sv");
+  await images(p,[32]);
+  const labels=await p.locator("#editor .vditor-preview a").allTextContents();
+  assert.deepEqual(labels.sort(),["报告 (1) (2).pdf","文本 (2).txt"]);
+  console.log("A02/A06 offline restart: PNG, JPEG, GIF, WebP and individual imports OK");
 }
 await runDesktop(async(p,context)=>{
   console.log("fixture",root);
@@ -236,4 +247,4 @@ await runDesktop(async(p,context)=>{
   assert.deepEqual(manifest(source),baseline);
   assert.equal(original.rows.length,3);
   console.log("A02/A03 multi-file drag, exact bytes and encoded names OK");
-},{prepare,replacedImage:/^http:\/\/tauri\.localhost\/(?:_attachments\/|(?:%[\dA-F]{2})+\/|(?:%[\dA-F]{2})+\.(?:png|jpg|webp|gif)$)/i,afterRestart:skipPaste?undefined:verify});
+},{prepare,replacedImage:/^http:\/\/tauri\.localhost\/(?:_attachments\/|(?:%[\dA-F]{2})+\/|(?:%[\dA-F]{2})+\.(?:png|jpg|webp|gif)$)/i,afterRestart:verify});
