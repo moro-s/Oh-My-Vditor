@@ -66,6 +66,8 @@ body:not(.denseUI) #tabStrip{padding-inline:5px}
 .denseUI #tabs button{padding:6px 9px}
 .denseUI #ranges label{min-height:36px}
 dialog .caption button,#labels button.tool,#right .tool,.pinTab,.closeTab,#tabAdd,.tabArrow,#tabList,#left .caption button.tool{min-width:24px;min-height:24px}
+#outline .arrow{left:calc(1px + var(--indent));width:24px}
+#clear button,#syncStatus,footer button,.appearance button{min-height:24px;min-width:24px}
 .appearance{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:9px}
 .appearance div{display:flex;background:var(--panel);padding:3px;border-radius:var(--radius);border:1px solid var(--line)}
 .appearance button{min-width:68px;padding:2px 9px;font-size:13px;border-radius:calc(var(--radius) * .75)}

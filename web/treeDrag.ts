@@ -66,7 +66,9 @@ export function useTreeDrag(expanded:(path:string)=>boolean, fold:(path:string)=
     window.addEventListener("keydown",ev=>{
       if(ev.key==="Escape" && frame){ev.preventDefault();ev.stopImmediatePropagation();cancel();}
     },opts);
-    window.addEventListener("blur",cancel,opts);
+    // Pointer down moves focus between tree buttons. Only leaving the window
+    // should cancel the gesture, never a descendant's non-bubbling blur.
+    window.addEventListener("blur",cancel,{signal:events.signal});
     window.addEventListener("pointercancel",cancel,opts);
   }
   return {startDrag,drag};
