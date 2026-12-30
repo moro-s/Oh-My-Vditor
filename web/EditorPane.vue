@@ -91,7 +91,7 @@ onMounted(() => {
       note.ready = true;
     }
     schedule();
-  },!!note.node);
+  });
   function format(command: string) {
     tools.value?.querySelector<HTMLButtonElement>('[data-type="' + command + '"]')?.click();
   }
@@ -118,8 +118,7 @@ onBeforeUnmount(() => {
 <template>
   <section :inert="!note.ready" v-show="active" :id="active ? 'editor' : undefined" class="pane" :class="{ splitview: note.mode === 'sv' }">
     <div class="toolbar">
-      <div class="format" ref="tools" v-show="!note.node"></div>
-      <span v-if="note.node" class="bookPath truncate" :title="note.relative">只读　{{ note.relative }}</span>
+      <div class="format" ref="tools"></div>
       <div class="mode" role="group" aria-label="编辑模式">
         <button v-for="(icon,id) in modes" :key="id" :data-view="id" :aria-pressed="id === note.mode"
           :aria-label="shortcuts[id][0]" :title="[shortcuts[id][0], w.keys[id]].filter(Boolean).join(' · ')"
@@ -132,9 +131,9 @@ onBeforeUnmount(() => {
           <span v-if="!sameTitle" class="title truncate" :title="note.name">{{ name }}</span>
           <button v-if="!note.node" class="tool favorite" :class="{on: note.star}" title="收藏笔记" :aria-pressed="note.star"
             @click="note.star = !note.star"><Star class="star"/></button>
-          <button v-if="!note.node" class="tool" title="更多操作" @click="$emit('more', $event)"><Ellipsis/></button>
+          <button class="tool" title="更多操作" @click="$emit('more', $event)"><Ellipsis/></button>
         </div>
-        <div class="meta"><Calendar class="date"/><span title="本次打开时间">{{ note.opened }}</span>
+        <div class="meta"><span v-if="note.node" class="bookPath truncate" :title="note.relative">{{ note.relative }}</span><Calendar class="date"/><span title="本次打开时间">{{ note.opened }}</span>
           <span v-if="note.tags.length" class="sep"></span>
           <button v-for="tag in note.tags" :key="tag" class="chip" :style="{'--tag': tagColor(tag)}"
             @click="w.tag = tag; w.prefs.left = true; w.focus = false"><Hash class="hash"/>{{ tag }}</button>

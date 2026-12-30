@@ -58,7 +58,7 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
     await session.send("Network.enable");
     await session.send("Network.setCacheDisabled", { cacheDisabled: true });
     page.setDefaultTimeout(benchmark ? 60000 : 12000);
-    await page.waitForSelector("#editor .format [data-type=undo], #editor .bookPath, #left .readBadge");
+    await page.waitForSelector("#editor .format [data-type=undo], #editor .bookPath, #left [title=重新扫描]");
     const startup=Math.round(performance.now()-started);
     await page.waitForLoadState("networkidle");
     page.on("pageerror", error => errors.push(error.stack || error.message));
@@ -82,7 +82,7 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
     });
     if(!benchmark) {
       await page.reload();
-      await page.waitForSelector("#editor .format [data-type=undo], #editor .bookPath, #left .readBadge");
+      await page.waitForSelector("#editor .format [data-type=undo], #editor .bookPath, #left [title=重新扫描]");
     }
     await test(page, context, child.pid, startup);
     if(blockedImage && !denied) throw Error("No CSP denial for the remote image");

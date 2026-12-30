@@ -7,7 +7,7 @@ import Preferences from "./Preferences.vue";
 import { desktop, dirty, shortcuts, useWorkspace, type Action, type FileData, type Note } from "./workspace";
 
 const emit=defineEmits<{files:[kind:string]}>();
-import { useBooks, readOnly } from "./books";
+import { useBooks } from "./books";
 const books=useBooks();
 const w = useWorkspace();
 const menu = ref<InstanceType<typeof Menu>>();
@@ -39,8 +39,7 @@ function compare() {
 }
 async function file(action: "open" | "save" | "saveAs" | "export", n = w.active) {
   if (!desktop || w.busy || w.session()?.editor.composing) return;
-  if(w.book){
-    if(action!=="open"){w.notice=readOnly;return;}
+  if(w.book && action==="open"){
     if(!window.confirm("关闭当前笔记库并返回本次会话打开文件？") || !await books.run("close")) return;
   }
   w.busy = true;
@@ -53,12 +52,15 @@ async function file(action: "open" | "save" | "saveAs" | "export", n = w.active)
       const editor = w.session(n)?.editor;
       if (editor && !editor.ready) return;
       editor?.refresh();
-      if (!await w.channel(n).flush(action) && n.failure && action==="save" && n.handle) emit("files","比较磁盘版本");
+      // A library copy keeps its original binding and pending autosave.
+      const request=n.node && action==="saveAs" ? "export" : action;
+      if (!await w.channel(n).flush(request) && n.failure && action==="save" && n.handle) emit("files","比较磁盘版本");
     }
   } catch (e) { w.notice = String(e); }
   finally { w.busy = false; }
 }
 function create(group = w.active?.folder || w.folders[0]) {
+  if(w.book)return books.edit("note");
   if (w.busy || w.session()?.editor.composing) return;
   let name = "无标题笔记", i = 1;
   while (w.live.some(n => n.name === name)) name = "无标题笔记 " + (++i);
@@ -122,7 +124,7 @@ function restore(n: Note) {
 }
 function preferences(page = "外观与编辑") { settings.value = page; }
 function run(action: Action) {
-  if(w.book && ["save","saveAs","note","folder","replace"].includes(action)){w.notice=readOnly;return;}
+  if(w.book && action==="folder") return books.edit("folder");
   switch (action) {
     case "open": case "save": case "saveAs": return file(action);
     case "find": case "replace": return emit("files",action==="find"?"查找":"替换");
@@ -166,7 +168,7 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
   ] : [];
   const menus: Record<string, Item[]> = {
     文件: [command("open", FolderOpen), ...newItems, { ...command("save", Save), run: n && (() => file("save")) },
-      {...command("saveAs"),run:n && (()=>file("saveAs"))},
+      {...command("saveAs"),label:n?.node?"另存副本":"另存为",run:n && (()=>file("saveAs"))},
       {label:"最近打开",run:()=>emit("files","最近打开")},
       {label:"恢复草稿",run:()=>emit("files","恢复草稿")},
       {label:"历史版本",run:n?.handle ? ()=>emit("files","历史版本") : undefined},
@@ -202,9 +204,19 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
   }))});
   if(w.book){
     workspaces.push({label:"重新扫描",run:()=>books.run("refresh")},{label:"关闭笔记库",run:()=>books.run("close")});
-    menus.文件=[command("open", FolderOpen),...workspaces,comparison,{label:"退出",run:()=>w.close()}];
-    menus.编辑=[command("find"),{label:"替换",key:"只读"}];
-    menus.笔记=[...["新建笔记","新建文件夹","更名","移动到文件夹","删除"].map(label=>({label,key:"笔记库只读"})),comparison];
+    const bin={label:"最近删除",icon:History,run:()=>books.edit("trash")};
+    menus.文件=menus.文件.filter(item=>item!==recent);
+    menus.文件.splice(1,0,...workspaces);
+    menus.笔记=[...newItems,bin,comparison];
+    if(n?.node){
+      const item=books.byId.get(n.node);
+      menus.more=[
+        {label:"更名",icon:FilePenLine,run:()=>books.edit("rename",item)},
+        {label:"移动到文件夹",icon:Folder,run:()=>books.edit("move",item)},
+        {label:"导出 Markdown 副本",icon:Upload,run:()=>file("export",n)},
+        {label:"删除",icon:Trash2,danger:true,run:()=>books.edit("delete",item)},
+      ];
+    }
     menus.space=workspaces;
   }else{
     menus.space=[...workspaces,command("open",FolderOpen),recent];

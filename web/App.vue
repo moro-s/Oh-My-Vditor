@@ -3,17 +3,19 @@ import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from
 import { ChevronDown, ChevronRight, ChevronsDownUp, CircleCheck, Columns3, FileText, List, Maximize,
   Minimize, Moon, Pin, Plus, Settings, Sun, X } from "@lucide/vue";
 import { status } from "./persistence";
+import BookOperations from "./BookOperations.vue";
 import Files from "./Files.vue";
 import Actions from "./Actions.vue";
 import Library from "./Library.vue";
 import EditorPane from "./EditorPane.vue";
 import { actions, defaults, desktop, dirty, keyName, ranges, useWorkspace } from "./workspace";
 
-import { useBooks, readOnly } from "./books";
+import { useBooks } from "./books";
 const w = useWorkspace();
 const books=useBooks();
 const files=ref<InstanceType<typeof Files>>();
 const controls = ref<InstanceType<typeof Actions>>();
+watch(()=>books.recovery,()=>nextTick(()=>files.value?.show("恢复草稿")));
 const folded = reactive(new Set<number>());
 const p = w.prefs;
 watchEffect(() => {
@@ -125,7 +127,7 @@ onMounted(async () => {
             <button class="closeTab" v-if="!n.pinned" title="关闭标签" @click="w.close(n)"><X/></button>
           </div>
         </div>
-        <button id="tabAdd" :disabled="!!w.book" :title="w.book ? readOnly : '新建笔记'" @click="controls?.create()"><Plus/></button>
+        <button id="tabAdd" title="新建笔记" @click="controls?.create()"><Plus/></button>
       </div>
       <div v-if="!w.active" id="emptySpace"><FileText/>{{ w.book ? "请从笔记树选择文件，或搜索当前工作区" : "未打开笔记" }}
         <button v-if="!w.book" id="emptyCreate" @click="controls?.create()">新建笔记</button>
@@ -153,16 +155,17 @@ onMounted(async () => {
     </aside>
   </div>
   <footer :inert="w.busy">
-    <button id="status" :disabled="!!w.book" :class="{warning:w.active?.failure || w.active?.draft.review}"
+    <button id="status" :class="{warning:w.active?.failure || w.active?.draft.review}"
       :title="w.active?.failure || '保存与恢复'" @click="files?.show(w.active?.failure ? '比较磁盘版本' : '恢复草稿')">
-      <CircleCheck/><span id="state">{{ w.book ? '笔记库只读' : w.active ? status(w.active) : '无打开笔记' }}</span></button>
+      <CircleCheck/><span id="state">{{ w.active ? status(w.active) : '无打开笔记' }}</span></button>
     <span id="count">{{ w.active?.draft.source.replace(/\s/g,'').length || 0 }} 字符</span>
-    <span id="notice" class="truncate" role="status" :title="w.notice">{{ w.active?.failure || w.notice || (w.book && "只读浏览") || (w.active?.stamp ? '草稿保留于 '+new Date(w.active.stamp).toLocaleTimeString() : w.active?.handle ? (w.options.auto ? '自动保存 · '+w.options.delay+' 秒' : '手动保存') : '首次保存请选择位置') }}</span><span class="spacer"></span>
+    <span id="notice" class="truncate" role="status" :title="w.notice">{{ w.active?.failure || w.notice || (w.active?.stamp ? '草稿保留于 '+new Date(w.active.stamp).toLocaleTimeString() : w.active?.handle ? (w.options.auto ? '自动保存 · '+w.options.delay+' 秒' : '手动保存') : '首次保存请选择位置') }}</span><span class="spacer"></span>
     <button id="compare" :disabled="!w.active?.ready" @click="controls?.compare()">对比源码</button>
     <span>阅读进度 {{ w.progress }}%</span><span class="sep"></span><span>Markdown</span>
     <span>{{ w.active?.text.startsWith('\uFEFF') ? 'UTF-8 BOM' : 'UTF-8' }}</span><span>{{ w.active?.text.includes('\r\n') ? 'CRLF' : 'LF' }}</span>
   </footer>
   <Actions ref="controls" @files="kind=>files?.show(kind)"/>
   <Files ref="files"/>
+  <BookOperations v-if="books.operation"/>
   <div class="scanProgress" role="status" v-if="books.request">正在扫描笔记库…<button @click="books.cancel">取消</button></div>
 </template>

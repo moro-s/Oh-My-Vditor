@@ -2,7 +2,7 @@
 import { ref, watch, nextTick, computed } from "vue";
 import { X, History, FileText } from "@lucide/vue";
 import { useWorkspace, dirty, type FileData, type Note } from "./workspace";
-import { invoke, replaceBuffer, type Version } from "./persistence";
+import { scoped, invoke, replaceBuffer, type Version } from "./persistence";
 import Find from "./Find.vue";
 import { unpack, encode, mixed } from "./markdown.js";
 
@@ -31,6 +31,10 @@ async function resolve(n:Note, action:"save"|"saveAs"|"discard"|"checkpoint") {
   processing.value=true;
   try {
     const success=await w.channel(n).flush(action);
+    if(action==="saveAs" && n.node && success){
+      w.closeError="已另存副本。原笔记仍有待处理的修改，请选择保存、保留草稿或放弃。";
+      return;
+    }
     if(!success) {
       w.closeError=n.failure || (n.draft.review?"请先核对格式或另存为新文件":"保存已取消");
       return;
@@ -71,11 +75,11 @@ async function show(title:string) {
       versions.value=lib.drafts;
       error.value=lib.warnings.join("，");
     } else if(title==="历史版本" && n) {
-      versions.value=await invoke<Version[]>("history",{key:n.key});
+      versions.value=await scoped<Version[]>(w.book,"history",{key:n.key});
     } else if(title==="比较磁盘版本" && n) {
       merged.value=unpack(n.draft.text).source;
       if(!n.handle) throw Error(n.failure||"尚无文件路径");
-      disk.value=await invoke<string>("disk_version",{handle:n.handle});
+      disk.value=await scoped<string>(w.book,"disk_version",{node:n.node,handle:n.handle});
     }
     selected.value=versions.value[0];
   });
@@ -96,9 +100,10 @@ function restore(v:Version) {
     let n=draft ? w.notes.find(item=>item.key===key) : w.active;
     let file:FileData|undefined;
     if(!n && w.library?.recent.some(r=>r.key===key)) {
-      try {file=await invoke<FileData>("recent_document",{key});}
+      try {file=await w.recent(key);}
       catch { /* Recover unbound if the original is missing or no longer authorized. */ }
     }
+    if(w.book && !n && !file) throw Error("原笔记已不在库中，请先恢复文件或复制草稿到本次会话");
     if(n) {
       w.channel(n).cancel();
       await w.channel(n).settled();
@@ -134,7 +139,7 @@ function remove(v:Version) {
   return perform(async()=>{
     const live=w.notes.find(n=>n.draftKey===v.key);
     if(live && dirty(live)) throw Error("该草稿仍在编辑，请通过关闭标签处理");
-    await invoke("discard_draft",{key:v.key});
+    await scoped(w.book,"discard_draft",{key:v.key});
     if(live) {
       live.checkpoint=undefined;
       live.stamp=0;
@@ -159,7 +164,7 @@ async function reconcile(action:"reload"|"merge"|"saveAs") {
     const doc=unpack(disk.value!);
     if(action==="merge" && mixed(doc) && doc.source.split("\n").length!==merged.value.split("\n").length)
       throw Error("混合换行无法安全映射，请另存本地稿");
-    const file=await invoke<FileData>("reload_document",{handle:n.handle,expected:disk.value});
+    const file=await scoped<FileData>(w.book,"reload_document",{node:n.node,handle:n.handle,expected:disk.value});
     const local=action==="merge"?encode(doc,merged.value):file.text;
     Object.assign(n,file,{saved:file.text,failure:"",recovered:action==="merge",conflict:false});
     replaceBuffer(n,local);
@@ -183,7 +188,7 @@ defineExpose({show});
         <div class="actions">
           <button :disabled="processing" @click="resolve(n,'discard')">放弃修改</button>
           <button :disabled="processing" @click="resolve(n,'checkpoint')">保留草稿</button>
-          <button v-if="n.handle" :disabled="processing" @click="resolve(n,'saveAs')">另存为</button>
+          <button v-if="n.handle" :disabled="processing" @click="resolve(n,'saveAs')">{{ n.node?'另存副本':'另存为' }}</button>
           <button class="primary" :disabled="processing" @click="resolve(n,'save')">保存</button>
         </div>
       </div>
@@ -202,7 +207,7 @@ defineExpose({show});
             <button @click="perform(async()=>{ if(await w.reopen(r.key)) dismiss(); else error=w.notice; })">
               <FileText/>{{ r.name }}<small>{{ r.folder }}</small>
             </button>
-            <button @click="perform(async()=>{await invoke('forget_recent',{key:r.key});await w.catalog()})">移除</button>
+            <button v-if="!w.book" @click="perform(async()=>{await invoke('forget_recent',{key:r.key});await w.catalog()})">移除</button>
           </div>
           <p v-if="!w.library?.recent.length">暂无最近打开的文件</p>
         </template>
@@ -231,7 +236,7 @@ defineExpose({show});
           <p class="hint">恢复后先在编辑区核对，再手动保存。恢复目录占用 {{ Math.ceil((w.library?.bytes || 0)/1024) }} KB。</p>
           <div v-if="selected" class="actions">
             <button v-if="kind==='恢复草稿'" @click="remove(selected)">丢弃草稿</button>
-            <button v-else @click="perform(async()=>{if(confirm('清除当前文件全部历史版本？')){await invoke('clear_history',{key:current?.key});dismiss()}})">清除历史</button>
+            <button v-else @click="perform(async()=>{if(confirm('清除当前文件全部历史版本？')){await scoped(w.book,'clear_history',{key:current?.key});dismiss()}})">清除历史</button>
             <button @click="dismiss">稍后处理</button>
             <button class="primary" @click="restore(selected)">恢复到编辑区</button>
           </div>

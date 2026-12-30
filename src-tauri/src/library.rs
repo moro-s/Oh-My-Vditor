@@ -1,4 +1,4 @@
-//! Read-only workspace. Only the native picker accepts a path. Nodes and
+//! Local workspace. Only the native picker accepts a root path. Nodes and
 //! tab references from the WebView are scoped to a single scan generation.
 use crate::{
     names::segment,
@@ -16,6 +16,11 @@ use std::{
     },
 };
 use uuid::Uuid;
+
+#[path = "members.rs"]
+pub mod members;
+#[path = "operations.rs"]
+pub mod operations;
 
 type Result<T> = std::result::Result<T, String>;
 fn token() -> String {
@@ -51,6 +56,8 @@ struct Entry {
     path: PathBuf,
     identity: Id,
     tabs: Vec<Saved>,
+    #[serde(default)]
+    changes: operations::Log,
 }
 impl Entry {
     fn pin(&self) -> Result<storage::Parent> {
@@ -65,6 +72,8 @@ impl Entry {
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Registry {
     entries: Vec<Entry>,
+    #[serde(default)]
+    removed: Vec<Entry>,
     last: Option<String>,
 }
 #[derive(Serialize)]
@@ -82,6 +91,8 @@ struct StateData {
     file: PathBuf,
     registry: Registry,
     active: Option<Scan>,
+    vaults: HashMap<String, vault::Vault>,
+    planned: Option<operations::Plan>,
     error: Option<String>,
     scanning: Option<(String, Arc<AtomicBool>)>,
 }
@@ -92,6 +103,8 @@ impl StateData {
             file,
             registry: Registry::default(),
             active: None,
+            vaults: HashMap::new(),
+            planned: None,
             error: None,
             scanning: None,
         };
@@ -155,6 +168,21 @@ impl StateData {
         {
             return Ok(found.key.clone());
         }
+        let mut data = self.registry.clone();
+        if let Some(index) = data
+            .removed
+            .iter()
+            .position(|e| e.path == path && e.identity == pin.id)
+        {
+            let mut entry = data.removed.remove(index);
+            if let Some(value) = name {
+                entry.name = label(value)?;
+            }
+            let key = entry.key.clone();
+            data.entries.insert(0, entry);
+            self.commit(data)?;
+            return Ok(key);
+        }
         let key = token();
         let name = label(name.unwrap_or_else(|| {
             path.file_name()
@@ -162,7 +190,6 @@ impl StateData {
                 .to_string_lossy()
                 .into_owned()
         }))?;
-        let mut data = self.registry.clone();
         data.entries.insert(
             0,
             Entry {
@@ -171,6 +198,7 @@ impl StateData {
                 path,
                 identity: pin.id,
                 tabs: vec![],
+                changes: Default::default(),
             },
         );
         self.commit(data)?;
@@ -227,6 +255,7 @@ struct Scan {
     epoch: String,
     nodes: Vec<Node>,
     docs: HashMap<String, Document>,
+    folders: HashMap<String, Id>,
     warnings: Vec<String>,
 }
 impl Scan {
@@ -237,6 +266,7 @@ impl Scan {
             epoch: token(),
             nodes: vec![],
             docs: HashMap::new(),
+            folders: HashMap::new(),
             warnings: vec![],
         };
         scan.visit("", cancel)?;
@@ -246,6 +276,7 @@ impl Scan {
         let mut dir = self.entry.path.clone();
         dir.extend(relative.split('/').filter(|s| !s.is_empty()));
         let parent = storage::directory(&dir)?;
+        self.folders.insert(relative.to_owned(), parent.id.clone());
         let listing = fs::read_dir(&dir).map_err(|e| format!("无法枚举目录 · {e}"))?;
         let mut items = Vec::new();
         for item in listing {
@@ -278,6 +309,12 @@ impl Scan {
             };
             let physical = dir.join(&name);
             let result = (|| {
+                if relative.is_empty()
+                    && name.eq_ignore_ascii_case(".omv")
+                    && self.entry.changes.owned(&physical)
+                {
+                    return Ok(());
+                }
                 segment(&name)?;
                 let lower = name.to_ascii_lowercase();
                 if matches!(lower.as_str(), "_attachments" | "_resources")
@@ -418,6 +455,8 @@ pub fn begin_workspace_session(books: tauri::State<'_, Books>) -> Result<()> {
         pending.store(true, Ordering::Relaxed)
     }
     state.active = None;
+    state.vaults.clear();
+    state.planned = None;
     Ok(())
 }
 
@@ -467,13 +506,18 @@ pub fn manage_library(
     if let Some(name) = name {
         data.entries[index].name = label(name)?
     } else {
-        data.entries.remove(index);
+        let removed = data.entries.remove(index);
+        data.removed.push(removed);
         if data.last.as_ref() == Some(&key) {
             data.last = None
         }
     }
     state.commit(data)?;
+    if remove {
+        state.vaults.remove(&key);
+    }
     if remove && state.active.as_ref().is_some_and(|s| s.entry.key == key) {
+        state.planned = None;
         state.active = None
     }
     Ok(state.list())
@@ -492,6 +536,19 @@ pub async fn scan_library(
         if state.active.as_ref().map(|s| &s.epoch) != previous.as_ref() {
             return Err("旧工作区请求已失效".into());
         }
+        let entry = state.entry(&key)?;
+        let _pin = entry.pin()?;
+        segment(&key)?;
+        if !state.vaults.contains_key(&key) {
+            let dir = state
+                .file
+                .parent()
+                .unwrap()
+                .join(format!("workspace-{key}"));
+            let vault = vault::Vault::scoped(dir)?;
+            state.vaults.insert(key.clone(), vault);
+        }
+        operations::recover(&mut state, &key)?;
         let entry = state.entry(&key)?;
         if let Some((_, old)) = state.scanning.replace((request, cancel.clone())) {
             old.store(true, Ordering::Relaxed)
@@ -523,6 +580,13 @@ pub async fn scan_library(
         state.commit(data)?;
     }
     let tree = scan.tree();
+    state.vaults.retain(|name, _| name == &scan.entry.key);
+    state
+        .vaults
+        .get_mut(&scan.entry.key)
+        .ok_or("工作区已关闭")?
+        .unbind_all();
+    state.planned = None;
     state.active = Some(scan);
     Ok(tree)
 }
@@ -540,8 +604,8 @@ pub async fn open_node(
     books: tauri::State<'_, Books>,
     epoch: String,
     id: String,
-) -> Result<String> {
-    books.lock()?.current(&epoch)?.read(&id)
+) -> Result<vault::Document> {
+    members::open(&mut *books.lock()?, &epoch, &id)
 }
 #[tauri::command]
 pub async fn search_library(
@@ -593,6 +657,8 @@ pub fn close_library(books: tauri::State<'_, Books>, epoch: String) -> Result<()
     data.last = None;
     state.commit(data)?;
     state.active = None;
+    state.planned = None;
+    state.vaults.clear();
     Ok(())
 }
 #[cfg(test)]

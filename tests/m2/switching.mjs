@@ -2,7 +2,7 @@
 // Only the OS picker is covered separately by picker.mjs.
 import assert from "node:assert/strict";
 import { mkdir, writeFile, readFile, rename } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
+import { deny } from "./writable.mjs";
 import { resolve, join, toNamespacedPath } from "node:path";
 import { identity, prepareSession } from "../session.mjs";
 import { generate, manifest } from "./fixtures.mjs";
@@ -19,15 +19,6 @@ async function prepare(dir){
   const entries=[];
   for(const [key,path] of [["a",a],["b",b]]) entries.push({key,name:"中文 库",path:toNamespacedPath(path),identity:await identity(path),tabs:[]});
   await writeFile(join(dir,"workspaces.json"),JSON.stringify({entries,last:null}));
-}
-async function deny(dir,right,task) {
-  const access=method=>execFileSync("powershell.exe",["-NoProfile","-Command",
-    "$ErrorActionPreference='Stop';$p=$env:OMV_FOLDER;$a=[IO.Directory]::GetAccessControl($p);"+
-    "$r=[Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,$env:OMV_RIGHT,'Deny');"+
-    "$a."+method+"($r);[IO.Directory]::SetAccessControl($p,$a)"
-  ],{env:{...process.env,OMV_FOLDER:dir,OMV_RIGHT:right},windowsHide:true});
-  access("AddAccessRule");
-  try{await task();}finally{access("RemoveAccessRuleSpecific");}
 }
 const src="#editor textarea.vditor-sv";
 const click=(page,selector,label)=>page.locator(selector).getByText(label,{exact:true}).click();
@@ -62,7 +53,7 @@ await runDesktop(async page=>{
   });
   await choose(page);
   await click(page,"#pending","保留草稿");
-  await page.locator(".readBadge").waitFor();
+  await page.locator("#left [title=重新扫描]").waitFor();
   await close(page);
   assert.equal(await page.locator(src).inputValue(),"更新后的未保存内容");
   console.log("B05 cancellation, checkpoint refusal and retained M1 buffer OK");
@@ -107,7 +98,7 @@ await runDesktop(async page=>{
   await click(page,".preferences","完成");
   await page.waitForTimeout(900);
 },{prepare,afterRestart:async page=>{
-  await page.locator(".readBadge").waitFor();
+  await page.locator("#left [title=重新扫描]").waitFor();
   assert.equal(await page.locator(".docTab").count(),0);
   await close(page);
   console.log("B08 root restoration independent of tabs OK");
@@ -131,7 +122,7 @@ const single=join(root,"T/单独.md");
 await runDesktop(async page=>{
   await page.locator(src).fill("完成队列");
   await choose(page);
-  await page.locator(".readBadge").waitFor();
+  await page.locator("#left [title=重新扫描]").waitFor();
   assert.equal(await readFile(single,"utf8"),"完成队列");
   await close(page);
   await writeFile(single,"外部编辑");
@@ -141,7 +132,7 @@ await runDesktop(async page=>{
   assert.equal(await page.locator(src).inputValue(),"本地冲突");
   await choose(page);
   await click(page,"#pending","保留草稿");
-  await page.locator(".readBadge").waitFor();
+  await page.locator("#left [title=重新扫描]").waitFor();
   await settings(page);
   await page.locator(".restoreBook input").check();
   await click(page,".preferences","完成");
@@ -183,7 +174,7 @@ await runDesktop(async page=>{
 }});
 await runDesktop(async page=>{
   await choose(page);
-  await page.locator(".readBadge").waitFor();
+  await page.locator("#left [title=重新扫描]").waitFor();
   await settings(page);
   await page.locator(".restoreBook input").check();
   await click(page,".preferences","完成");

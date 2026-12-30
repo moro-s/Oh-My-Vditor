@@ -383,3 +383,63 @@ mod process_tests {
         assert_eq!(fs::read_to_string(target).unwrap(), "原件");
     }
 }
+
+// Pin the source itself. A name-based rename after a separate identity check
+// could move a different object. Never enable ReplaceIfExists or cross volumes.
+pub(crate) fn move_exact(from: &Path, to: &Path, id: &Id) -> Result<(), String> {
+    let file = OpenOptions::new()
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(from)
+        .map_err(|e| format!("无法锁定待移动项目 · {e}"))?;
+    if identify(&file)? != *id {
+        return Err("源项目已替换".into());
+    }
+    let name = wide(to);
+    let size = std::mem::size_of::<FILE_RENAME_INFO>() + name.len() * 2;
+    let mut buffer = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: word-aligned, zeroed buffer has room for the complete UTF-16
+    // filename including terminator. File and buffer live through the call.
+    unsafe {
+        (*info).FileNameLength = ((name.len() - 1) * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            std::ptr::addr_of_mut!((*info).FileName).cast(),
+            name.len(),
+        );
+        if SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileRenameInfo,
+            info.cast(),
+            size as u32,
+        ) == 0
+        {
+            return Err(error("移动失败，请检查目标重名、权限或占用"));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn fingerprint(path: &Path) -> Result<(Id, String), String> {
+    use sha2::{Digest, Sha256};
+    let mut file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let id = identify(&file)?;
+    let mut hash = Sha256::new();
+    use base64::prelude::*;
+    let mut chunk = [0u8; 16384];
+    loop {
+        let count = file.read(&mut chunk).map_err(|e| e.to_string())?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&chunk[..count]);
+    }
+    Ok((id, BASE64_STANDARD.encode(hash.finalize())))
+}

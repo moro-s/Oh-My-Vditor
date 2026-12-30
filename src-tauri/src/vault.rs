@@ -1,5 +1,5 @@
 //! Private recovery data. IPC accepts opaque identifiers only. Document paths
-//! enter the catalog exclusively through the native picker.
+//! enter the catalog through the native picker or a validated workspace node.
 use crate::{
     images,
     storage::{self, Id},
@@ -128,14 +128,14 @@ impl Snapshot {
     }
 }
 #[derive(Serialize)]
-struct Recent {
-    key: String,
+pub(crate) struct Recent {
+    pub(crate) key: String,
     name: String,
     folder: String,
 }
 #[derive(Serialize)]
 pub struct Library {
-    recent: Vec<Recent>,
+    pub(crate) recent: Vec<Recent>,
     tabs: Vec<Tab>,
     drafts: Vec<Snapshot>,
     warnings: Vec<String>,
@@ -146,6 +146,7 @@ pub struct Vault {
     dir: PathBuf,
     catalog: Catalog,
     open: HashMap<String, Binding>,
+    scoped: Option<storage::Parent>,
     _lock: fs::File,
 }
 impl Vault {
@@ -170,6 +171,7 @@ impl Vault {
             dir,
             catalog,
             open: HashMap::new(),
+            scoped: None,
             _lock: lock,
         })
     }
@@ -224,7 +226,11 @@ impl Vault {
             handle: handle.clone(),
             name: loc.name(),
             text: text.clone(),
-            images: images::previews(&loc.path, &text),
+            images: if self.scoped.is_some() {
+                HashMap::new()
+            } else {
+                images::previews(&loc.path, &text)
+            },
         };
         self.open.insert(handle, Binding { loc, base: text });
         Ok(file)
@@ -270,6 +276,9 @@ impl Vault {
     pub fn external(&self, handle: &str) -> Result<String> {
         let b = self.binding(handle)?;
         let _guard = b.loc.check()?;
+        if self.scoped.is_some() {
+            return Ok(storage::read_checked(&b.loc.path, Some(&b.loc.identity))?.1);
+        }
         let (id, text) = storage::read(&b.loc.path)?;
         if id != b.loc.identity {
             return Err("文件已被替换，请另存后重新打开".into());
@@ -287,7 +296,11 @@ impl Vault {
             key: b.loc.key.clone(),
             handle: handle.into(),
             name: b.loc.name(),
-            images: images::previews(&b.loc.path, &text),
+            images: if self.scoped.is_some() {
+                HashMap::new()
+            } else {
+                images::previews(&b.loc.path, &text)
+            },
             text,
         })
     }
@@ -298,7 +311,21 @@ impl Vault {
         }
         let mut loc = b.loc.clone();
         let _guard = loc.check()?;
-        let (id, current) = storage::read(&loc.path)?;
+        let (id, current) = if self.scoped.is_some() {
+            // Read only the bound identity or the replacement identified by
+            // our own pending NTFS commit. Recheck the receipt below.
+            storage::read_checked(&loc.path, Some(&loc.identity)).or_else(|error| {
+                let pending = load::<Pending>(&self.path("pending", &loc.key)?).ok();
+                match pending {
+                    Some(p) if p.old == loc.identity => {
+                        storage::read_checked(&loc.path, Some(&p.next))
+                    }
+                    _ => Err(error),
+                }
+            })?
+        } else {
+            storage::read(&loc.path)?
+        };
         if id != loc.identity {
             // A post-commit metadata failure can leave a live handle on the old
             // identity. A retry may acknowledge only our exact staged version.
@@ -515,6 +542,96 @@ impl Document {
         }
     }
 }
+// A separate catalog per workspace keeps recovery material out of M1
+// recents. The renderer never supplies a path to this catalog.
+impl Vault {
+    pub(crate) fn scoped(dir: PathBuf) -> Result<Self> {
+        let _parent = storage::directory(dir.parent().ok_or("无效恢复路径")?)?;
+        if !dir.try_exists().map_err(|e| e.to_string())? {
+            fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        }
+        let pinned = storage::directory(&dir)?;
+        let mut vault = Self::new(dir)?;
+        vault.scoped = Some(pinned);
+        Ok(vault)
+    }
+    pub(crate) fn unbind_all(&mut self) {
+        self.open.clear();
+    }
+    pub(crate) fn member_key(&self, path: &Path, parent: &Id, id: &Id) -> Option<String> {
+        self.catalog
+            .recent
+            .iter()
+            .find(|r| r.path == path && r.parent == *parent && r.identity == *id)
+            .map(|r| r.key.clone())
+    }
+    pub(crate) fn member(
+        &mut self,
+        path: PathBuf,
+        parent: Id,
+        identity: Id,
+        text: String,
+    ) -> Result<Document> {
+        let key = self
+            .member_key(&path, &parent, &identity)
+            .unwrap_or_else(token);
+        if let Some((handle, b)) = self.open.iter().find(|(_, b)| b.loc.key == key) {
+            return Ok(Document {
+                key,
+                handle: handle.clone(),
+                name: b.loc.name(),
+                text,
+                images: HashMap::new(),
+            });
+        }
+        self.bind(
+            Location {
+                key,
+                path,
+                parent,
+                identity,
+            },
+            text,
+        )
+    }
+    pub(crate) fn matches(
+        &self,
+        handle: &str,
+        path: &Path,
+        parent: &Id,
+        identity: &Id,
+    ) -> Result<()> {
+        let loc = &self.binding(handle)?.loc;
+        if loc.path != path || loc.parent != *parent || loc.identity != *identity {
+            return Err("文档与库节点不匹配".into());
+        }
+        Ok(())
+    }
+    pub(crate) fn saved_identity(&self, handle: &str) -> Result<Id> {
+        Ok(self.binding(handle)?.loc.identity.clone())
+    }
+    pub(crate) fn relocate(&mut self, old: &Path, new: &Path, ids: &[Id]) -> Result<()> {
+        let mut next = self.catalog.clone();
+        for loc in &mut next.recent {
+            if let Ok(tail) = loc.path.strip_prefix(old) {
+                if !ids.contains(&loc.identity) {
+                    continue;
+                }
+                let path = if tail.as_os_str().is_empty() {
+                    new.to_owned()
+                } else {
+                    new.join(tail)
+                };
+                let parent = storage::guard(&path)?;
+                storage::read_checked(&path, Some(&loc.identity))?;
+                loc.path = path;
+                loc.parent = parent.id;
+            }
+        }
+        self.catalog(next)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

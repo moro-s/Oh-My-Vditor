@@ -357,9 +357,8 @@ footer{white-space:nowrap}
 @media(max-width:900px){footer #compare~*{display:none}}
 /* Local library and workspace settings */
 #space{min-width:0}
-#space .lucide,.readBadge{flex:none}
-.bookPath,.readBadge{color:var(--muted);font-size:12px}
-.readBadge{color:var(--accent);background:var(--on);padding:4px 8px;border-radius:5px}
+#space .lucide{flex:none}
+.bookPath{color:var(--muted);font-size:12px}
 .skipped{flex:none;max-height:25%;overflow:auto;font-size:12px;line-height:1.65;color:var(--muted);overflow-wrap:anywhere;margin:0 15px 8px}
 .skipped summary{color:var(--accent);cursor:pointer}
 .bookHit,.workspaceName{display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:5px;padding:9px 10px;width:100%;font-size:13px}
@@ -376,3 +375,12 @@ footer{white-space:nowrap}
 .scanProgress{position:fixed;z-index:60;top:62px;left:50%;transform:translateX(-50%);background:var(--back);border:1px solid var(--line);box-shadow:0 6px 24px #0004;border-radius:8px;padding:10px 14px}
 #formats .extension:empty{display:none}
 #formats button>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45vw}
+
+#change{width:min(460px,92vw);overflow-wrap:anywhere}
+#change .field input,#change .field select{background:var(--block);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:9px;width:100%;min-width:0}
+#change .field{grid-template-columns:minmax(0,1fr)}
+#change .hint{font-size:13px;color:var(--muted)}
+#change .remove{background:#c43c4e;color:white}
+#change .binRow{display:flex;align-items:center;gap:10px;padding:10px;width:100%}
+.binRow span{flex:1;text-align:left;overflow-wrap:anywhere;min-width:0}
+.bookPath{max-width:50%}

@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowRef, watch } from "vue";
 import { defineStore } from "pinia";
-import { desktop, invoke } from "./persistence";
-import { useWorkspace } from "./workspace";
+import { desktop, invoke, scoped } from "./persistence";
+import { useWorkspace, dirty, type FileData } from "./workspace";
 import type { Mode } from "./editor";
 
 export type Workspace = { key:string; name:string; path:string };
@@ -11,7 +11,8 @@ type Page = { id:string; active:boolean; pinned:boolean; scroll:number; source_s
 type Tree = { epoch:string; nodes:Node[]; warnings:string[]; tabs:Page[] };
 type Hit = { id:string; body:boolean; offset:number; snippet:string };
 export type Operation = "choose"|"create"|"switch"|"rename"|"remove"|"refresh"|"close";
-export const readOnly = "笔记库当前只读，编辑和文件操作将在后续阶段开放";
+export type Kind="note"|"folder"|"rename"|"move"|"delete"|"trash"|"restore";
+export type Target={id:string;path:string;directory:boolean};
 
 export const useBooks = defineStore("books",()=>{
   const w=useWorkspace();
@@ -27,6 +28,11 @@ export const useBooks = defineStore("books",()=>{
   const searching=ref(false);
   const searchError=ref("");
   const problem=ref("");
+  const operation=ref<{kind:Kind;target?:Target}>();
+  const recovery=ref(0);
+  function edit(kind:Kind,target?:Target){
+    if(w.book && !w.busy && !w.session()?.editor.composing) operation.value={kind,target};
+  }
   let opening=0;
 
   async function catalog(){
@@ -48,7 +54,7 @@ export const useBooks = defineStore("books",()=>{
   watch(()=>w.active?.relative,path=>{
     if(path) reveal(path);
   });
-  watch(()=>[w.book,w.query] as const,([epoch,query],_,cleanup)=>{
+  watch(()=>[w.book,w.query,w.savedRevision] as const,([epoch,query],_,cleanup)=>{
     hits.value=[];
     searchError.value="";
     searching.value=!!(epoch && query);
@@ -70,16 +76,15 @@ export const useBooks = defineStore("books",()=>{
     const node=byId.value.get(id);
     if(!node || node.directory) return;
     try{
-      const text=await invoke<string>("open_node",{epoch,id});
+      const file=await invoke<FileData>("open_node",{epoch,id});
       if(epoch!==w.book || seq!==opening || w.busy || (hit && query!==w.query)) return;
       const existing=w.notes.find(n=>n.node===id);
-      if(existing && existing.text!==text){
-        await run("refresh");
-        w.notice="文件内容有变化，已重新读取，请核对命中位置";
+      if(existing && existing.text!==file.text){
+        if(await run("refresh")) w.notice="文件内容有变化，已重新读取，请核对命中位置";
         return;
       }
       if(existing) w.select(existing);
-      const n=existing || add(node,text);
+      const n=existing || add(node,file);
       reveal(node.path);
       if(hit?.body) {
         const actual=n.draft.source.slice(hit.offset,hit.offset+query.length);
@@ -96,15 +101,17 @@ export const useBooks = defineStore("books",()=>{
       } else w.notice=node.path;
     }catch(e){if(seq===opening && epoch===w.book) w.notice=String(e);}
   }
-  function add(node:Node,text:string,tab?:Page){
-    return w.add({name:node.path.split("/").at(-1)!,node:node.id,relative:node.path,text,images:{}},
+  function add(node:Node,file:FileData,tab?:Page){
+    return w.add({...file,node:node.id,relative:node.path,scope:w.book},
       "",tab && {...tab,key:node.id});
   }
 
-  async function activate(target:string,refresh:boolean){
-    const previous=w.book || null;
-    if(previous) await w.rememberBook();
-    else await w.remember();
+  async function activate(target:string,refresh:boolean,applied=false){
+    const previous=applied?null:w.book || null;
+    if(!applied) {
+      if(previous) await w.rememberBook();
+      else await w.remember();
+    }
     const query=refresh?w.query:"";
     request.value=crypto.randomUUID();
     let tree:Tree;
@@ -113,13 +120,22 @@ export const useBooks = defineStore("books",()=>{
     }finally{request.value="";}
     opening++;
     const pages=refresh || w.options.restore ? tree.tabs : [];
-    const loaded=new Map<string,string>();
+    const loaded=new Map<string,FileData>();
     for(const tab of pages){
-      try {loaded.set(tab.id,await invoke<string>("open_node",{epoch:tree.epoch,id:tab.id}));}
+      try {loaded.set(tab.id,await invoke<FileData>("open_node",{epoch:tree.epoch,id:tab.id}));}
       catch(e){tree.warnings.push(String(e));}
     }
-    w.enterBook(tree.epoch);
+    // Keep the editor and its undo stack when a focus refresh only rotated
+    // capabilities. Never carry a buffer across a changed identity or text.
+    const unchanged=refresh && !applied && pages.length===w.notes.length
+      && pages.every(tab=>{
+        const file=loaded.get(tab.id);
+        return file && w.notes.some(n=>n.key===file.key && n.saved===file.text && !dirty(n) && !n.recovered && !n.failure);
+      });
+    if(unchanged) w.book=tree.epoch;
+    else w.enterBook(tree.epoch);
     nodes.value=tree.nodes;
+    w.paths=Object.fromEntries(tree.nodes.map(n=>[n.id,n.path]));
     key.value=target;
     if(!refresh) expanded.clear();
     warnings.value=tree.warnings;
@@ -127,18 +143,36 @@ export const useBooks = defineStore("books",()=>{
     for(const tab of pages) {
       const text=loaded.get(tab.id), node=byId.value.get(tab.id);
       if(node && text!==undefined) {
-        const note=add(node,text,tab);
+        const existing=unchanged && w.notes.find(n=>n.key===text.key);
+        const note=existing ? Object.assign(existing,{scope:tree.epoch,node:tab.id,handle:text.handle}) : add(node,text,tab);
         if(tab.active) selected=note.id;
       }
     }
     if(selected) w.current=selected;
     w.query=query;
-    w.notice=tree.warnings.length?"部分项目未加载，请查看左栏明细":"本地笔记库 · 只读";
+    w.notice=tree.warnings.length?"部分项目未加载，请查看左栏明细":"本地笔记库";
+    const info=await w.catalog();
+    if(!refresh && (info.drafts.length || info.warnings.length)) recovery.value++;
     await catalog();
   }
   async function run(action:Operation,target=key.value,name?:string){
     if(w.busy || !desktop) return false;
     problem.value="";
+    if(action==="refresh" && w.book){
+      const pending=w.notes.filter(n=>dirty(n)||n.recovered||n.failure||n.writing);
+      if(pending.length){
+        const epoch=w.book;
+        for(const n of pending){
+          if(n.writing) continue;
+          try{
+            const text=await scoped<string>(epoch,"disk_version",{node:n.node,handle:n.handle});
+            if(epoch===w.book && dirty(n) && n.saved!==text) n.failure="文件已在外部修改，请比较后再保存";
+          }catch(e){if(w.book===epoch)n.failure=String(e);}
+        }
+        w.notice="请先保存或处理未保存的笔记，再重新扫描";
+        return false;
+      }
+    }
     const changing=action!=="rename" && !(action==="remove" && target!==key.value);
     if(changing) {
       if(!await w.prepareSwitch()) return false;
@@ -188,8 +222,29 @@ export const useBooks = defineStore("books",()=>{
       if(w.book && !w.busy && !document.querySelector("dialog[open]")) void run("refresh");
     });
   }
+  async function apply(token:string,kind:Kind){
+    await w.rememberBook();
+    const path=await invoke<string>("apply_change",{epoch:w.book,token});
+    w.query="";
+    try {
+      await activate(key.value,true,true);
+    }catch(e){
+      await invoke("begin_workspace_session");
+      reset();
+      w.notice="磁盘操作已完成，请重新打开工作区核对 · "+String(e);
+      return;
+    }
+    if(path) reveal(path);
+    const node=nodes.value.find(n=>n.path===path);
+    if(node?.directory)expanded.add(path);
+    else if(node && kind==="note"){
+      w.busy=false;
+      await open(node.id);
+    }
+    w.notice=path?"已完成 · "+path:"已移至最近删除";
+  }
   function cancel(){
     if(request.value) void invoke("cancel_scan",{request:request.value}).catch(e=>w.notice=String(e));
   }
-  return { list,current,key,nodes,byId,hits,expanded,warnings,request,problem,searching,searchError,open,run,start,cancel };
+  return { edit,operation,apply,recovery,list,current,key,nodes,byId,hits,expanded,warnings,request,problem,searching,searchError,open,run,start,cancel };
 });

@@ -4,7 +4,7 @@ import { Library, Plus, ChevronRight, ChevronDown, Search, NotebookText, Folder,
   Tags, Hash, RefreshCw, ListFilter, X } from "@lucide/vue";
 import { useWorkspace, tagColor, dirty, type Note } from "./workspace";
 import BookTree from "./BookTree.vue";
-import { useBooks, readOnly } from "./books";
+import { useBooks } from "./books";
 const books=useBooks();
 const w = useWorkspace();
 defineEmits<{
@@ -32,8 +32,7 @@ function fold(folder: string) {
   <aside id="left">
     <div class="shelf">
       <button id="space" :title="books.current?.path || '工作区'" @click="$emit('menu',$event,'space')"><Library class="library"/><span class="truncate">{{books.current?.name || '本次会话'}}</span><ChevronDown class="down"/></button>
-      <button v-if="w.book" class="readBadge" :title="readOnly" @click="w.notice=readOnly">只读</button>
-      <button v-else id="add" @click="$emit('menu',$event,'new')"><Plus class="plus"/>新建<ChevronDown class="down"/></button>
+      <button id="add" @click="$emit('menu',$event,'new')"><Plus class="plus"/>新建<ChevronDown class="down"/></button>
     </div>
     <BookTree v-if="w.book"/>
     <template v-else>

@@ -1,12 +1,13 @@
 import { markRaw, computed, reactive, ref, watch } from "vue";
 import { defineStore } from "pinia";
-import { desktop, invoke, persistence, type Catalog } from "./persistence";
+import { desktop, invoke, scoped, persistence, type Catalog } from "./persistence";
 export { desktop };
 import { unpack } from "./markdown.js";
 import type { Mode, Snapshot, mountEditor } from "./editor";
 
 export interface FileData {
   node?: string;
+  scope?: string;
   locate?: {offset:number; length:number};
   relative?: string;
   key?: string;
@@ -108,6 +109,7 @@ export const useWorkspace = defineStore("workspace", () => {
   const tag = ref("");
   const notes = ref<Note[]>([]);
   const book = ref("");
+  const savedRevision=ref(0);
   let nextId = 0;
   const live = computed(() => notes.value.filter(n => !n.deleted));
   const tabs = ref<number[]>([]);
@@ -125,7 +127,6 @@ export const useWorkspace = defineStore("workspace", () => {
   const channels = markRaw(new Map<number, ReturnType<typeof persistence>>());
   function channel(n:Note) { return channels.get(n.id)!; }
   function update(n:Note, draft:Snapshot) {
-    if (n.node) return;
     const changed=n.draft.text!==draft.text;
     n.draft=draft;
     if (!changed) return;
@@ -133,7 +134,7 @@ export const useWorkspace = defineStore("workspace", () => {
     channel(n).changed();
   }
   function leave(n=active.value) {
-    if (!n || n.node || busy.value || session(n)?.editor.composing) return;
+    if (!n || busy.value || session(n)?.editor.composing) return;
     session(n)?.editor.refresh();
     if (dirty(n) || n.checkpoint!==undefined) void channel(n).flush();
   }
@@ -165,26 +166,33 @@ export const useWorkspace = defineStore("workspace", () => {
       mode: initial?.mode??options.mode, opened: new Date().toLocaleString("sv-SE").slice(0, 16) });
     if (!file.node) query.value = tag.value = "";
     const n=notes.value.at(-1)!;
-    if (!file.node) channels.set(id,persistence(n,()=>options.auto ? options.delay*1000 : 0,
-      ()=>!!session(n)?.editor.composing, msg=>notice.value=msg));
+    channels.set(id,persistence(n,()=>options.auto ? options.delay*1000 : 0,
+      ()=>!!session(n)?.editor.composing, msg=>notice.value=msg,()=>savedRevision.value++));
     select(n);
     return n;
   }
   const closing=ref<Note[]>([]);
   const quitting=ref(false);
   const closeError=ref("");
-  // Park single-file buffers separately. A library node never has a save
-  // channel, an M1 file handle, or a path that can be submitted for writing.
-  let parked: {notes:Note[]; tabs:number[]; current:number; query:string; tag:string}|undefined;
+  // Park single-file buffers while library channels use their own epoch.
+  let parked: {catalog?:Catalog;notes:Note[]; tabs:number[]; current:number; query:string; tag:string}|undefined;
   function enterBook(epoch:string) {
-    parked ??= {notes:notes.value,tabs:tabs.value,current:current.value,query:query.value,tag:tag.value};
+    if(book.value) releaseBook();
+    parked ??= {catalog:library.value,notes:notes.value,tabs:tabs.value,current:current.value,query:query.value,tag:tag.value};
+    library.value=undefined;
     book.value=epoch;
     notes.value=[]; tabs.value=[]; current.value=0;
     query.value=tag.value="";
     headings.value=[]; position.value=progress.value=0;
   }
+  function releaseBook(){
+    for(const n of notes.value){channel(n)?.cancel();channels.delete(n.id);}
+    recentNodes.value={};
+  }
   function resumeSession(){
     if(!parked) return;
+    releaseBook();
+    library.value=parked.catalog;
     book.value="";
     notes.value=parked.notes; tabs.value=parked.tabs; current.value=parked.current;
     query.value=parked.query; tag.value=parked.tag;
@@ -197,7 +205,6 @@ export const useWorkspace = defineStore("workspace", () => {
     if(busy.value || session()?.editor.composing) return false;
     busy.value=true;
     closeError.value="";
-    if(book.value) return true;
     for(const item of notes.value) session(item)?.editor.refresh();
     await Promise.all(notes.value.map(item=>channel(item).flush()));
     const pending=notes.value.filter(n=>!(n.retained && n.checkpoint===n.draft.text && !n.failure)
@@ -254,14 +261,6 @@ export const useWorkspace = defineStore("workspace", () => {
     busy.value=true;
     quitting.value=!n;
     closeError.value="";
-    if(book.value){
-      if(n){
-        detach(n);
-        notes.value=notes.value.filter(item=>item.id!==n.id);
-      }
-      await finishClose();
-      return;
-    }
     const group=n?[n]:notes.value;
     for (const item of group) session(item)?.editor.refresh();
     await Promise.all(group.map(item=>channel(item).flush()));
@@ -273,12 +272,26 @@ export const useWorkspace = defineStore("workspace", () => {
     } else closing.value=pending;
   }
   const library=ref<Catalog>();
+  const recentNodes=ref<Record<string,string>>({});
+  const paths=ref<Record<string,string>>({});
+  async function recent(key:string){
+    if(!book.value)return invoke<FileData>("recent_document",{key});
+    const scope=book.value,node=recentNodes.value[key];
+    if(!node)throw Error("原文件已变化，不能绑定旧草稿");
+    const file=await invoke<FileData>("open_node",{epoch:scope,id:node});
+    if(scope!==book.value || file.key!==key)throw Error("文件已改变，请重新打开");
+    return {...file,scope,node,relative:paths.value[node]};
+  }
   async function catalog() {
-    library.value=await invoke<Catalog>("recovery");
+    if(book.value){
+      const data=await scoped<{catalog:Catalog;ids:Record<string,string>}>(book.value,"recovery");
+      recentNodes.value=data.ids;
+      library.value=data.catalog;
+    }else library.value=await invoke<Catalog>("recovery");
     return library.value;
   }
   async function reopen(key:string, initial?:Catalog["tabs"][number]) {
-    try {return add(await invoke<FileData>("recent_document",{key}),folders.value[0],initial);}
+    try {return add(await recent(key),folders.value[0],initial);}
     catch(e){notice.value=String(e);return undefined;}
   }
   async function start() {
@@ -310,7 +323,7 @@ export const useWorkspace = defineStore("workspace", () => {
     editor.switchMode(next);
     n.mode = next;
   }
-  return { book, switching, enterBook, resumeSession, prepareSwitch, rememberBook, options, channel, update, leave, closing, quitting, closeError, finishClose, cancelClose, library, catalog,
+  return { book, savedRevision, recent, paths, switching, enterBook, resumeSession, prepareSwitch, rememberBook, options, channel, update, leave, closing, quitting, closeError, finishClose, cancelClose, library, catalog,
     reopen, start, remember, prefs, keys, focus, folders, collapsed, query, tag, notes, live, tabs, opened, current, active,
     sessions, session, headings, position, progress, notice, busy, select, add, close, detach, mode };
 });

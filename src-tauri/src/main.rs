@@ -178,6 +178,10 @@ fn main() {
             library::open_node,
             library::search_library,
             library::remember_library,
+            library::members::library_io,
+            library::operations::plan_change,
+            library::operations::apply_change,
+            library::operations::list_trash,
             library::close_library
         ])
         .run(tauri::generate_context!())

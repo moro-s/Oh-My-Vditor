@@ -86,10 +86,10 @@ async function check(page){
   for(const mode of ["wysiwyg","ir","sv"]){
     await ui("[data-view="+mode+"]").click();
     await page.waitForTimeout(250);
-    assert.equal(await ui("#editor [contenteditable=true]:visible").count(),0);
-    if(mode==="sv") assert.ok(await ui("#editor textarea.vditor-sv").evaluate(el=>el.readOnly));
+    if(mode!=="sv") assert.ok(await ui("#editor [contenteditable=true]:visible").count()>0);
+    if(mode==="sv") assert.ok(await ui("#editor textarea.vditor-sv").evaluate(el=>!el.readOnly));
     await page.keyboard.press("Control+s");
-    assert.ok((await ui("#notice").innerText()).includes("只读"));
+    await ui("#state").getByText("已保存").waitFor();
   }
   await ui(".current .pinTab").click();
   await page.keyboard.press("Control+k");
@@ -109,8 +109,8 @@ async function check(page){
   await ui("#find").waitFor();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+h");
-  assert.equal(await ui("#find:visible").count(),0);
-  assert.match(await ui("#notice").innerText(),/只读/);
+  await ui("#find:visible").waitFor();
+  await page.keyboard.press("Escape");
   await ui("#search").fill("");
   assert.equal(await ui(".docTab").count(),2);
   console.log("Q01 search, source selection and per-note find OK");

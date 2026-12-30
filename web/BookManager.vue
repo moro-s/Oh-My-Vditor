@@ -50,7 +50,7 @@ async function execute(action:Operation,entry?:Workspace){
         <button @click="begin('create')"><FolderPlus/>新建工作区</button>
       </div>
       <label class="restoreBook"><input type="checkbox" v-model="w.options.restoreWorkspace">启动时恢复上次工作区</label>
-      <p class="hint">笔记库当前只读。关闭后返回本次会话，可单独打开文件编辑。标签页恢复可在“保存与恢复”设置。</p>
+      <p class="hint">库内编辑会写回原文件。关闭后返回本次会话。标签页恢复可在“保存与恢复”设置。</p>
       <div class="bookButtons" v-if="w.book">
         <button @click="execute('refresh')">重新扫描</button>
         <button @click="execute('close')">关闭笔记库</button>
