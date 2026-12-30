@@ -19,6 +19,8 @@ await runDesktop(async (page, context) => {
   for (const [mode, sample] of cases) {
     for (const insert of ["", "新"]) {
       await page.route("**/demo.md", route => route.fulfill({ body: sample, contentType: "text/plain" }), { times: 1 });
+      // Let the previous mode's debounced tab metadata finish before unloading.
+      await page.waitForTimeout(300);
       await page.reload();
       await page.getByText("无待保存修改").waitFor();
       await page.locator(`[data-view=${mode}]`).click();
@@ -49,7 +51,7 @@ await runDesktop(async (page, context) => {
       try {
         assert.equal(await page.locator("#original").inputValue(), sample);
         assert.equal(output, sample.replace("列表项目", `列表${insert}项目`));
-        assert.equal(await page.locator("#state").textContent(), insert ? "未另存" : "无待保存修改");
+        assert.match(await page.locator("#state").textContent(), insert ? /^(未保存|草稿已保留)$/ : /^无待保存修改$/);
         console.log(label, "OK");
       } catch (error) {
         console.error(label, error.message);

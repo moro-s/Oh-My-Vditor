@@ -107,5 +107,15 @@ export function project(source, baseline, edited) {
 
 export function encode(doc, source) {
   if (doc.source === source) return doc.text;
+  if (mixed(doc)) {
+    const ends = doc.text.match(/\r?\n/g) ?? [];
+    const lines = source.split("\n");
+    if (ends.length === lines.length - 1)
+      return doc.bom + lines.map((line, i) => line + (ends[i] ?? "")).join("");
+  }
   return doc.bom + source.replaceAll("\n", doc.eol);
+}
+
+export function mixed(doc) {
+  return doc.eol === "\r\n" && /(?<!\r)\n/.test(doc.text);
 }

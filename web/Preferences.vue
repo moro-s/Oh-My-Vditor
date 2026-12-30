@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
-import { SlidersHorizontal, Library, RefreshCw, Keyboard, X } from "@lucide/vue";
+import { SlidersHorizontal, Library, RefreshCw, Keyboard, Save, X } from "@lucide/vue";
 import { actions, defaults, defaultKeys, keyName, ranges, shortcuts, useWorkspace, type Action } from "./workspace";
 
 const props = defineProps<{ page: string }>();
 defineEmits<{ close: [] }>();
-const pages = { 外观与编辑: SlidersHorizontal, 工作区: Library, 同步: RefreshCw, 快捷键: Keyboard };
+const pages = { 外观与编辑: SlidersHorizontal, 保存与恢复: Save, 工作区: Library, 同步: RefreshCw, 快捷键: Keyboard };
 const page = ref(props.page);
 const dialog = ref<HTMLDialogElement>();
 const recording = ref<Action>();
@@ -50,6 +50,21 @@ function record(e: KeyboardEvent) {
               <input type="range" :min="min" :max="max" v-model.number="w.prefs[id]"><span>{{ w.prefs[id] }} px</span>
             </label>
           </div>
+          <template v-else-if="page === '保存与恢复'">
+            <div class="savePrefs">
+              <label>自动保存已打开的文件<input v-model="w.options.auto" type="checkbox"></label>
+              <label>停输后保存<select v-model.number="w.options.delay" :disabled="!w.options.auto">
+                <option v-for="seconds in [1,2,5,10,30]" :value="seconds" :key="seconds">{{ seconds }} 秒</option>
+              </select></label>
+              <label>启动时恢复文件标签页<input v-model="w.options.restore" type="checkbox"></label>
+              <label>默认编辑模式<select v-model="w.options.mode">
+                <option value="ir">即时渲染</option><option value="wysiwyg">所见即所得</option><option value="sv">源码分屏</option>
+              </select></label>
+              <p>草稿单独保留，停输 1 秒或连续编辑 10 秒后更新。每个文件保留最近 10 个历史版本。</p>
+              <p class="hint">在“文件”菜单可管理草稿、历史版本和最近打开的文件。清理历史不会删除草稿。</p>
+              <small>{{ w.library?.folder }}</small>
+            </div>
+          </template>
           <template v-else-if="page === '快捷键'">
             <div id="keyRows"><div v-for="id in actions" :key="id" class="keyRow">{{ shortcuts[id][0] }}
               <button class="keyCap" :class="{recording: recording === id}" :aria-label="shortcuts[id][0]"
@@ -60,7 +75,7 @@ function record(e: KeyboardEvent) {
           </template>
           <template v-else-if="page === '工作区'">
             <p class="context">当前会话 · {{ w.live.length }} 篇笔记</p>
-            <p>用“文件 → 打开文件”添加 Markdown。文件夹、标签和收藏仅在本次会话有效。退出前请逐篇另存需要保留的修改。</p>
+            <p>用“文件 → 打开文件”添加 Markdown。文件夹、标签和收藏仅在本次会话有效。新笔记首次保存时选择位置。</p>
             <p class="hint">本地笔记库和目录选择计划在 M2 开放。</p>
           </template>
           <template v-else><p class="context">仅本地</p><p>同步尚未启用。WebDAV 和 Git 将在同步与冲突处理完成后开放。</p></template>

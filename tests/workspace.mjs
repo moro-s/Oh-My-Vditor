@@ -13,13 +13,6 @@ await runDesktop(async page => {
     await ui("#dialog input").fill(name);
     await text("#dialog", "确定");
   };
-  const confirm = async (action, accept) => {
-    const prompt = page.waitForEvent("dialog").then(async d => {
-      assert.equal(d.type(), "confirm");
-      if (accept) await d.accept(); else await d.dismiss();
-    });
-    await Promise.all([action(), prompt]);
-  };
   const source = ui("#editor .vditor-sv");
   await page.waitForSelector("#editor .katex");
   await text("#outline", "会议记录");
@@ -102,9 +95,12 @@ await runDesktop(async page => {
   assert.equal(await ui("#output").inputValue(), second);
   await click("#review button");
   await click(".current .pinTab");
-  await confirm(() => click(".current .closeTab"), false);
+  await click(".current .closeTab");
+  await text("#pending","取消");
   assert.equal(await ui(".docTab").count(), 2);
-  await confirm(() => click(".current .closeTab"), true);
+  await click(".current .closeTab");
+  await text("#pending","保留草稿");
+  await ui("#pending").waitFor({state:"hidden"});
   assert.equal(await ui(".docTab").count(), 1);
   await text("#list", "第二篇");
   await page.waitForSelector("#editor .format [data-type=undo]");
@@ -143,6 +139,10 @@ await runDesktop(async page => {
 }, {
   async afterRestart(page) {
     await page.waitForSelector("#editor .katex");
+    const draft=page.locator("#files textarea");
+    await draft.waitFor();
+    assert.match(await draft.inputValue(),/测试段落/);
+    await page.getByText("稍后处理",{exact:true}).click();
     assert.equal(await page.locator("body.swapped.light").count(), 1);
     assert.ok((await page.locator("#left").boundingBox()).width > 286);
     await page.keyboard.press("Control+Alt+k");

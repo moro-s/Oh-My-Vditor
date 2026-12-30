@@ -5,25 +5,30 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
 
 // Run only the prototype with an isolated profile. The proxy blocks external HTTP(S)
 // from the first navigation, without changing the system network configuration.
-export async function runDesktop(test, { replacedImage, afterRestart } = {}) {
+export async function runDesktop(test, { replacedImage, afterRestart, prepare, benchmark, blockedImage } = {}) {
   await mkdir(".m0-test", { recursive: true });
   const profile = await mkdtemp(resolve(".m0-test/profile-"));
+  const id=randomUUID();
   try {
-    await runInstance(profile, test, replacedImage);
+    if (prepare) await prepare(resolve(tmpdir(),"omv-test-"+id));
+    await runInstance(profile, test, replacedImage,id,benchmark,blockedImage);
     if (afterRestart) {
       // Give WebView2 time to release the previous process's profile and CDP port.
       await delay(1000);
-      await runInstance(profile, afterRestart, replacedImage);
+      await runInstance(profile, afterRestart, replacedImage,id,false,blockedImage);
     }
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+    await rm(resolve(tmpdir(),"omv-test-"+id), { recursive:true,force:true,maxRetries:8,retryDelay:200 });
   }
 }
 
-async function runInstance(profile, test, replacedImage) {
+async function runInstance(profile, test, replacedImage,id,benchmark,blockedImage) {
   const server = createServer();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -31,8 +36,9 @@ async function runInstance(profile, test, replacedImage) {
   server.close();
   const executable = resolve(process.env.M0_TEST_EXE || "src-tauri/target/debug/oh-my-vditor.exe");
   console.log("Testing", executable);
+  const started=performance.now();
   const child = spawn(executable, [], {
-    stdio: "inherit", env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
+    stdio: "inherit", env: { ...process.env, OMV_TEST_PROFILE:id, WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --proxy-server=http://127.0.0.1:9 --disable-background-networking` },
   });
   let browser, page;
@@ -51,22 +57,38 @@ async function runInstance(profile, test, replacedImage) {
     const session = await context.newCDPSession(page);
     await session.send("Network.enable");
     await session.send("Network.setCacheDisabled", { cacheDisabled: true });
-    page.setDefaultTimeout(6000);
-    await page.waitForSelector("#editor .katex");
+    page.setDefaultTimeout(benchmark ? 60000 : 12000);
+    await page.waitForSelector("#editor .format [data-type=undo]");
+    const startup=Math.round(performance.now()-started);
+    await page.waitForLoadState("networkidle");
     page.on("pageerror", error => errors.push(error.stack || error.message));
-    page.on("console", m => { if (m.type() === "error") errors.push(m.text().slice(0, 300)); });
+    let denied=false;
+    page.on("console", m => {
+      if (m.type() !== "error") return;
+      if(blockedImage && m.text().includes(blockedImage) && m.text().includes("Content Security Policy") && m.text().includes("blocked")) {
+        denied=true;
+        return;
+      }
+      errors.push(m.text().slice(0,300));
+    });
+    page.on("response", r=>{if(blockedImage && r.url()===blockedImage) errors.push("Remote image loaded");});
     page.on("requestfailed", r => {
+      if(blockedImage && r.url()===blockedImage && r.resourceType()==="image") return;
       // Replacing the relative src with a local srcset can cancel the initial
       // request. The preview test checks the replacement's decoded dimensions.
       if (r.url() === replacedImage && r.resourceType() === "image" &&
           r.failure()?.errorText === "net::ERR_ABORTED") return;
       errors.push(r.url().slice(0, 200));
     });
-    await page.reload();
-    await test(page, context);
+    if(!benchmark) {
+      await page.reload();
+      await page.waitForSelector("#editor .format [data-type=undo]");
+    }
+    await test(page, context, child.pid, startup);
+    if(blockedImage && !denied) throw Error("No CSP denial for the remote image");
     if (errors.length) throw Error([...new Set(errors)].join("\n"));
   } catch (error) {
-    if (page) {
+    if (page && !page.isClosed()) {
       console.error(errors.slice(0, 8), await page.locator("body").innerText().then(t => t.slice(0, 320)));
       await page.screenshot({ path: ".m0-test/failure.png" });
     }

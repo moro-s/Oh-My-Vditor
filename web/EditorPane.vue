@@ -19,13 +19,30 @@ let headings: Heading[] = [];
 let preview: HTMLElement;
 let observer: MutationObserver;
 let frame = 0;
+let resume = note.scroll;
+let source: HTMLTextAreaElement | null;
+let resumeSource = note.sourceScroll;
+
+function trackSource() {
+  if (source && props.active && note.mode==="sv") note.sourceScroll=source.scrollTop;
+}
 
 function scroller() { return note.mode === "sv" ? preview : paper.value!; }
 function track() {
   if (!props.active || !note.ready) return;
   const el = scroller();
+  if (note.mode==="sv" && source && resumeSource>0 && source.scrollHeight>source.clientHeight) {
+    source.scrollTop=resumeSource;
+    resumeSource=0;
+  }
+  if(resume>0) {
+    if(el.scrollHeight<=el.clientHeight) return;
+    el.scrollTop=resume;
+    resume=0;
+  }
   const top = el.getBoundingClientRect().top;
   const height = el.scrollHeight - el.clientHeight;
+  note.scroll=el.scrollTop;
   w.progress = height > 0 ? Math.min(100, Math.round(el.scrollTop * 100 / height)) : 100;
   w.position = Math.max(0, headings.findLastIndex(h => h.target.getBoundingClientRect().top <= top + 40));
 }
@@ -53,9 +70,11 @@ function jump(index: number) {
 onMounted(() => {
   const root = host.value!;
   const editor = mountEditor(root, tools.value!, note.text, note.images, note.draft, note.mode, snapshot => {
-    note.draft = snapshot;
+    w.update(note,snapshot);
     if (!note.ready) {
       preview = root.querySelector<HTMLElement>(".vditor-preview")!;
+      source = root.querySelector<HTMLTextAreaElement>("textarea.vditor-sv");
+      source?.addEventListener("scroll",trackSource);
       observer = new MutationObserver(schedule);
       observer.observe(preview, { subtree: true, childList: true });
       preview.addEventListener("scroll", track);
@@ -79,13 +98,14 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
   observer?.disconnect();
   preview?.removeEventListener("scroll", track);
+  source?.removeEventListener("scroll",trackSource);
   w.session(note)?.editor.destroy();
   w.sessions.delete(note.id);
 });
 </script>
 
 <template>
-  <section v-show="active" :id="active ? 'editor' : undefined" class="pane" :class="{ splitview: note.mode === 'sv' }">
+  <section :inert="!note.ready" v-show="active" :id="active ? 'editor' : undefined" class="pane" :class="{ splitview: note.mode === 'sv' }">
     <div class="toolbar">
       <div class="format" ref="tools"></div>
       <div class="mode" role="group" aria-label="编辑模式">

@@ -2,13 +2,15 @@
 
 一个以本地 `.md` 文件为中心的开源桌面编辑器原型。你可以在正文中编辑表格、查看公式和流程图，另存后仍能用其他编辑器打开笔记，用 Git 检查修改范围。
 
-> **M0.5 · Windows 测试版**　已支持多文档工作区、三种编辑模式、离线公式和流程图、源码对比及另存新副本。尚无安装包或正式版本。初始说明中的 QinMD 沿用仓库名 Oh-My-Vditor。
+> **M1 · Windows 开发测试版**　支持原路径保存、自动保存、恢复草稿、历史版本和查找替换。尚未正式发布。请用测试副本试用，打开已有文件后默认启用自动保存。
 
 [开发与协作](AGENTS.md) · [路线图](RoadMap.md) · [版本与发布](Release.md) · [许可证](LICENSE)
 
+M0.5 已通过 Windows 构建复验。M1 开发分支已通过 32 项验收，已合入 `release/v0.1.0`。详见 [M1 开发计划](M1-Plan.md)、[验收标准](M1-Acceptance.md)和[实测报告](M1.md)。
+
 ## 想解决的三个问题
 
-- **写起来顺手。** 可在所见即所得、即时渲染和源码分屏之间切换。中文组合输入测试和 Windows 候选窗复测范围见 [M0 验证记录](M0.md)。
+- **写起来顺手。** 可在所见即所得、即时渲染和源码分屏之间切换。中文组合输入与 Windows 候选窗的实测范围见 [M1 输入记录](M1.md#输入记录)。
 - **换工具也能读。** 一个文件夹就是一个笔记库。正文使用普通 Markdown，图片和附件使用相对链接。打开文件、切换模式或预览时不应改写磁盘内容。
 - **多台设备都能改。** 计划让每个笔记库独立选择仅本地、WebDAV 或 Git。先做好手动同步和冲突副本，再考虑自动化。断网时本地编辑和保存应继续可用。
 
@@ -16,7 +18,7 @@
 
 ## 技术方案与待验证项
 
-前端采用 Vue 3、TypeScript、Pinia 和 Vite。桌面端使用 Rust + [Tauri 2](https://v2.tauri.app/) + [Vditor](https://github.com/Vanessa219/vditor)。下表包含后续笔记库与同步计划，M0.5 可以同时打开多份文件。
+前端采用 Vue 3、TypeScript、Pinia 和 Vite。桌面端使用 Rust + [Tauri 2](https://v2.tauri.app/) + [Vditor](https://github.com/Vanessa219/vditor)。下表包含后续笔记库与同步计划，M1 可以同时打开并分别保存多份文件。
 
 | 层次 | 职责 | 首要验证 |
 | --- | --- | --- |
@@ -26,11 +28,11 @@
 
 [Vditor 4.0.1](https://cdn.jsdelivr.net/npm/vditor@4.0.1/README.md) 已锁定。编辑器、KaTeX、Mermaid、中文语言包和公式字体由本地构建提供。
 
-## 在 Windows 上运行 M0.5
+## 在 Windows 上运行 M1 测试版
 
-[界面设计规范](UI-Design.md) · [开发与验收计划](M0.5-Plan.md) · [M0.5 本机验收](M0.5.md) · [定版交互原型](prototypes/workspace/README.md)
+[界面设计规范](UI-Design.md) · [开发与验收计划](M0.5-Plan.md) · [M0.5 最终复验](M0.5.md) · [定版交互原型](prototypes/workspace/README.md)
 
-需要 [Tauri 2 的 Windows 构建环境](https://v2.tauri.app/start/prerequisites/)、Rust MSVC 工具链、Node.js 与 npm。实测版本为 Rust 1.98.1、Node.js 26.13.1、npm 12.2.3、WebView2 158.0.4370.45。首次安装与编译需要联网取得依赖。
+需要 [Tauri 2 的 Windows 构建环境](https://v2.tauri.app/start/prerequisites/)、Rust MSVC 工具链、Node.js 与 npm。本机 M1 验收使用 Rust 1.100.0、Node.js 26.13.1、npm 12.2.3 和 WebView2 159.0.4402.78。首次安装与编译需要联网取得依赖。
 
 在包含本原型源码的仓库根目录执行以下 PowerShell 命令。
 
@@ -40,13 +42,15 @@ npm run desktop
 .\src-tauri\target\debug\oh-my-vditor.exe
 ```
 
-启动后会打开[会议记录样例](samples/demo.md)。用 `Ctrl+O` 打开 `.md` 或 `.markdown`，用 `Ctrl+S` 另存为**尚不存在**的文件。点击“对比源码”查看原文、Vditor 原始导出与拟写入的副本。文件读取和写入由系统对话框限定。
+第一次启动会打开[会议记录样例](samples/demo.md)。按 `Ctrl+O` 打开本机 UTF-8 的 `.md` 或 `.markdown` 测试文件。已绑定文件默认停输 2 秒后写回，切换笔记、窗口失焦和关闭时提前保存。按 `Ctrl+S` 立即保存。无改动跳过写盘。可在“全局设置 → 保存与恢复”关闭自动保存、修改延迟、设置默认编辑模式和启动恢复。
 
-- 点击“新建”建立会话笔记或文件夹。笔记列表支持右键操作、搜索和标签筛选。“文件 → 最近删除”可恢复本次会话删除的笔记。关闭标签后仍可点笔记重新打开。
-- 标签左侧可固定或取消固定。使用右上角布局按钮换边或隐藏侧栏，拖动分隔线调节尺寸。按 F8 进入或退出专注，Ctrl+, 打开全局设置。Ctrl+Alt+7、8、9 分别切换所见即所得、即时渲染与源码分屏。
-- **退出前逐篇另存。** 只有界面偏好与快捷键跨会话保留。更名、移动、删除、标签和收藏仅影响会话。同步和图片、PDF、HTML 导出尚未开放。Markdown 导出走另存副本，保留原始文件。
-
-**请使用测试副本。** 切换模式会重置撤销历史，关闭窗口没有草稿恢复。多处复杂编辑可能触发格式重排提示，建议先在源码分屏核对。附件管理、自动保存和同步尚未实现。
+- **新建与另存。** 新笔记和内置样例先留恢复草稿，第一次按 `Ctrl+S` 选择新文件名。取消后可继续编辑。按 `Ctrl+Shift+S` 另存为新文件后，当前标签切换到新路径。笔记菜单的“导出 → Markdown”只写副本，保留当前保存目标。已有文件不会被另存操作覆盖。
+- **核对修改。** 点击底部“对比源码”查看原文、Vditor 导出和拟写入内容。跨段修改可能重排格式。出现提示时暂停原路径保存，请先对比并另存新文件。切换模式会重建撤销历史。按 `Ctrl+F` 或 `Ctrl+H` 在源码分屏内查找或替换，`Ctrl+K` 搜索当前会话。
+- **处理冲突。** 原件在外部改变时，点击底部错误提示或“文件 → 比较磁盘版本”。左侧是磁盘文本，右侧可整理合并结果。确认合并会重新核对原件。尚未决定时可以另存本地稿。遇到只读、拒写、文件消失、链接路径或不支持事务写入的文件系统，请保留缓冲并另存。原路径替换在本机 NTFS 上验证。
+- **恢复内容。** 停输 1 秒或持续输入 10 秒后保留已提交内容。只保证恢复最近成功的草稿。异常退出后可预览并恢复到编辑区，核对后手动保存。普通文件替换前备份，保留最近 10 个历史版本。通过“文件”菜单管理最近打开、草稿、当前文件历史。草稿与历史按当前 Windows 用户保存在本机应用数据目录，路径见设置。这些文件含明文正文，不要放进同步目录或作为日志提交。缺失原件的草稿恢复后须另存新文件。损坏的草稿有可用备份时显示上一版，继续编辑写入时将损坏数据隔离到同一私有目录。
+- **会话与布局。** 点击“新建”建立笔记或会话文件夹。分组、更名、删除、标签和收藏只影响会话，退出前可从“文件 → 最近删除”恢复。标签左侧可固定。布局按钮可换边或隐藏侧栏，拖动分隔线调节尺寸。按 F8 进入或退出专注，Ctrl+, 打开全局设置。Ctrl+Alt+7、8、9 分别切换所见即所得、即时渲染和源码分屏。
+- **退出。** 从“文件 → 退出”或关闭窗口退出。若有未处理项，按笔记选择保存、保留草稿、确认放弃或取消退出。
+- 当前只支持单个应用进程使用同一份恢复数据。暂未开放真实笔记库、附件管理、同步及图片、PDF、HTML 导出。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -54,17 +58,21 @@ npm run desktop
 | `npm run dev` | 启动 Tauri 开发窗口，前端修改后重新运行以刷新静态副本 |
 | `npm run desktop` | 构建内嵌静态资源的调试程序，不生成安装包 |
 | `npm run desktop:release` | 生成 Windows 优化版 `src-tauri/target/release/oh-my-vditor.exe` |
+| `npm run desktop:installer` | 在 `src-tauri/target/release/bundle/nsis/` 生成当前用户的 Windows x64 测试安装包。测试机需已装 WebView2，构建时可能联网下载 NSIS 工具 |
 | `npm test` | 运行 vue-tsc 严格类型检查，运行 Markdown 保真及 Rust 文件测试 |
-| `npm run test:desktop` | 构建并依次运行四组 Windows 测试，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](tests/footnote.mjs)和[工作区交互及进程重启](tests/workspace.mjs)。每组使用独立的临时配置 |
+| `npm run test:desktop` | 构建并依次运行 Windows 测试，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](tests/footnote.mjs)、[工作区交互及进程重启](tests/workspace.mjs)、[真实临时文件保存](tests/files.mjs)及[字节保真](tests/fidelity.mjs)。每组使用独立的临时配置 |
 | `npm run test:webview` | 跳过构建，复测 `M0_TEST_EXE` 指定的本机程序，默认选择调试版 |
+| `npm run test:performance` | 将 `M05_BASELINE` 和 `M0_TEST_EXE` 分别设为 M0.5 和 M1 的优化版绝对路径后运行。每项预热一次，再测五次 |
 
-**M0 有条件通过。** [Windows 构建 b62a0e2](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52687799081) 已通过脚注、多级列表和 Joplin 图片预览复验。跨段修改仍可能重排表格。遇到提示时请先取消另存并核对“将写入副本”。详见 [M0 验证记录](M0.md)。
+**M0 有条件通过。** [Windows 构建 b62a0e2](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52687799081) 已通过脚注、多级列表和 Joplin 图片预览复验。跨段修改仍可能重排表格。遇到提示时请先取消另存并核对“拟保存内容”。详见 [M0 验证记录](M0.md)。
 
 打开 Joplin 导出的 Markdown 时，请保留原有目录结构。三种模式可预览行内图片，路径形如 `../../_resources/0123456789abcdef0123456789abcdef.png`。文件名须为 32 位十六进制 ID，支持 PNG、JPEG、GIF 和 WebP。每次打开最多检查 512 处匹配，单图限 8 MiB，合计限 32 MiB。另存仅写 Markdown，不复制图片。将副本移到其他目录可能导致原有相对路径失效。
 
+[M1 安装验收工作流](.github/workflows/m1-acceptance.yml)只在 M1 开发分支的相关推送上运行。测试附件里的 `previous.exe` 是升级基准包，`candidate.exe` 是候选安装包，`oh-my-vditor.exe` 是免安装程序。只有基准包内嵌 WebView2 离线依赖。如果仅修改验收脚本，工作流可复用同分支上源码一致、摘要通过校验的附件，下载时请查看[验收报告](M1.md)中的来源构建。所有产物仅供测试。
+
 ### 下载 Windows x64 测试构建（远端分支）
 
-M0.5 合并后可在 `release/v0.1.0` 分支的构建记录中下载测试程序。附件中的 `M0.5.md` 记录合并前的本机验收结果。
+M1 合并后的 Windows build 提供免安装程序和合并前的 M1 验收记录。此前 [Windows Build #7](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52709114511) 的附件内含合并前的本机验收结果，下载版复验见[完整验收报告](M0.5.md)。
 
 登录 GitHub，在 [Actions](https://github.com/moro-s/Oh-My-Vditor/actions) 中打开目标提交对应的 **Windows build** 成功记录，从 **Artifacts** 下载 `Oh-My-Vditor-windows-x64-<提交哈希>`。附件保留 14 天。
 
@@ -93,13 +101,13 @@ flowchart LR
 ```
 ````
 
-先断网打开样例，切换三种模式后不修改直接另存为 `demo.md`。在 PowerShell 中比较两份文件的 SHA-256，结果应为 `True`，以便发现换行符或编码变化。
+先断网打开样例，切换三种模式后不修改，选择“导出 → Markdown”导出副本 `demo.md`。在 PowerShell 中比较两份文件的 SHA-256，结果应为 `True`，以便发现换行符或编码变化。
 
 ```powershell
 (Get-FileHash -LiteralPath before.md).Hash -eq (Get-FileHash -LiteralPath demo.md).Hash
 ```
 
-接着用中文输入法把“下周复测”改成“周五复测”，撤销、重做、另存为 `edited.md` 并重开。先比较 `before.md` 和 `demo.md`，再比较 `before.md` 和 `edited.md`。
+接着先按 `Ctrl+Shift+S` 另存为 `edited.md`，再用中文输入法把“下周复测”改成“周五复测”，撤销、重做、保存并重开。先比较 `before.md` 和 `demo.md`，再比较 `before.md` 和 `edited.md`。
 
 ```sh
 git diff --no-index -- before.md demo.md

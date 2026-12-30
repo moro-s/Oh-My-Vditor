@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from "vue";
 import { ChevronDown, ChevronRight, ChevronsDownUp, CircleCheck, Columns3, FileText, List, Maximize,
   Minimize, Moon, Pin, Plus, Settings, Sun, X } from "@lucide/vue";
+import { status } from "./persistence";
+import Files from "./Files.vue";
 import Actions from "./Actions.vue";
 import Library from "./Library.vue";
 import EditorPane from "./EditorPane.vue";
@@ -9,6 +11,7 @@ import { actions, defaults, desktop, dirty, keyName, ranges, useWorkspace } from
 import icon from "../src-tauri/icons/icon.png";
 
 const w = useWorkspace();
+const files=ref<InstanceType<typeof Files>>();
 const controls = ref<InstanceType<typeof Actions>>();
 const folded = reactive(new Set<number>());
 const p = w.prefs;
@@ -47,6 +50,19 @@ function drag(e: PointerEvent, key: "l" | "r" | "h") {
   grip.onlostpointercapture = () => { grip.onpointermove = null; };
 }
 function keydown(e: KeyboardEvent) {
+  if (e.key==="Tab" && !e.ctrlKey && !e.altKey && !e.isComposing) {
+    const modal=document.querySelector<HTMLDialogElement>("dialog[open]");
+    if (modal) {
+      const items=[...modal.querySelectorAll<HTMLElement>("button:enabled,input:enabled,textarea:enabled,select:enabled")]
+        .filter(el=>el.tabIndex>=0 && el.getClientRects().length);
+      const index=items.findIndex(el=>el===document.activeElement);
+      if (items.length && (index===-1 || (e.shiftKey ? index===0 : index===items.length-1))) {
+        e.preventDefault();
+        items[e.shiftKey ? items.length-1 : 0].focus();
+      }
+      return;
+    }
+  }
   if (e.isComposing || e.keyCode === 229 || w.session()?.editor.composing || document.querySelector("dialog[open]")) return;
   if (e.key === "Escape" && !document.querySelector("#popup")) w.focus = false;
   const combo = keyName(e);
@@ -64,20 +80,23 @@ onMounted(async () => {
     const win = desktop.window.getCurrentWindow();
     await win.onCloseRequested(e => {
       e.preventDefault();
-      if (w.busy || w.session()?.editor.composing) return;
-      for (const s of w.sessions.values()) s.editor.refresh();
-      const count = w.notes.filter(dirty).length;
-      if (!count || confirm("有 " + count + " 篇笔记尚未另存（含已关闭和最近删除）。退出将丢失这些修改，确认退出？")) {
-        void win.destroy();
-      }
+      void w.close();
     });
   }
-  w.add({ name: "会议记录.md", text: await fetch("./demo.md").then(r => r.text()), images: {} });
+  window.addEventListener("blur",()=>w.leave());
+  await w.start();
+  if(!w.active) w.add({ name: "会议记录.md", text: await fetch("./demo.md").then(r => r.text()), images: {} });
+  if(w.library?.drafts.length || w.library?.warnings.length) files.value?.show("恢复草稿");
+  let timer:number;
+  watch(()=>[w.current,w.options.restore,...w.opened.map(n=>[n.key,n.pinned,n.mode,n.scroll,n.sourceScroll])],()=>{
+    clearTimeout(timer);
+    timer=window.setTimeout(()=>w.remember(),500);
+  });
 });
 </script>
 
 <template>
-  <header>
+  <header :inert="w.busy">
     <img class="brand" :src="icon" width="34" height="34" alt="Oh-My-Vditor">
     <nav id="menus"><button v-for="name in ['文件','编辑','视图','笔记','帮助']" :key="name"
       @click="controls?.show($event,name)">{{ name }}</button></nav>
@@ -111,7 +130,7 @@ onMounted(async () => {
         <button id="emptyCreate" @click="controls?.create()">新建笔记</button>
         <button @click="controls?.run('open')">打开文件</button>
       </div>
-      <EditorPane v-for="n in w.opened" :key="n.id" :note="n" :active="w.current === n.id"
+      <EditorPane v-for="n in w.opened" :key="n.id+'-'+n.epoch" :note="n" :active="w.current === n.id"
         @more="controls?.show($event,'more',n)"/>
     </main>
     <aside id="right">
@@ -131,13 +150,16 @@ onMounted(async () => {
       <div class="grip" id="rightGrip" @pointerdown="drag($event,'r')" @dblclick="p.r = defaults.r"></div>
     </aside>
   </div>
-  <footer>
-    <span id="status"><CircleCheck/><span id="state">{{ !w.active ? '无打开笔记' : !w.active.ready ? '正在载入…' : dirty(w.active) ? '未另存' : '无待保存修改' }}</span></span>
+  <footer :inert="w.busy">
+    <button id="status" :class="{warning:w.active?.failure || w.active?.draft.review}"
+      :title="w.active?.failure || '保存与恢复'" @click="files?.show(w.active?.failure ? '比较磁盘版本' : '恢复草稿')">
+      <CircleCheck/><span id="state">{{ w.active ? status(w.active) : '无打开笔记' }}</span></button>
     <span id="count">{{ w.active?.draft.source.replace(/\s/g,'').length || 0 }} 字符</span>
-    <span id="notice" class="truncate" role="status" :title="w.notice">{{ w.notice }}</span><span class="spacer"></span>
+    <span id="notice" class="truncate" role="status" :title="w.notice">{{ w.active?.failure || w.notice || (w.active?.stamp ? '草稿保留于 '+new Date(w.active.stamp).toLocaleTimeString() : w.active?.handle ? (w.options.auto ? '自动保存 · '+w.options.delay+' 秒' : '手动保存') : '首次保存请选择位置') }}</span><span class="spacer"></span>
     <button id="compare" :disabled="!w.active?.ready" @click="controls?.compare()">对比源码</button>
     <span>阅读进度 {{ w.progress }}%</span><span class="sep"></span><span>Markdown</span>
     <span>{{ w.active?.text.startsWith('\uFEFF') ? 'UTF-8 BOM' : 'UTF-8' }}</span><span>{{ w.active?.text.includes('\r\n') ? 'CRLF' : 'LF' }}</span>
   </footer>
-  <Actions ref="controls"/>
+  <Actions ref="controls" @files="kind=>files?.show(kind)"/>
+  <Files ref="files"/>
 </template>

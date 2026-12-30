@@ -1,16 +1,16 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 use rfd::AsyncFileDialog;
-use serde::Serialize;
-use std::{fs, io::Write, path::Path};
-
+use std::{io::Write, path::Path, sync::Mutex};
+use tauri::{Manager, State};
+use vault::{Document, Library, Snapshot, Tab, Vault};
 mod images;
+mod storage;
+mod vault;
 
-#[derive(Serialize)]
-struct Document {
-    name: String,
-    text: String,
-    images: std::collections::HashMap<String, String>,
+type Data<'a> = State<'a, Mutex<Vault>>;
+fn data<'a>(state: &'a Data<'_>) -> Result<std::sync::MutexGuard<'a, Vault>, String> {
+    state
+        .lock()
+        .map_err(|_| "文件服务已停止，请另存备份并重启".into())
 }
 
 fn check_path(path: &Path) -> Result<(), String> {
@@ -22,22 +22,8 @@ fn check_path(path: &Path) -> Result<(), String> {
     }
 }
 
-fn read_document(path: &Path) -> Result<Document, String> {
-    check_path(path)?;
-    let text = fs::read_to_string(path).map_err(|e| format!("无法读取 UTF-8 文件：{e}"))?;
-    Ok(Document {
-        images: images::previews(path, &text),
-        name: path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
-        text,
-    })
-}
-
 fn write_copy(path: &Path, text: &str) -> Result<(), String> {
-    check_path(path)?;
+    let _guard = storage::guard(path)?;
     let parent = path.parent().ok_or("无效目录")?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     tmp.write_all(text.as_bytes())
@@ -45,7 +31,7 @@ fn write_copy(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| format!("写入临时文件失败：{e}"))?;
     tmp.persist_noclobber(path).map_err(|e| {
         if e.error.kind() == std::io::ErrorKind::AlreadyExists {
-            "文件已存在。请使用新文件名，原型不会覆盖文件。".to_string()
+            "文件已存在。请使用新文件名，不会覆盖已有文件。".to_string()
         } else {
             format!("创建副本失败：{}", e.error)
         }
@@ -58,35 +44,137 @@ fn picker() -> AsyncFileDialog {
 }
 
 #[tauri::command]
-async fn open_document() -> Result<Option<Document>, String> {
-    let file = picker().set_title("打开 Markdown 文件").pick_file().await;
-    file.map(|f| read_document(f.path())).transpose()
+async fn open_document(state: Data<'_>) -> Result<Option<Document>, String> {
+    let Some(file) = picker().set_title("打开 Markdown 文件").pick_file().await else {
+        return Ok(None);
+    };
+    data(&state)?.open_path(file.path()).map(Some)
 }
 
 #[tauri::command]
-async fn save_copy(text: String) -> Result<Option<String>, String> {
+async fn save_copy(state: Data<'_>, text: String, bind: bool) -> Result<Option<Document>, String> {
     let Some(file) = picker()
-        .set_title("另存副本 · 请使用新文件名")
-        .set_file_name("笔记副本.md")
+        .set_title(if bind {
+            "另存为 · 请使用新文件名"
+        } else {
+            "导出副本 · 请使用新文件名"
+        })
+        .set_file_name("笔记.md")
         .save_file()
         .await
     else {
         return Ok(None);
     };
+    let mut vault = data(&state)?;
     write_copy(file.path(), &text)?;
-    Ok(Some(file.file_name()))
+    if bind {
+        vault.open_path(file.path()).map(Some)
+    } else {
+        Ok(Some(Document::exported(file.file_name())))
+    }
+}
+
+#[tauri::command]
+async fn save_document(state: Data<'_>, handle: String, text: String) -> Result<(), String> {
+    data(&state)?.save(&handle, &text)
+}
+#[tauri::command]
+async fn disk_version(state: Data<'_>, handle: String) -> Result<String, String> {
+    data(&state)?.external(&handle)
+}
+#[tauri::command]
+async fn reload_document(
+    state: Data<'_>,
+    handle: String,
+    expected: String,
+) -> Result<Document, String> {
+    data(&state)?.reload(&handle, &expected)
+}
+#[tauri::command]
+async fn release_document(state: Data<'_>, handle: String) -> Result<(), String> {
+    data(&state)?.release(&handle);
+    Ok(())
+}
+#[tauri::command]
+async fn recovery(state: Data<'_>) -> Result<Library, String> {
+    data(&state)?.library()
+}
+#[tauri::command]
+async fn recent_document(state: Data<'_>, key: String) -> Result<Document, String> {
+    data(&state)?.reopen(&key)
+}
+#[tauri::command]
+async fn remember_tabs(state: Data<'_>, tabs: Vec<Tab>) -> Result<(), String> {
+    data(&state)?.tabs(tabs)
+}
+#[tauri::command]
+async fn forget_recent(state: Data<'_>, key: String) -> Result<(), String> {
+    data(&state)?.forget(&key)
+}
+#[tauri::command]
+async fn checkpoint(
+    state: Data<'_>,
+    key: String,
+    document: Option<String>,
+    name: String,
+    text: String,
+    base: String,
+    review: bool,
+) -> Result<u64, String> {
+    data(&state)?.checkpoint(&key, document, name, &text, &base, review)
+}
+#[tauri::command]
+async fn discard_draft(state: Data<'_>, key: String) -> Result<(), String> {
+    data(&state)?.discard(&key)
+}
+#[tauri::command]
+async fn history(state: Data<'_>, key: String) -> Result<Vec<Snapshot>, String> {
+    data(&state)?.history(&key)
+}
+#[tauri::command]
+async fn clear_history(state: Data<'_>, key: String) -> Result<(), String> {
+    data(&state)?.clear_history(&key)
 }
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![open_document, save_copy])
+        .setup(|app| {
+            let dir = app.path().app_local_data_dir()?.join("recovery-v1");
+            // The desktop harness runs with a unique private profile.
+            let dir = match std::env::var("OMV_TEST_PROFILE")
+                .ok()
+                .and_then(|s| uuid::Uuid::parse_str(&s).ok())
+            {
+                Some(id) => std::env::temp_dir().join(format!("omv-test-{id}")),
+                None => dir,
+            };
+            app.manage(Mutex::new(Vault::new(dir).map_err(std::io::Error::other)?));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            open_document,
+            save_copy,
+            save_document,
+            disk_version,
+            reload_document,
+            release_document,
+            recovery,
+            recent_document,
+            remember_tabs,
+            forget_recent,
+            checkpoint,
+            discard_draft,
+            history,
+            clear_history
+        ])
         .run(tauri::generate_context!())
-        .expect("启动桌面窗口失败");
+        .expect("启动失败");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn exact_bytes_and_no_overwrite() {
@@ -95,7 +183,7 @@ mod tests {
         let text = "\u{feff}# 测试\r\n\r\n**中文** $x$";
         write_copy(&path, text).unwrap();
         assert!(write_copy(&path, "覆盖").is_err());
-        assert_eq!(read_document(&path).unwrap().text, text);
+        assert_eq!(storage::read(&path).unwrap().1, text);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
@@ -105,6 +193,6 @@ mod tests {
         assert!(write_copy(&dir.path().join("note.js"), "").is_err());
         let path = dir.path().join("bad.md");
         fs::write(&path, [0xff]).unwrap();
-        assert!(read_document(&path).is_err());
+        assert!(storage::read(&path).is_err());
     }
 }

@@ -6,6 +6,7 @@ import Menu, { type Item } from "./Menu.vue";
 import Preferences from "./Preferences.vue";
 import { desktop, dirty, shortcuts, useWorkspace, type Action, type FileData, type Note } from "./workspace";
 
+const emit=defineEmits<{files:[kind:string]}>();
 const w = useWorkspace();
 const menu = ref<InstanceType<typeof Menu>>();
 const settings = ref("");
@@ -34,7 +35,7 @@ function compare() {
   raw.value = editor.raw();
   review.value?.showModal();
 }
-async function file(action: "open" | "save", n = w.active) {
+async function file(action: "open" | "save" | "saveAs" | "export", n = w.active) {
   if (!desktop || w.busy || w.session()?.editor.composing) return;
   w.busy = true;
   try {
@@ -46,13 +47,7 @@ async function file(action: "open" | "save", n = w.active) {
       const editor = w.session(n)?.editor;
       if (editor && !editor.ready) return;
       editor?.refresh();
-      if (n.draft.review && !confirm("编辑器可能重排了格式。继续另存新文件？取消后可对比源码。")) return;
-      const text = n.draft.text;
-      const name = await desktop.core.invoke<string | null>("save_copy", { text });
-      if (name) {
-        n.saved = text;
-        w.notice = "已另存为 " + name;
-      }
+      if (!await w.channel(n).flush(action) && n.failure && action==="save" && n.handle) emit("files","比较磁盘版本");
     }
   } catch (e) { w.notice = String(e); }
   finally { w.busy = false; }
@@ -122,7 +117,8 @@ function restore(n: Note) {
 function preferences(page = "外观与编辑") { settings.value = page; }
 function run(action: Action) {
   switch (action) {
-    case "open": case "save": return file(action);
+    case "open": case "save": case "saveAs": return file(action);
+    case "find": case "replace": return emit("files",action==="find"?"查找":"替换");
     case "note": return create();
     case "folder": return edit("新建文件夹");
     case "focus": w.focus = !w.focus; return;
@@ -156,15 +152,21 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
     { label: "更名", icon: FilePenLine, run: () => edit("更名", n) },
     { label: "移动到文件夹", icon: Folder, run: () => edit("移动到文件夹", n) },
     { label: "导出", icon: Upload, children: [
-      { label: "图片", key: "暂未开放" }, { label: "Markdown", key: ".md", run: () => file("save", n) },
+      { label: "图片", key: "暂未开放" }, { label: "Markdown", key: ".md", run: () => file("export", n) },
       { label: "PDF", key: "暂未开放" }, { label: "HTML", key: "暂未开放" },
     ] },
     { label: "删除", icon: Trash2, danger: true, run: () => edit("删除", n) },
   ] : [];
   const menus: Record<string, Item[]> = {
-    文件: [command("open", FolderOpen), ...newItems, { ...command("save", Save), run: n && (() => file("save")) }, comparison, recent],
-    编辑: [["撤销","undo"],["重做","redo"],["粗体","bold"],["斜体","italic"]].map(([label, key]) =>
-      ({ label, run: n && (() => w.session()?.format(key)) })),
+    文件: [command("open", FolderOpen), ...newItems, { ...command("save", Save), run: n && (() => file("save")) },
+      {...command("saveAs"),run:n && (()=>file("saveAs"))},
+      {label:"最近打开",run:()=>emit("files","最近打开")},
+      {label:"恢复草稿",run:()=>emit("files","恢复草稿")},
+      {label:"历史版本",run:n?.handle ? ()=>emit("files","历史版本") : undefined},
+      {label:"比较磁盘版本",run:n?.handle ? ()=>emit("files","比较磁盘版本") : undefined},
+      comparison, recent, {label:"退出",run:()=>w.close()}],
+    编辑: [command("find"),command("replace"),...[["撤销","undo"],["重做","redo"],["粗体","bold"],["斜体","italic"]].map(([label, key]) =>
+      ({ label, run: n && (() => w.session()?.format(key)) }))],
     视图: [...layout, command("focus"), command("wysiwyg"), command("ir"), command("sv")],
     笔记: [...newItems, ...noteItems, recent],
     帮助: [{ label: "关于 Oh-My-Vditor", run: () => edit("关于 Oh-My-Vditor") }],
@@ -197,7 +199,7 @@ defineExpose({ show, compare, create, edit, run, preferences });
     <p id="summary">{{ summary }}</p>
     <section><label>原始文件<textarea readonly id="original" :value="w.active?.text"></textarea></label>
       <label>Vditor 导出<textarea readonly id="exported" :value="raw"></textarea></label>
-      <label>将写入副本<textarea readonly id="output" :value="w.active?.draft.text"></textarea></label></section>
+      <label>拟保存内容<textarea readonly id="output" :value="w.active?.draft.text"></textarea></label></section>
   </dialog>
   <dialog ref="dialog" id="dialog">
     <div class="caption">{{ title }}</div>
@@ -207,7 +209,7 @@ defineExpose({ show, compare, create, edit, run, preferences });
         <div v-for="n in deleted" :key="n.id"><div class="truncate">{{ n.name }}{{ dirty(n) ? ' · 未另存' : '' }}</div>
           <button type="button" @click="restore(n)">恢复</button></div>
       </div>
-      <p v-else-if="title.startsWith('关于')">Oh-My-Vditor · M0.5 本地开发版<br>原件只读，请使用另存副本。会话内容将在退出时释放。</p>
+      <p v-else-if="title.startsWith('关于')">Oh-My-Vditor · M1 本地开发版<br>支持本机文件保存与草稿恢复。分组、移动和删除仅影响当前会话。</p>
       <template v-else>
         <p v-if="title === '删除'" class="deleteTitle">从本次会话删除“{{ target?.name || folder }}”{{ target ? '' : '及其中全部笔记' }}？退出前可在“最近删除”恢复。</p>
         <select v-else-if="title === '移动到文件夹'" v-model="input" class="field"><option v-for="f in w.folders" :key="f">{{ f }}</option></select>
