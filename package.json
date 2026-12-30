@@ -10,10 +10,13 @@
     "desktop": "tauri build --debug --no-bundle",
     "desktop:release": "tauri build --ci --no-bundle -- --locked",
     "desktop:installer": "tauri build --ci --config src-tauri/installer.json --bundles nsis -- --locked",
-    "test": "npm run typecheck && node --test tests/markdown.test.mjs tests/saving.test.mjs && npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml",
+    "test": "npm run typecheck && node --test tests/markdown.test.mjs tests/saving.test.mjs tests/m2/library.test.mjs && npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "test:desktop": "npm run desktop && npm run test:webview",
     "typecheck": "vue-tsc --noEmit",
-    "test:webview": "node tests/smoke.mjs && node tests/input.mjs && node tests/footnote.mjs && node tests/workspace.mjs && node tests/files.mjs && node tests/fidelity.mjs && node tests/recovery.mjs && node tests/editing.mjs && node tests/lifecycle.mjs && node tests/variants.mjs && node tests/exit.mjs && node tests/long-edit.mjs",
+    "test:webview": "node tests/smoke.mjs && node tests/input.mjs && node tests/footnote.mjs && node tests/workspace.mjs && node tests/files.mjs && node tests/fidelity.mjs && node tests/recovery.mjs && node tests/editing.mjs && node tests/lifecycle.mjs && node tests/variants.mjs && node tests/exit.mjs && node tests/long-edit.mjs && node tests/m2/input.mjs",
+    "test:m2:fixtures": "node tests/m2/fixtures.mjs",
+    "test:m2:search": "node tests/m2/benchmark.mjs",
+    "test:m2:windows": "node tests/m2/input.mjs --windows",
     "test:performance": "node tests/performance.mjs"
   },
   "dependencies": {

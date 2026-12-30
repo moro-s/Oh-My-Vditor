@@ -13,11 +13,11 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 button:active{filter:brightness(.95)}
 .lucide{display:block;flex:none;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tool{width:30px;height:30px;color:var(--muted)}
-header,footer,.brand,.caption,#panels,#tools,#menus,.toolbar,.format,.heading,.meta,#finder,.entry,#status,.actions{display:flex;align-items:center}
+header,footer,.caption,#panels,#tools,#menus,.toolbar,.format,.heading,.meta,#finder,.entry,#status,.actions{display:flex;align-items:center}
 header,footer,aside,.toolbar{user-select:none}
 header,footer{background:var(--top);padding:0 17px}
 header{border-bottom:1px solid var(--line);gap:12px}
-.brand{object-fit:contain;flex:none}
+header{padding-left:7px}
 #menus{gap:3px}#menus button{padding:5px 11px;font-size:13px;color:var(--text)}
 .spacer{flex:1}
 .sep{display:block;flex:none;height:16px;width:1px;background:var(--line)}

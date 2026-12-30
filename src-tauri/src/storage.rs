@@ -20,6 +20,13 @@ use windows_sys::Win32::{
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Id(u32, u32, u32);
 
+#[cfg(test)]
+#[path = "m2/links.rs"]
+mod m2_links;
+#[cfg(test)]
+#[path = "m2/paths.rs"]
+mod m2_paths;
+
 fn identify(file: &File) -> Result<Id, String> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the file is live throughout the call and info is writable.

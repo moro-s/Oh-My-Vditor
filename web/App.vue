@@ -8,7 +8,6 @@ import Actions from "./Actions.vue";
 import Library from "./Library.vue";
 import EditorPane from "./EditorPane.vue";
 import { actions, defaults, desktop, dirty, keyName, ranges, useWorkspace } from "./workspace";
-import icon from "../src-tauri/icons/icon.png";
 
 const w = useWorkspace();
 const files=ref<InstanceType<typeof Files>>();
@@ -97,7 +96,6 @@ onMounted(async () => {
 
 <template>
   <header :inert="w.busy">
-    <img class="brand" :src="icon" width="34" height="34" alt="Oh-My-Vditor">
     <nav id="menus"><button v-for="name in ['文件','编辑','视图','笔记','帮助']" :key="name"
       @click="controls?.show($event,name)">{{ name }}</button></nav>
     <span class="spacer"></span>
