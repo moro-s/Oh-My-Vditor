@@ -15,7 +15,9 @@
 - 运行 `npm test`（含 `vue-tsc` 类型检查），再运行 `cargo fmt --manifest-path src-tauri/Cargo.toml --check` 和 `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`。
 - [Windows 工作流](.github/workflows/windows.yml)执行上述检查，再用 `npm run desktop:release` 构建优化版并上传带校验值的测试附件。WebView2 桌面回归在本地运行。
 - 桌面回归前关闭自己启动的调试程序，运行 `npm run test:desktop`。测试使用独立的 WebView2 和恢复目录，目录权限与联接用例只操作临时副本。对照 [M1 验收标准](M1-Acceptance.md) 区分 WebView 组合事件与系统拼音选词。
-- 使用 Node.js 26 运行直接加载 TypeScript 的调度测试。运行 `npm run desktop:installer` 生成需要预装 WebView2 的当前用户 NSIS 测试包。性能测试设置 `M05_BASELINE` 和 `M0_TEST_EXE` 为两个优化版的绝对路径后运行 `npm run test:performance`。安装、升级和卸载演练仅在干净隔离环境进行。
+- 使用 Node.js 26 运行直接加载 TypeScript 的调度测试。运行 `npm run desktop:installer` 生成需要预装 WebView2 的当前用户 NSIS 测试包。性能测试设置 `M05_BASELINE` 和 `M0_TEST_EXE` 为两个优化版的绝对路径后运行 `npm run test:performance`。
+- 参照 [M1 专用工作流](.github/workflows/m1-acceptance.yml)和[安装验收脚本](tests/installer.ps1)，仅在 GitHub 托管的全新 Windows x64 虚拟机中使用 `-CleanDisposableVM`。核对安装附件来源与摘要后，在本机运行 `node tests/upgrade.mjs <旧版程序路径> <候选程序路径>` 验证真实草稿恢复，两个参数均指向免安装程序。
+- 先运行 `npm run build`，再运行 `node tests/picker-flow.mjs`，在临时源码副本中只替换选址结果，复测桌面保存与导出。原生对话框验证用 `node tests/native.mjs`，需要操作人员在各窗口按提示选址。
 - 复验 Actions 附件时，核对来源和 SHA-256 后，在临时 PowerShell 会话中将 `$env:M0_TEST_EXE` 设为下载的程序绝对路径，执行 `npm run test:webview`。检查日志中的程序路径。
 
 ## 实现边界

@@ -1,6 +1,6 @@
 # Oh-My-Vditor 版本记录与发布指南
 
-**尚无公开版本。** 当前没有可供安装的桌面应用、预发布包或稳定版。后续可从 [GitHub Releases](https://github.com/moro-s/Oh-My-Vditor/releases) 查看发布说明和下载文件。开发计划见 [RoadMap.md](RoadMap.md)。
+**尚无公开版本。** M1 开发分支生成的未签名安装包仅用于验收，当前没有公开预发布包或稳定版。后续可从 [GitHub Releases](https://github.com/moro-s/Oh-My-Vditor/releases) 查看发布说明和下载文件。开发计划见 [RoadMap.md](RoadMap.md)。
 
 ## 未发布（Unreleased）
 
