@@ -11,6 +11,7 @@ on:
       - 'samples/**'
       - 'package*.json'
       - 'tests/installed.mjs'
+      - 'tests/verify-installer.mjs'
       - 'tests/installer.ps1'
       - 'tests/session.mjs'
 

@@ -40,6 +40,9 @@ function Invoke-InstalledCheck([string]$Phase){
 Get-FileHash -LiteralPath $PreviousInstaller,$CandidateInstaller,$CandidateExe | Format-List
 Invoke-InstallerTestStep $PreviousInstaller @('/S','/NS')
 if (-not (Test-Path -LiteralPath $app)) {throw 'Base installation missing'}
+$previousExe = Join-Path (Split-Path -Parent $PreviousInstaller) 'previous-app.exe'
+node (Join-Path $PSScriptRoot 'verify-installer.mjs') $previousExe $app
+if ($LASTEXITCODE) {throw 'Wrong executable in previous package'}
 $firstVersion = (Get-ItemProperty -LiteralPath $registry).DisplayVersion
 $runtimes = foreach ($base in @(${env:ProgramFiles(x86)},$env:LOCALAPPDATA,$env:ProgramFiles)) {
     Get-ChildItem "$base/Microsoft/EdgeWebView/Application/*/msedgewebview2.exe" -ErrorAction SilentlyContinue |
@@ -76,7 +79,8 @@ $before = (Get-FileHash -LiteralPath (Join-Path $notes '验收.md')).Hash
 Invoke-InstallerTestStep $CandidateInstaller @('/S','/NS','/UPDATE')
 $installedVersion = (Get-ItemProperty -LiteralPath $registry).DisplayVersion
 if ($firstVersion -eq $installedVersion) {throw 'Upgrade did not change registered version'}
-if ((Get-FileHash -LiteralPath $app).Hash -ne (Get-FileHash -LiteralPath $CandidateExe).Hash) {throw 'Wrong executable after upgrade'}
+node (Join-Path $PSScriptRoot 'verify-installer.mjs') $CandidateExe $app
+if ($LASTEXITCODE) {throw 'Wrong executable after upgrade'}
 Write-Output "Upgrade $firstVersion -> $installedVersion"
 Test-InstalledEditor 'upgrade'
 Invoke-InstallerTestStep (Join-Path $installDir 'uninstall.exe') @('/S')
