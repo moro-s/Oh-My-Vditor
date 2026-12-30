@@ -9,6 +9,9 @@ $ErrorActionPreference = 'Stop'
 if (-not $CleanDisposableVM -or -not $IsWindows -or -not [Environment]::Is64BitOperatingSystem) {
     throw "Use a clean Windows x64 test VM"
 }
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') {
+    throw 'Use the dedicated GitHub-hosted Windows workflow'
+}
 $installDir = Join-Path $env:LOCALAPPDATA 'Oh-My-Vditor'
 $app = Join-Path $installDir 'oh-my-vditor.exe'
 $data = Join-Path $env:LOCALAPPDATA 'dev.moros.oh-my-vditor'
@@ -30,7 +33,7 @@ function Invoke-InstallerTestStep([string]$File, [string[]]$Options) {
     $job = Start-Process -FilePath (Resolve-Path -LiteralPath $File).Path -ArgumentList $Options -WindowStyle Hidden -Wait -PassThru
     if ($job.ExitCode -ne 0) {throw "Installer failed with exit code $($job.ExitCode)"}
 }
-function Test-InstalledEditor([string]$Phase){
+function Invoke-InstalledCheck([string]$Phase){
     node (Join-Path $PSScriptRoot 'installed.mjs') $Phase $root $app $recovery
     if ($LASTEXITCODE -ne 0) {throw "Failed editor check $Phase"}
 }
@@ -38,9 +41,31 @@ Get-FileHash -LiteralPath $PreviousInstaller,$CandidateInstaller,$CandidateExe |
 Invoke-InstallerTestStep $PreviousInstaller @('/S','/NS')
 if (-not (Test-Path -LiteralPath $app)) {throw 'Base installation missing'}
 $firstVersion = (Get-ItemProperty -LiteralPath $registry).DisplayVersion
-foreach ($base in @(${env:ProgramFiles(x86)},$env:LOCALAPPDATA,$env:ProgramFiles)) {
+$runtimes = foreach ($base in @(${env:ProgramFiles(x86)},$env:LOCALAPPDATA,$env:ProgramFiles)) {
     Get-ChildItem "$base/Microsoft/EdgeWebView/Application/*/msedgewebview2.exe" -ErrorAction SilentlyContinue |
-        ForEach-Object {Write-Output "WebView2 runtime $($_.VersionInfo.FileVersion)"}
+        ForEach-Object {Write-Host "WebView2 runtime $($_.VersionInfo.FileVersion)"; $_.FullName}
+}
+if (-not $runtimes) {throw 'Missing WebView2'}
+function Test-InstalledEditor([string]$Phase) {
+    # Only add temporary outbound denies to the disposable hosted runner.
+    # Leave the runner and installer network independent of the editor.
+    $rules = @()
+    try {
+        if (Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne 'True') {
+            throw 'Cannot verify network isolation with an inactive firewall profile'
+        }
+        foreach ($program in (@($app) + @($runtimes))) {
+            $id = 'omv-test-' + [guid]::NewGuid()
+            New-NetFirewallRule -Name $id -DisplayName $id -Direction Outbound -Action Block -Program $program -Profile Any | Out-Null
+            $rules += $id
+            $active = Get-NetFirewallRule -Name $id -PolicyStore ActiveStore
+            if ($active.Enabled -ne 'True' -or $active.Action -ne 'Block') {throw 'Offline block not active'}
+        }
+        Write-Output "W05 outbound blocks active for editor and WebView2 ($Phase)"
+        Invoke-InstalledCheck $Phase
+    } finally {
+        foreach ($id in $rules) {Remove-NetFirewallRule -Name $id}
+    }
 }
 Test-InstalledEditor 'seed'
 $notes = Join-Path $root '测试文件'
@@ -62,5 +87,6 @@ if (-not (Get-ChildItem -LiteralPath $recovery -Filter 'draft-*.json')) {throw '
 $restored = Join-Path $root '恢复副本'
 Copy-Item -LiteralPath $backup -Destination $restored -Recurse
 if ((Get-FileHash -LiteralPath (Join-Path $restored '验收.md')).Hash -ne $before) {throw 'Backup mismatch'}
-Test-InstalledEditor 'restore'
+Copy-Item -LiteralPath (Join-Path $root 'recovery-backup') -Destination (Join-Path $root '恢复草稿') -Recurse
+Invoke-InstalledCheck 'restore'
 Write-Output "W05 installation, offline startup, upgrade, uninstall and restore OK ($before)"
