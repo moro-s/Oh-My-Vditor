@@ -51,7 +51,7 @@ npm run desktop
 | `npm test` | 检查前端入口语法，运行 Markdown 保真及 Rust 文件测试 |
 | `npm run test:desktop` | 构建并依次运行三个隔离的 Windows 测试窗口，验证离线渲染、图片预览、中文输入和[脚注及多级列表保真](tests/footnote.mjs) |
 
-**M0 本地修复版。** 已改进制表符缩进的多级列表编辑。旧构建 `be0a5cd` 仍可能重排全文。遇到重排提示时请先取消另存并核对“将写入副本”。详见 [M0 验证记录](M0.md)。
+**M0 有条件通过。** [Windows 构建 b62a0e2](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52687799081) 已通过脚注、多级列表和 Joplin 图片预览复验。跨段修改仍可能重排表格。遇到提示时请先取消另存并核对“将写入副本”。详见 [M0 验证记录](M0.md)。
 
 打开 Joplin 导出的 Markdown 时，请保留原有目录结构。三种模式可预览行内图片，路径形如 `../../_resources/0123456789abcdef0123456789abcdef.png`。文件名须为 32 位十六进制 ID，支持 PNG、JPEG、GIF 和 WebP。每次打开最多检查 512 处匹配，单图限 8 MiB，合计限 32 MiB。另存仅写 Markdown，不复制图片。将副本移到其他目录可能导致原有相对路径失效。
 
