@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { runDesktop } from "./desktop.mjs";
+import { prepareSession } from "./session.mjs";
+
+let a,b;
+const demo=await readFile("samples/demo.md","utf8");
+const link="_resources/0123456789abcdef0123456789abcdef.png";
+const body=demo+"\n![同名图]("+link+")\n\n<script>document.title='unsafe'</script>\n\n![禁止远程](https://invalid.example/image.png)\n";
+const next=body.replace("mc^2","mc^3").replace("重开","再打开");
+const additions=["## 标题","[链接](./示例.md)","- 列表","- [ ] 任务","> 引用","```js\nlet x = 1;\n```"].join("\n\n");
+const source="#editor textarea.vditor-sv";
+async function images(page,expected) {
+  await page.waitForFunction(width=>[...document.querySelectorAll("#editor .vditor-preview img")].some(
+    img=>img.naturalWidth===width),expected);
+  assert.notEqual(await page.title(),"unsafe");
+}
+await runDesktop(async (page,context)=>{
+  const input=page.locator(source);
+  await input.waitFor();
+  const requests=[];
+  page.on("response",res=>{if(res.url().startsWith("https://")) requests.push(res.url());});
+  const png=await page.evaluate(()=>{
+    const canvas=document.createElement("canvas");
+    return [32,64].map(width=>{canvas.width=width;return canvas.toDataURL().split(",")[1];});
+  });
+  for(const [i,path] of [a,b].entries()) {
+    const img=join(dirname(path),link);
+    await mkdir(dirname(img));
+    await writeFile(img,Buffer.from(png[i],"base64"));
+  }
+  await page.reload();
+  await images(page,32);
+  await page.locator(".tabTitle").last().click();
+  await images(page,64);
+  await page.locator(".tabTitle").first().click();
+  await images(page,32);
+  await input.fill(next);
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(()=>document.querySelector("#state").innerText==="已保存");
+  await input.focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("\n"+additions);
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(()=>document.querySelector("#state").innerText==="已保存");
+  assert.equal(await readFile(a,"utf8"),next+"\n"+additions);
+  assert.equal(await readFile(b,"utf8"),body);
+  assert.deepEqual(requests,[]);
+  await page.locator("#tools [title=全局设置]").click();
+  await page.getByText("保存与恢复",{exact:true}).first().click();
+  await page.locator(".savePrefs select").first().selectOption("5");
+  await page.locator(".savePrefs select").last().selectOption("sv");
+  await page.locator(".preferences").getByText("完成").click();
+  await page.waitForTimeout(850);
+  console.log("E02/W02 source edits, relative images, scripts, offline resources OK");
+},{
+  blockedImage:"https://invalid.example/image.png",
+  async prepare(dir) {
+    a=join(dir,"甲","记录.md");
+    b=join(dir,"乙","记录.md");
+    await prepareSession(dir,[{path:a,text:body},{path:b,text:body,active:false}]);
+  },
+  async afterRestart(page){
+    await images(page,32);
+    const preview=page.locator("#editor .vditor-preview");
+    await preview.locator(".katex").first().waitFor();
+    await preview.locator("g.node").last().waitFor();
+    assert.equal(await preview.locator(".katex").first().textContent(),"E=mc3");
+    assert.equal(await preview.locator("g.node").last().textContent(),"再打开");
+    assert.equal(await page.locator(source).inputValue(),next+"\n"+additions);
+    await page.locator("#tools [title=全局设置]").click();
+    await page.locator("#tabs").getByText("保存与恢复",{exact:true}).click();
+    assert.equal(await page.locator(".savePrefs select").first().inputValue(),"5");
+    assert.equal(await page.locator(".savePrefs select").last().inputValue(),"sv");
+    console.log("E05/W02 persisted options, offline formula and diagram reopen OK");
+  },
+});

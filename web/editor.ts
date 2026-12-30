@@ -1,6 +1,7 @@
 import type Editor from "vditor";
-import { project, encode, unpack } from "./markdown.js";
+import { project, encode, unpack, mixed } from "./markdown.js";
 import { setPreviews } from "./images.js";
+import { installSourceHistory } from "./sourceHistory";
 
 export type Mode = ReturnType<Editor["getCurrentMode"]>;
 export type Snapshot = { text: string; source: string; review: boolean };
@@ -55,7 +56,8 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
   function refresh() {
     if (disposed || composing || baseline === undefined) return;
     const next = project(source, baseline, value(editor));
-    update({ source: next.source, review: review || next.review, text: encode(original, next.source) });
+    const ambiguous = mixed(original) && original.source.split("\n").length !== next.source.split("\n").length;
+    update({ source: next.source, review: review || next.review || ambiguous, text: encode(original, next.source) });
   }
   const editor: Editor = new Vditor(root, {
     cdn: new URL("./vendor", location.href).href,
@@ -74,6 +76,7 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
       for (const item of Array.from(bar.children)) {
         if (!item.querySelector("[data-type=edit-mode]")) tools.append(item);
       }
+      installSourceHistory(editor,tools,refresh);
       editor.clearStack();
       cancelPendingHistory(editor);
       baseline = value(editor);

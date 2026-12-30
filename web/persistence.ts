@@ -1,0 +1,144 @@
+import { saveChannel, type Operation } from "./saving.ts";
+import type { FileData, Note } from "./workspace";
+import type { Mode } from "./editor";
+import { unpack } from "./markdown.js";
+
+export type Version = { key:string; document?:string; name:string; text:string; time:number; review:boolean; base:string };
+export type Catalog = {
+  recent: {key:string; name:string; folder:string}[];
+  tabs: {key:string; mode:Mode; scroll:number; pinned:boolean; active:boolean}[];
+  drafts: Version[];
+  warnings: string[];
+  bytes: number;
+  folder: string;
+};
+export const desktop = (window as Window & { __TAURI__?: {
+  core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
+  window: { getCurrentWindow(): {
+    onCloseRequested(handler: (e: { preventDefault(): void }) => void): Promise<() => void>;
+    destroy(): Promise<void>;
+  }};
+}}).__TAURI__;
+export function invoke<T>(command: string,args?:Record<string,unknown>) {
+  if (!desktop) return Promise.reject(new Error("请在桌面程序中操作"));
+  return desktop.core.invoke<T>(command,args);
+}
+
+export function replaceBuffer(n: Note, text: string, review=false) {
+  n.draft = { text, source: unpack(text).source, review };
+  n.epoch++;
+  n.ready = false;
+  n.revision++;
+}
+
+export function status(n: Note) {
+  if (!n.ready) return "正在载入…";
+  if (n.writing) return "保存中…";
+  if (n.failure) return "保存失败";
+  if (n.saved === n.draft.text) return n.handle ? "已保存" : "无待保存修改";
+  if (n.draft.review) return "需核对格式";
+  if (n.recovered) return "待确认恢复";
+  if (n.checkpoint === n.draft.text) return n.handle ? "未保存 · 已留草稿" : "草稿已保留";
+  return "未保存";
+}
+
+export function persistence(n:Note, delay:()=>number, composing:()=>boolean, notify:(s:string)=>void) {
+  async function discard() {
+    if (n.checkpoint !== undefined) {
+      await invoke("discard_draft",{key:n.draftKey});
+      n.checkpoint=undefined;
+      n.stamp=0;
+    }
+  }
+  async function checkpoint() {
+    if (n.saved === n.draft.text && !n.recovered) return discard();
+    const {text,review}=n.draft;
+    if (n.checkpoint===text) return;
+    n.stamp=await invoke<number>("checkpoint",{key:n.draftKey,document:n.key,name:n.name,text,base:n.saved,review});
+    n.checkpoint=text;
+  }
+  async function perform(kind:Operation) {
+    if (kind==="discard") {
+      await discard();
+      n.failure="";
+      n.conflict=false;
+      n.recovered=false;
+      replaceBuffer(n,n.saved);
+      return true;
+    }
+    if (composing()) {
+      channel.changed();
+      return false;
+    }
+    if (kind==="checkpoint") {
+      await checkpoint();
+      return true;
+    }
+    const {text,review}=n.draft;
+    if (kind==="saveAs" || kind==="export" || (kind==="save" && !n.handle)) {
+      const bind=kind!=="export";
+      if (review && !confirm("部分格式可能重排，请先核对源码。仍要写入新文件吗？")) {
+        await checkpoint();
+        return false;
+      }
+      const file=await invoke<FileData|null>("save_copy",{text,bind});
+      if (!file) {
+        if (bind) await checkpoint();
+        return false;
+      }
+      if (bind) {
+        if(!file.handle || !file.key || file.text!==text) throw Error("另存后的文件校验失败，请核对新路径");
+        const previous=n.handle;
+        await discard();
+        Object.assign(n,file,{saved:text,failure:"",recovered:false,conflict:false,draftKey:crypto.randomUUID()});
+        replaceBuffer(n,text);
+        if (previous) await invoke("release_document",{handle:previous});
+        notify("已另存为 "+n.name+"，请核对相对图片路径");
+      } else notify("已导出 "+file.name);
+      return true;
+    }
+    if (text===n.saved && !n.recovered) {
+      await discard();
+      n.failure="";
+      return true;
+    }
+    if (kind==="auto" && (!delay() || !n.handle || n.failure || n.recovered || n.deleted || n.retained)) {
+      await checkpoint();
+      return false;
+    }
+    if (n.conflict) {
+      await checkpoint();
+      n.failure="恢复期间磁盘内容已变更，请比较后合并或另存";
+      return false;
+    }
+    if (review) {
+      await checkpoint();
+      notify("可能重排格式，已暂停覆盖。请对比源码或另存为");
+      return false;
+    }
+    const handle=n.handle;
+    const revision=n.revision;
+    n.writing=true;
+    try {
+      // Keep a durable copy even on an immediate save before the idle timer.
+      await checkpoint();
+      await invoke("save_document",{handle,text});
+      if (n.handle!==handle) return false;
+      n.saved=n.text=text;
+      n.failure="";
+      n.recovered=false;
+      if (n.revision===revision || n.draft.text===text) await discard();
+      else await checkpoint();
+      return n.saved===n.draft.text;
+    } finally {n.writing=false;}
+  }
+  const channel=saveChannel(async kind=>{
+    try {return await perform(kind);}
+    catch(e) {
+      n.failure=String(e);
+      notify(n.name+" · "+n.failure);
+      return false;
+    }
+  },delay);
+  return channel;
+}

@@ -9,12 +9,13 @@
 3. 选择一个可复现的场景，说明预期结果。若改动影响保存、同步或数据格式，先准备输入样例、预期差异与恢复办法。
 4. 仅修改当前任务所需内容。不要顺带格式化整库、替换技术栈、修改许可证或发布版本。
 
-当前为 Windows M0.5 测试版。Vue 3 入口在 `web/main.ts`，Pinia 会话在 `web/workspace.ts`，Vditor 适配在 `web/editor.ts`，静态资源构建在 `scripts/build.mjs`，Rust 入口在 `src-tauri/src/main.rs`。依赖以 npm 和 Cargo 锁文件为准，避免直接改生成的 `dist/`、`src-tauri/target/` 和依赖目录。
+当前为 Windows M1 开发分支。Vue 3 入口在 `web/main.ts`，Pinia 会话在 `web/workspace.ts`，Vditor 适配在 `web/editor.ts`，保存调度在 `web/saving.ts` 和 `web/persistence.ts`，静态资源构建在 `scripts/build.mjs`。Rust 入口在 `src-tauri/src/main.rs`，文件事务与恢复分别在 `storage.rs` 和 `vault.rs`。依赖以 npm 和 Cargo 锁文件为准，避免直接改生成的 `dist/`、`src-tauri/target/` 和依赖目录。
 
 - 在根目录运行 `npm ci`，日常使用 `npm run dev`。前端文件改动后重新构建静态副本。
 - 运行 `npm test`（含 `vue-tsc` 类型检查），再运行 `cargo fmt --manifest-path src-tauri/Cargo.toml --check` 和 `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`。
 - [Windows 工作流](.github/workflows/windows.yml)执行上述检查，再用 `npm run desktop:release` 构建优化版并上传带校验值的测试附件。WebView2 桌面回归在本地运行。
-- 桌面回归前关闭自己启动的调试程序，运行 `npm run test:desktop`。对照 [M0 验证记录](M0.md) 区分 WebView 组合事件与系统拼音选词。
+- 桌面回归前关闭自己启动的调试程序，运行 `npm run test:desktop`。测试使用独立的 WebView2 和恢复目录，目录权限与联接用例只操作临时副本。对照 [M1 验收标准](M1-Acceptance.md) 区分 WebView 组合事件与系统拼音选词。
+- 使用 Node.js 26 运行直接加载 TypeScript 的调度测试。运行 `npm run desktop:installer` 生成需要预装 WebView2 的当前用户 NSIS 测试包。性能测试设置 `M05_BASELINE` 和 `M0_TEST_EXE` 为两个优化版的绝对路径后运行 `npm run test:performance`。安装、升级和卸载演练仅在干净隔离环境进行。
 - 复验 Actions 附件时，核对来源和 SHA-256 后，在临时 PowerShell 会话中将 `$env:M0_TEST_EXE` 设为下载的程序绝对路径，执行 `npm run test:webview`。检查日志中的程序路径。
 
 ## 实现边界

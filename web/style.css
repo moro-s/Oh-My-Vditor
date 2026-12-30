@@ -325,3 +325,33 @@ button:disabled{cursor:default;opacity:.5}
 footer{white-space:nowrap}
 @media(max-width:970px){footer{gap:10px}#notice{max-width:18vw}}
 @container(max-width:365px){.format .vditor-toolbar__item:has([data-type="code"]){display:none}}
+/* File operations and recovery */
+#status.warning,#status.warning .lucide,.problem{color:#f49c74}
+.light #status.warning,.light #status.warning .lucide,.light .problem{color:#a44614}
+#pending,#find{width:min(550px,94vw)}
+#files{width:min(840px,94vw)}
+.fileBody{padding:18px 22px;max-height:calc(90vh - 56px);overflow:auto;overflow-wrap:anywhere}
+.fileBody fieldset{padding:0;border:0;min-width:0;margin:0}
+.fileBody p,.savePrefs p{color:var(--muted);line-height:1.65;margin:8px 0}
+.fileBody p.problem{color:#ed935e}
+.fileBody .actions{flex-wrap:wrap}
+.fileBody textarea,#find .field input{display:block;color:var(--fg);background:var(--block);border:1px solid var(--line);border-radius:6px;resize:none;padding:12px;font:14px/1.65 Consolas,monospace;width:100%;min-width:0}
+.fileBody textarea{height:44vh;margin-top:6px}
+.pendingRow,.recentRow{border-bottom:1px solid var(--line);padding:12px 0}
+.recentRow,.savePrefs label{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.recentRow button,.versions button{display:block;text-align:left;white-space:normal;padding:10px}
+.recentRow button:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.recentRow svg{margin-right:8px;vertical-align:middle}
+.fileBody small,.savePrefs small{display:block;margin-top:4px;color:var(--muted);overflow-wrap:anywhere}
+.versions,.compareFiles{display:grid;grid-template-columns:minmax(180px,30%) minmax(0,1fr);gap:14px}
+.compareFiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.versions .scroller{max-height:44vh}
+.versions button{width:100%}
+.versions .chosen{color:var(--accent);background:var(--on)}
+#find .snippet{white-space:pre-wrap;padding:8px;background:var(--block)}
+#find mark{background:var(--accent);color:var(--top)}
+.savePrefs{overflow:auto;padding-right:6px;font-size:13px}
+.savePrefs label{min-height:39px}
+#content .savePrefs select{width:145px;padding:4px 7px}
+#content .savePrefs input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
+@media(max-width:900px){footer #compare~*{display:none}}

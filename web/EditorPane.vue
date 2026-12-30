@@ -19,13 +19,20 @@ let headings: Heading[] = [];
 let preview: HTMLElement;
 let observer: MutationObserver;
 let frame = 0;
+let resume = note.scroll;
 
 function scroller() { return note.mode === "sv" ? preview : paper.value!; }
 function track() {
   if (!props.active || !note.ready) return;
   const el = scroller();
+  if(resume>0) {
+    if(el.scrollHeight<=el.clientHeight) return;
+    el.scrollTop=resume;
+    resume=0;
+  }
   const top = el.getBoundingClientRect().top;
   const height = el.scrollHeight - el.clientHeight;
+  note.scroll=el.scrollTop;
   w.progress = height > 0 ? Math.min(100, Math.round(el.scrollTop * 100 / height)) : 100;
   w.position = Math.max(0, headings.findLastIndex(h => h.target.getBoundingClientRect().top <= top + 40));
 }
@@ -53,7 +60,7 @@ function jump(index: number) {
 onMounted(() => {
   const root = host.value!;
   const editor = mountEditor(root, tools.value!, note.text, note.images, note.draft, note.mode, snapshot => {
-    note.draft = snapshot;
+    w.update(note,snapshot);
     if (!note.ready) {
       preview = root.querySelector<HTMLElement>(".vditor-preview")!;
       observer = new MutationObserver(schedule);

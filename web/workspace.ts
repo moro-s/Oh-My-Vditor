@@ -1,15 +1,31 @@
 import { markRaw, computed, reactive, ref, watch } from "vue";
 import { defineStore } from "pinia";
+import { desktop, invoke, persistence, type Catalog } from "./persistence";
+export { desktop };
 import { unpack } from "./markdown.js";
 import type { Mode, Snapshot, mountEditor } from "./editor";
 
 export interface FileData {
+  key?: string;
+  handle?: string;
   name: string;
   text: string;
   images: Record<string, string>;
 }
 export interface Note extends FileData {
   id: number;
+  key: string;
+  draftKey: string;
+  conflict: boolean;
+  revision: number;
+  epoch: number;
+  writing: boolean;
+  recovered: boolean;
+  retained?: boolean;
+  failure: string;
+  checkpoint?: string;
+  stamp: number;
+  scroll: number;
   folder: string;
   tags: string[];
   star: boolean;
@@ -28,13 +44,6 @@ export interface Session {
   jump: (index: number) => void;
 }
 
-export const desktop = (window as Window & { __TAURI__?: {
-  core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
-  window: { getCurrentWindow(): {
-    onCloseRequested(handler: (e: { preventDefault(): void }) => void): Promise<() => void>;
-    destroy(): Promise<void>;
-  }};
-}}).__TAURI__;
 
 export const defaults = { l: 286, r: 228, h: 232, font: 16, width: 900,
   light: false, left: true, right: true, swapped: false };
@@ -43,7 +52,8 @@ export const ranges = [
   ["l", "笔记列表宽度", 224, 420], ["r", "目录宽度", 180, 360], ["h", "标签区域高度", 80, 400],
 ] as const;
 export const shortcuts = {
-  open: ["打开文件", "Ctrl+O"], save: ["另存副本", "Ctrl+S"], search: ["搜索笔记", "Ctrl+K"],
+  open: ["打开文件", "Ctrl+O"], save: ["保存", "Ctrl+S"], saveAs: ["另存为","Ctrl+Shift+S"],
+  find: ["查找","Ctrl+F"], replace: ["替换","Ctrl+H"], search: ["搜索笔记", "Ctrl+K"],
   note: ["新建笔记", "Ctrl+N"], folder: ["新建文件夹", ""], focus: ["专注模式", "F8"],
   settings: ["全局设置", "Ctrl+,"], wysiwyg: ["所见即所得", "Ctrl+Alt+7"],
   ir: ["即时渲染", "Ctrl+Alt+8"], sv: ["源码分屏", "Ctrl+Alt+9"],
@@ -65,10 +75,15 @@ export function tagColor(tag: string) {
 export const useWorkspace = defineStore("workspace", () => {
   const prefs = reactive({ ...defaults });
   const keys = reactive({ ...defaultKeys });
-  const notice = ref("原件只读 · 另存副本");
+  const notice = ref("");
+  const options = reactive({ auto:true, delay:2, restore:true, mode:"ir" as Mode });
   const prefKey = "workspace.preferences.v1";
   try {
     const data = JSON.parse(localStorage.getItem(prefKey) || "{}");
+    if (typeof data.options?.auto==="boolean") options.auto=data.options.auto;
+    if (typeof data.options?.restore==="boolean") options.restore=data.options.restore;
+    if ([1,2,5,10,30].includes(data.options?.delay)) options.delay=data.options.delay;
+    if (["sv","ir","wysiwyg"].includes(data.options?.mode)) options.mode=data.options.mode;
     for (const [id, , min, max] of ranges) {
       if (Number.isInteger(data.prefs?.[id])) prefs[id] = Math.min(max, Math.max(min, data.prefs[id]));
     }
@@ -77,8 +92,8 @@ export const useWorkspace = defineStore("workspace", () => {
     }
     for (const id of actions) if (typeof data.keys?.[id] === "string") keys[id] = data.keys[id];
   } catch { notice.value = "无法读取界面偏好，已恢复默认"; }
-  watch([prefs, keys], () => {
-    try { localStorage.setItem(prefKey, JSON.stringify({ prefs, keys })); }
+  watch([prefs, keys, options], () => {
+    try { localStorage.setItem(prefKey, JSON.stringify({ prefs, keys, options })); }
     catch { notice.value = "界面偏好仅在本次会话有效"; }
   });
   const focus = ref(false);
@@ -100,27 +115,114 @@ export const useWorkspace = defineStore("workspace", () => {
   const position = ref(0);
   const progress = ref(0);
   const busy = ref(false);
+  const channels = markRaw(new Map<number, ReturnType<typeof persistence>>());
+  function channel(n:Note) { return channels.get(n.id)!; }
+  function update(n:Note, draft:Snapshot) {
+    const changed=n.draft.text!==draft.text;
+    n.draft=draft;
+    if (!changed) return;
+    n.revision++;
+    channel(n).changed();
+  }
+  function leave(n=active.value) {
+    if (!n || busy.value || session(n)?.editor.composing) return;
+    session(n)?.editor.refresh();
+    if (dirty(n) || n.checkpoint!==undefined) void channel(n).flush();
+  }
+  watch(()=>[options.auto,options.delay],()=>{
+    for (const n of notes.value) if (dirty(n)) channel(n).changed();
+  });
   function select(n: Note) {
     if (busy.value || session()?.editor.composing || n.deleted) return;
-    session()?.editor.refresh();
+    if (current.value!==n.id) leave();
+    n.retained=false;
     if (!tabs.value.includes(n.id)) tabs.value.push(n.id);
     current.value = n.id;
     collapsed.delete(n.folder);
   }
-  function add(file: FileData, folder = folders.value[0]) {
+  function add(file: FileData, folder = folders.value[0], initial?:Catalog["tabs"][number]) {
+    const existing=file.handle && notes.value.find(n=>n.handle===file.handle);
+    if (existing) {
+      existing.deleted=false;
+      if (!folders.value.includes(existing.folder)) folders.value.push(existing.folder);
+      select(existing);
+      return existing;
+    }
     const { text } = file;
     const id = notes.value.length + 1;
-    notes.value.push({ ...file, id, folder, tags: [], star: false, pinned: false, deleted: false,
+    notes.value.push({ ...file, id, folder, key:file.key || crypto.randomUUID(), draftKey:crypto.randomUUID(), conflict:false, revision:0, epoch:0,
+      writing:false, recovered:false, failure:"", stamp:0, scroll:initial?.scroll??0, tags: [], star: false, pinned: initial?.pinned??false, deleted: false,
       saved: text, draft: { source: unpack(text).source, text, review: false }, ready: false,
-      mode: "ir", opened: new Date().toLocaleString("sv-SE").slice(0, 16) });
+      mode: initial?.mode??options.mode, opened: new Date().toLocaleString("sv-SE").slice(0, 16) });
     query.value = tag.value = "";
-    select(notes.value.at(-1)!);
+    const n=notes.value.at(-1)!;
+    channels.set(id,persistence(n,()=>options.auto ? options.delay*1000 : 0,
+      ()=>!!session(n)?.editor.composing, msg=>notice.value=msg));
+    select(n);
+    return n;
   }
-  function close(n: Note) {
-    if (busy.value || n.pinned || session(n)?.editor.composing) return;
-    session(n)?.editor.refresh();
-    if (dirty(n) && !confirm("“" + n.name + "”尚未另存。关闭标签后仍可从本次会话的笔记列表重新打开。继续关闭？")) return;
-    detach(n);
+  const closing=ref<Note[]>([]);
+  const quitting=ref(false);
+  const closeError=ref("");
+  async function remember() {
+    if (!desktop) return;
+    const tabs=options.restore ? opened.value.filter(n=>n.handle).map(n=>({
+      key:n.key,mode:n.mode,scroll:n.scroll,pinned:n.pinned,active:n.id===current.value,
+    })) : [];
+    try {await invoke("remember_tabs",{tabs});}
+    catch(e){notice.value="标签页记录失败 · "+String(e);}
+  }
+  async function finishClose() {
+    if (quitting.value && desktop) {
+      await remember();
+      await desktop.window.getCurrentWindow().destroy();
+    } else {
+      for(const n of closing.value) detach(n);
+      closing.value=[];
+      busy.value=false;
+      await remember();
+    }
+  }
+  function cancelClose() {
+    closing.value=[];
+    quitting.value=busy.value=false;
+  }
+  async function close(n?: Note) {
+    if (busy.value || n?.pinned || session()?.editor.composing || document.querySelector("dialog[open]")) return;
+    busy.value=true;
+    quitting.value=!n;
+    closeError.value="";
+    const group=n?[n]:notes.value;
+    for (const item of group) session(item)?.editor.refresh();
+    await Promise.all(group.map(item=>channel(item).flush()));
+    const pending=group.filter(item=>dirty(item)||item.failure||item.recovered);
+    if (!pending.length) {
+      if(n) detach(n);
+      await finishClose();
+    } else closing.value=pending;
+  }
+  const library=ref<Catalog>();
+  async function catalog() {
+    library.value=await invoke<Catalog>("recovery");
+    return library.value;
+  }
+  async function reopen(key:string, initial?:Catalog["tabs"][number]) {
+    try {return add(await invoke<FileData>("recent_document",{key}),folders.value[0],initial);}
+    catch(e){notice.value=String(e);return undefined;}
+  }
+  async function start() {
+    if(!desktop) return;
+    try {
+      const data=await catalog();
+      let selected:Note|undefined;
+      if(options.restore) for(const t of data.tabs) {
+        const n=await reopen(t.key,t);
+        if(!n) continue;
+        if(t.active) selected=n;
+      }
+      if(selected) select(selected);
+      if(data.warnings.length) notice.value=data.warnings.join("，");
+    } catch(e) {notice.value=String(e);}
   }
   function detach(n: Note) {
     const index = opened.value.indexOf(n);
@@ -137,6 +239,7 @@ export const useWorkspace = defineStore("workspace", () => {
     editor.switchMode(next);
     n.mode = next;
   }
-  return { prefs, keys, focus, folders, collapsed, query, tag, notes, live, tabs, opened, current, active,
+  return { options, channel, update, leave, closing, quitting, closeError, finishClose, cancelClose, library, catalog,
+    reopen, start, remember, prefs, keys, focus, folders, collapsed, query, tag, notes, live, tabs, opened, current, active,
     sessions, session, headings, position, progress, notice, busy, select, add, close, detach, mode };
 });
