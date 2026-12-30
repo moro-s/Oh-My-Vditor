@@ -79,6 +79,9 @@ function keydown(e: KeyboardEvent) {
 }
 onMounted(async () => {
   document.addEventListener("keydown", keydown, true);
+  for(const event of ["dragover","drop"] as const)window.addEventListener(event,e=>{
+    if(e.dataTransfer?.types.includes("Files")) e.preventDefault();
+  });
   if (desktop) {
     const win = desktop.window.getCurrentWindow();
     await win.onCloseRequested(e => {

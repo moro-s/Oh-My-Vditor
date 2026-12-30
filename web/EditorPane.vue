@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from "vue";
 import { Calendar, Columns2, Ellipsis, Eye, Hash, Pencil, Star } from "@lucide/vue";
+import { useAttachments } from "./attachments";
 import { mountEditor } from "./editor";
 import { useWorkspace, shortcuts, tagColor, type Note, type Heading } from "./workspace";
 
@@ -14,6 +15,7 @@ const sameTitle = computed(() => note.draft.source.match(/^#\s+([^\n]+)/)?.[1].t
 const host = ref<HTMLElement>();
 const paper = ref<HTMLElement>();
 const tools = ref<HTMLElement>();
+const {tasks,targets,running,warnings,cancel,retry,follow}=useAttachments(host,note);
 const modes = { wysiwyg: Eye, ir: Pencil, sv: Columns2 };
 let headings: Heading[] = [];
 let preview: HTMLElement;
@@ -137,6 +139,18 @@ onBeforeUnmount(() => {
           <span v-if="note.tags.length" class="sep"></span>
           <button v-for="tag in note.tags" :key="tag" class="chip" :style="{'--tag': tagColor(tag)}"
             @click="w.tag = tag; w.prefs.left = true; w.focus = false"><Hash class="hash"/>{{ tag }}</button>
+        </div>
+        <details v-if="targets.length || warnings.length" class="noteLinks">
+          <summary>链接 {{targets.length}}<span v-if="warnings.length"> · {{warnings.length}} 处资源提示</span></summary>
+          <button v-for="href in targets" :key="href" @click="follow(href)">{{href}}</button>
+          <p v-for="(warning,i) in warnings" :key="i">{{warning}}</p>
+        </details>
+        <div v-if="tasks.length" class="imports" aria-live="polite">
+          <button v-if="running" @mousedown.prevent @click="cancel">取消导入</button>
+          <button v-else @click="tasks=[]">关闭</button>
+          <div v-for="(item,i) in tasks" :key="i">{{item.done?.name || item.file.name}} · {{item.state}}
+            <button v-if="item.retry && !running" @mousedown.prevent @click="retry(item)">{{item.done?'插入链接':'重试'}}</button>
+          </div>
         </div>
         <div ref="host"></div>
       </article>

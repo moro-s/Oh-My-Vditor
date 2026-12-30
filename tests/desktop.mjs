@@ -76,7 +76,7 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
       if(blockedImage && r.url()===blockedImage && r.resourceType()==="image") return;
       // Replacing the relative src with a local srcset can cancel the initial
       // request. The preview test checks the replacement's decoded dimensions.
-      if (r.url() === replacedImage && r.resourceType() === "image" &&
+      if ((replacedImage instanceof RegExp ? replacedImage.test(r.url()) : r.url() === replacedImage) && r.resourceType() === "image" &&
           r.failure()?.errorText === "net::ERR_ABORTED") return;
       errors.push(r.url().slice(0, 200));
     });

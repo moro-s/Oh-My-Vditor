@@ -135,6 +135,7 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
       await scoped(n.scope,"save_document",n.node?{handle,text,node:n.node}:{handle,text});
       if (n.handle!==handle) return false;
       n.saved=n.text=text;
+      if(n.draft.text===text) n.copied=undefined;
       if(n.node) saved?.();
       n.failure="";
       n.recovered=false;
@@ -146,7 +147,7 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
   const channel=saveChannel(async kind=>{
     try {return await perform(kind);}
     catch(e) {
-      n.failure=String(e);
+      n.failure=(n.copied?"附件已复制，正文未保存 · "+n.copied+" · ":"")+String(e);
       notify(n.name+" · "+n.failure);
       return false;
     }

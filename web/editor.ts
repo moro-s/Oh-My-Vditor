@@ -83,7 +83,19 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
       for (const item of Array.from(bar.children)) {
         if (!item.querySelector("[data-type=edit-mode]")) tools.append(item);
       }
-      if(!readOnly) installSourceHistory(editor,tools,refresh);
+      if(!readOnly) {
+        installSourceHistory(editor,tools,refresh);
+        // Vditor 4.0.1 stores rich-mode DOM in history. Blob URLs belong
+        // only to the live preview and can be revoked before a redo.
+        const undo=editor.vditor.undo;
+        const snapshot=undo && Reflect.get(undo,"addCaret");
+        if(undo && typeof snapshot==="function"){
+          Reflect.set(undo,"addCaret",(...args:unknown[])=>{
+            const html:string=snapshot.apply(undo,args);
+            return editor.getCurrentMode()==="sv"?html:html.replace(/ srcset="blob:[^"]*"/g,"");
+          });
+        }
+      }
       protect();
       editor.clearStack();
       cancelPendingHistory(editor);
@@ -131,6 +143,31 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
     get ready() { return !composing && baseline !== undefined; },
     get composing() { return composing; },
     raw: () => editor.getValue(),
+    insertAttachment(markdown:string) {
+      if(disposed || !this.ready) return false;
+      const v=editor.vditor;
+      // Compare this insertion with the immediately preceding text. A
+      // previous edit outside the table must not prevent a one-cell patch.
+      const before=value(editor);
+      const current=project(source,baseline!,before);
+      source=current.source;
+      review ||= current.review;
+      baseline=before;
+      cancelPendingHistory(editor);
+      v.undo?.addToUndoStack(v);
+      if(editor.getCurrentMode()==="sv"){
+        const input=v.sv!.element;
+        input.setRangeText(markdown,input.selectionStart,input.selectionEnd,"end");
+        input.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:markdown}));
+      }else {
+        editor.insertMD(markdown);
+        // Do not record a second undo step when preview URLs arrive.
+        cancelPendingHistory(editor);
+      }
+      refresh();
+      v.undo?.addToUndoStack(v);
+      return true;
+    },
     restore() {
       if (editor.getCurrentMode() === "sv") {
         root.querySelector<HTMLTextAreaElement>(".vditor-sv")?.focus({ preventScroll: true });

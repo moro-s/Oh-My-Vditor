@@ -384,3 +384,12 @@ footer{white-space:nowrap}
 #change .binRow{display:flex;align-items:center;gap:10px;padding:10px;width:100%}
 .binRow span{flex:1;text-align:left;overflow-wrap:anywhere;min-width:0}
 .bookPath{max-width:50%}
+
+#change .linkReview{max-height:34vh;font-size:13px}
+#change .linkReview code{color:var(--accent);white-space:pre-wrap}
+.noteLinks,.imports{font-size:13px;color:var(--muted);margin:8px 0;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+.noteLinks summary{cursor:pointer}
+.noteLinks button,.imports button{color:var(--accent);padding:3px 6px}
+.noteLinks button{display:block;word-break:break-all;text-align:left}
+.imports{padding:8px;background:var(--block);border-radius:6px}
+.imports>button{float:right}

@@ -2,7 +2,8 @@
 //! The private registry is authoritative. Never deserialize paths from trash.
 use super::members::physical;
 use super::*;
-use pulldown_cmark::{Event, Parser, Tag};
+#[path = "references.rs"]
+mod references;
 use std::io::Write;
 use std::os::windows::fs::MetadataExt;
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
@@ -83,6 +84,8 @@ struct Journal {
     temp: Option<String>,
     items: Vec<Mark>,
     record: Option<Record>,
+    #[serde(default)]
+    patches: Vec<references::Patch>,
 }
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -104,6 +107,8 @@ pub struct Change {
 }
 #[derive(Serialize, PartialEq)]
 pub struct Preview {
+    #[serde(flatten)]
+    impact: references::Impact,
     token: String,
     from: String,
     to: String,
@@ -256,76 +261,11 @@ fn base(entry: &Entry) -> Result<storage::Parent> {
     Ok(pin)
 }
 
-// M2.3 will preview and patch links. Until then refuse moves that can
-// change resolution, including references from unopened Markdown files.
-fn check_links(scan: &Scan, from: &str, to: &str) -> Result<()> {
-    let source = from.to_lowercase();
-    let target = to.to_lowercase();
-    let fresh = Scan::build(scan.entry.clone(), &AtomicBool::new(false))?;
-    if let Some(reason) = fresh
-        .warnings
-        .iter()
-        .find(|w| !w.ends_with(" · 资源或内部文件，未索引"))
-    {
-        return Err(format!("无法完整核对引用 · {reason}"));
-    }
-    for node in &fresh.nodes {
-        let Some(doc) = fresh.docs.get(&node.id) else {
-            continue;
-        };
-        let issue = || {
-            format!(
-                "{} 存在相关或无法核实的引用，待 M2.3 支持引用修复后再操作",
-                node.path
-            )
-        };
-        let check = |dest: &str| -> Result<()> {
-            if dest.starts_with('#')
-                || dest.starts_with("https://")
-                || dest.starts_with("http://")
-                || dest.starts_with("mailto:")
-            {
-                return Ok(());
-            }
-            let p = crate::names::resolve(parent(&node.path), dest).map_err(|_| issue())?;
-            let p = p.to_string_lossy().replace('\\', "/").to_lowercase();
-            if (!source.is_empty()
-                && (under(&node.path.to_lowercase(), &source) || under(&p, &source)))
-                || (!target.is_empty() && under(&p, &target))
-            {
-                return Err(issue());
-            }
-            Ok(())
-        };
-        let parser = Parser::new(&doc.source);
-        for (_, def) in parser.reference_definitions().iter() {
-            check(&def.dest)?
-        }
-        for event in parser {
-            match event {
-                Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
-                    check(&dest_url)?
-                }
-                Event::Html(s) | Event::InlineHtml(s)
-                    if s.to_ascii_lowercase().contains("href")
-                        || s.to_ascii_lowercase().contains("src") =>
-                {
-                    return Err(issue())
-                }
-                _ => {}
-            }
-        }
-        if doc.source.contains("[[") {
-            return Err(issue());
-        }
-    }
-    Ok(())
-}
-
 fn preview(scan: &Scan, c: &Change, token: String) -> Result<Preview> {
     let entry = &scan.entry;
     let _pin = entry.pin()?;
     let mut p = Preview {
+        impact: Default::default(),
         token,
         from: String::new(),
         to: String::new(),
@@ -436,7 +376,7 @@ fn preview(scan: &Scan, c: &Change, token: String) -> Result<Preview> {
         )?;
     }
     if !create {
-        check_links(scan, &p.from, &p.to)?;
+        p.impact = references::analyze(scan, &p, c.kind)?;
     }
     Ok(p)
 }
@@ -504,8 +444,11 @@ fn pin_identity(path: &Path, id: &Id) -> Result<storage::Parent> {
 // A single same-volume rename preserves the source as the recovery copy.
 // Before/after are inferred by identity, never by timestamps or names alone.
 pub(super) fn recover(state: &mut StateData, key: &str) -> Result<()> {
+    finish(state, key, &mut |_| {})
+}
+fn finish(state: &mut StateData, key: &str, hook: &mut impl FnMut(Step)) -> Result<()> {
     let mut entry = state.entry(key)?;
-    let Some(j) = entry.changes.pending.clone() else {
+    let Some(mut j) = entry.changes.pending.clone() else {
         return Ok(());
     };
     let _pin = entry.pin()?;
@@ -518,10 +461,9 @@ pub(super) fn recover(state: &mut StateData, key: &str) -> Result<()> {
         .first()
         .ok_or("操作清单为空，请保留日志并人工核对")?
         .id;
-    if exact(&to, id)? {
-        if inventory(&to)? != j.items {
-            return Err("移动后内容已变化，保留日志，请人工核对".into());
-        }
+    if references::moved(&j, &to)? {
+        references::verify(&entry, &j, &to)?;
+        references::complete(state, &mut entry, &mut j, hook)?;
         if let Some(r) = &j.record {
             r.manifest(&entry, j.kind == Kind::Delete)?;
             if j.kind == Kind::Delete {
@@ -566,8 +508,18 @@ pub(super) enum Step {
     Logged,
     Intermediate,
     Moved,
+    Patched,
+    Committed,
 }
 fn apply(state: &mut StateData, plan: Plan, mut hook: impl FnMut(Step)) -> Result<String> {
+    execute(state, plan, false, &mut hook)
+}
+fn execute(
+    state: &mut StateData,
+    plan: Plan,
+    only: bool,
+    mut hook: impl FnMut(Step),
+) -> Result<String> {
     let scan = state.current(&plan.epoch)?;
     let key = scan.entry.key.clone();
     let mut entry = state.entry(&key)?;
@@ -593,7 +545,14 @@ fn apply(state: &mut StateData, plan: Plan, mut hook: impl FnMut(Step)) -> Resul
         }
         return Ok(p.to);
     }
+    if !p.impact.issues.is_empty() && !only {
+        return Err("存在未修复引用，需要明确确认".into());
+    }
+    if !only {
+        references::preflight(&entry, &p)?;
+    }
     let mut j = Journal {
+        patches: if only { vec![] } else { p.impact.patches },
         kind: c.kind,
         from: p.from.clone(),
         to: p.to.clone(),
@@ -641,7 +600,9 @@ fn apply(state: &mut StateData, plan: Plan, mut hook: impl FnMut(Step)) -> Resul
         hook(Step::Moved);
         Ok(p.to)
     })();
-    recover(state, &key).map_err(|e| format!("操作需恢复，暂停写入，请重新扫描 · {e}"))?;
+    finish(state, &key, &mut hook)
+        .map_err(|e| format!("操作需恢复，暂停写入，请重新扫描 · {e}"))?;
+    hook(Step::Committed);
     result
 }
 
@@ -667,6 +628,7 @@ pub async fn apply_change(
     books: tauri::State<'_, Books>,
     epoch: String,
     token: String,
+    only: Option<bool>,
 ) -> Result<String> {
     let mut state = books.lock()?;
     state.current(&epoch)?;
@@ -675,7 +637,11 @@ pub async fn apply_change(
         .take()
         .filter(|p| p.epoch == epoch && p.preview.token == token)
         .ok_or("预览已失效")?;
-    let target = apply(&mut state, plan, |_| {})?;
+    let target = if only.unwrap_or(false) {
+        execute(&mut state, plan, true, |_| {})?
+    } else {
+        apply(&mut state, plan, |_| {})?
+    };
     state.active = None;
     Ok(target)
 }

@@ -170,6 +170,8 @@ fn worker() {
             (Step::Logged, "logged")
                 | (Step::Moved, "moved")
                 | (Step::Intermediate, "intermediate")
+                | (Step::Patched, "patched")
+                | (Step::Committed, "committed")
         ) {
             std::process::exit(73);
         }
@@ -270,4 +272,180 @@ fn rejected_subtrees_and_stale_directory_preview() {
     fs::create_dir(root.join("项目/_resources")).unwrap();
     assert!(plan(&s, Kind::Delete, "项目", "", "").is_err());
     assert!(!root.join(".omv").exists());
+}
+
+const HOME:&str="\u{feff}[周报](项目/一/Test.md#结论 \"标题\")\r\n\n[引用][a]\n\n[a]: <项目/一/Test.md#结论>\r\n\n`[代码](项目/一/Test.md)`\n\n~~~\n[代码](项目/一/Test.md)\n~~~\n";
+const REPORT:&str="## 结论\r\n\n![图](../../_attachments/图%20%281%29.png)\n\n[内部](内.md) [页内](#结论) [网页](https://example.invalid/)\n\n文字[^1]\n\n[^1]: 内容\r\n\r\n末段";
+fn linked() -> tempfile::TempDir {
+    let t = setup();
+    let root = t.path().join("库");
+    fs::create_dir(root.join("_attachments")).unwrap();
+    fs::write(root.join("_attachments/图 (1).png"), "bytes").unwrap();
+    fs::write(root.join("首页.md"), HOME).unwrap();
+    fs::write(root.join("项目/一/Test.md"), REPORT).unwrap();
+    fs::write(root.join("项目/一/内.md"), "[周报](Test.md)").unwrap();
+    t
+}
+
+fn check_links_after(root: &Path) {
+    assert_eq!(
+        fs::read_to_string(root.join("首页.md")).unwrap(),
+        HOME.replacen("项目/", "归档/项目/", 2)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("归档/项目/一/Test.md")).unwrap(),
+        REPORT.replace("../../", "../../../")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("归档/项目/一/内.md")).unwrap(),
+        "[周报](Test.md)"
+    );
+}
+fn moving(s: &StateData) -> Plan {
+    plan(s, Kind::Move, "项目", "归档", "项目").unwrap()
+}
+
+#[test]
+fn subtree_exact_ranges_and_interrupted_repair() {
+    for stage in ["moved", "patched", "committed"] {
+        let t = linked();
+        let s = load(t.path());
+        let p = moving(&s);
+        assert!(
+            p.preview.impact.issues.is_empty(),
+            "{:?}",
+            p.preview.impact.issues
+        );
+        assert_eq!(p.preview.impact.patches.len(), 2);
+        drop(s);
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "library::operations::tests::worker"])
+            .env("OMV_OPERATION_CHILD", t.path())
+            .env("OMV_OPERATION_KIND", "move")
+            .env("OMV_OPERATION_STEP", stage)
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(73), "{stage} {child:?}");
+        let s = load(t.path());
+        assert!(!s.registry.entries[0].changes.pending());
+        check_links_after(&t.path().join("库"));
+    }
+}
+#[test]
+fn reject_stale_and_divergent_repair() {
+    for target in ["首页.md", "_attachments/图 (1).png", "归档/项目"] {
+        let t = linked();
+        let mut s = load(t.path());
+        let p = moving(&s);
+        let file = t.path().join("库").join(target);
+        if file.exists() {
+            fs::rename(&file, file.with_extension("bak")).unwrap();
+        }
+        fs::write(&file, "外部").unwrap();
+        assert!(apply(&mut s, p, |_| {}).is_err());
+        assert!(t.path().join("库/项目").exists());
+        assert_eq!(fs::read_to_string(file).unwrap(), "外部");
+    }
+    let t = linked();
+    let mut s = load(t.path());
+    let p = moving(&s);
+    let home = t.path().join("库/首页.md");
+    assert!(apply(&mut s, p, |step| if step == Step::Patched {
+        fs::write(&home, "外部").unwrap();
+    })
+    .is_err());
+    let key = s.registry.entries[0].key.clone();
+    assert!(recover(&mut s, &key).is_err());
+    assert!(s.registry.entries[0].changes.pending());
+    assert_eq!(fs::read_to_string(home).unwrap(), "外部");
+}
+#[test]
+fn require_consent_and_durable_backup() {
+    let t = linked();
+    let mut s = load(t.path());
+    let p = moving(&s);
+    let log = t.path().join("private/workspaces.json");
+    fs::rename(&log, log.with_extension("bak")).unwrap();
+    fs::create_dir(&log).unwrap();
+    assert!(apply(&mut s, p, |_| {}).is_err());
+    assert!(t.path().join("库/项目").exists());
+    let t = linked();
+    fs::write(
+        t.path().join("库/未知.md"),
+        "<img src=\"a\">\n\n[id](:/unknown)",
+    )
+    .unwrap();
+    fs::write(t.path().join("库/不可读.md"), [255, 255]).unwrap();
+    let mut s = load(t.path());
+    let p = moving(&s);
+    let issues = p.preview.impact.issues.join("\n");
+    for k in ["HTML", "unknown", "不可读"] {
+        assert!(issues.contains(k), "{issues}");
+    }
+    assert!(apply(&mut s, p, |_| {}).is_err());
+    let p = moving(&s);
+    execute(&mut s, p, true, |_| {}).unwrap();
+    assert_eq!(
+        fs::read_to_string(t.path().join("库/首页.md")).unwrap(),
+        HOME
+    );
+}
+
+#[test]
+fn restore_rebuilds_references_without_touching_shared_resources() {
+    let t = linked();
+    let mut s = load(t.path());
+    let p = plan(&s, Kind::Delete, "项目", "", "").unwrap();
+    assert!(p
+        .preview
+        .impact
+        .issues
+        .iter()
+        .any(|i| i.contains("首页.md")));
+    execute(&mut s, p, true, |_| {}).unwrap();
+    let root = t.path().join("库");
+    assert_eq!(fs::read_to_string(root.join("首页.md")).unwrap(), HOME);
+    drop(s);
+    let mut s = load(t.path());
+    run(&mut s, Kind::Restore, "", "归档", "项目").unwrap();
+    check_links_after(&root);
+    assert_eq!(
+        fs::read_to_string(root.join("_attachments/图 (1).png")).unwrap(),
+        "bytes"
+    );
+}
+
+#[test]
+fn readonly_reference_prevents_move_before_logging() {
+    let t = linked();
+    let home = t.path().join("库/首页.md");
+    let original = fs::metadata(&home).unwrap().permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&home, permissions).unwrap();
+    let mut s = load(t.path());
+    let p = moving(&s);
+    let result = apply(&mut s, p, |_| panic!("unexpected write"));
+    fs::set_permissions(&home, original).unwrap();
+    assert!(result.is_err());
+    assert!(t.path().join("库/项目").exists());
+    assert_eq!(fs::read_to_string(home).unwrap(), HOME);
+}
+
+#[test]
+fn prevent_silent_binding_of_missing_links() {
+    let t = linked();
+    let path = t.path().join("库/缺失.md");
+    let text = "[旧](项目/一/空缺.md) [新](归档/项目/一/Test.md)";
+    fs::write(&path, text).unwrap();
+    let mut state = load(t.path());
+    let change = moving(&state);
+    let issues = change.preview.impact.issues.join("\n");
+    assert!(
+        issues.contains("原目录内目标缺失") && issues.contains("目标位置已有引用"),
+        "{issues}"
+    );
+    assert!(apply(&mut state, change, |_| panic!()).is_err());
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+    assert!(t.path().join("库/项目/一/Test.md").exists());
 }

@@ -422,15 +422,19 @@ pub(crate) fn move_exact(from: &Path, to: &Path, id: &Id) -> Result<(), String> 
     Ok(())
 }
 
-pub(crate) fn fingerprint(path: &Path) -> Result<(Id, String), String> {
-    use sha2::{Digest, Sha256};
-    let mut file = OpenOptions::new()
+pub(crate) fn binary(path: &Path) -> Result<(File, Id), String> {
+    let file = OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
         .map_err(|e| e.to_string())?;
     let id = identify(&file)?;
+    Ok((file, id))
+}
+pub(crate) fn fingerprint(path: &Path) -> Result<(Id, String), String> {
+    use sha2::{Digest, Sha256};
+    let (mut file, id) = binary(path)?;
     let mut hash = Sha256::new();
     use base64::prelude::*;
     let mut chunk = [0u8; 16384];
@@ -442,4 +446,18 @@ pub(crate) fn fingerprint(path: &Path) -> Result<(Id, String), String> {
         hash.update(&chunk[..count]);
     }
     Ok((id, BASE64_STANDARD.encode(hash.finalize())))
+}
+
+pub(crate) fn writable(path: &Path, id: &Id) -> Result<(), String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| format!("引用源无法安全写入 · {e}"))?;
+    if identify(&file)? != *id {
+        return Err("引用源已替换".into());
+    }
+    Ok(())
 }

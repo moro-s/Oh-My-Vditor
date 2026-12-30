@@ -17,6 +17,8 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "attachments.rs"]
+pub mod attachments;
 #[path = "members.rs"]
 pub mod members;
 #[path = "operations.rs"]
@@ -251,6 +253,7 @@ pub struct Hit {
 }
 
 struct Scan {
+    uploads: HashMap<String, attachments::Upload>,
     entry: Entry,
     epoch: String,
     nodes: Vec<Node>,
@@ -262,6 +265,7 @@ impl Scan {
     fn build(entry: Entry, cancel: &AtomicBool) -> Result<Self> {
         let _root = entry.pin()?;
         let mut scan = Self {
+            uploads: HashMap::new(),
             entry,
             epoch: token(),
             nodes: vec![],

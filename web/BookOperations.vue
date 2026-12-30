@@ -16,7 +16,8 @@ const folders=computed(()=>books.nodes.filter(n=>n.directory));
 const creating=computed(()=>kind.value==="note" || kind.value==="folder");
 const changes=computed(()=>w.notes.filter(n=>dirty(n)||n.failure||n.recovered||n.writing));
 type Preview={token:string;from:string;to:string;files:number;folders:number};
-const preview=ref<Preview>();
+const preview=ref<Preview & {changes:[string,string,string][];issues:string[]}>();
+const only=ref(false);
 const affected=computed(()=>w.opened.filter(n=>n.relative && target.value &&
   (n.relative===target.value.path || n.relative.startsWith(target.value.path+"/"))));
 function initialize(item?:Target){
@@ -56,12 +57,13 @@ async function submit(save=false){
     const epoch=w.book;
     if(!preview.value){
       const change={kind:kind.value,source:creating.value?"":target.value!.id,parent:parent.value,name:name.value};
-      preview.value=await invoke<Preview>("plan_change",{epoch,change});
+      only.value=false;
+      preview.value=await invoke<NonNullable<typeof preview.value>>("plan_change",{epoch,change});
       if(!creating.value)return;
     }
     if(epoch!==w.book)throw Error("工作区已切换");
     w.busy=true;
-    await books.apply(preview.value.token,kind.value);
+    await books.apply(preview.value.token,kind.value,only.value);
     working.value=false;
     close();
   }catch(e){error.value=String(e);preview.value=undefined;}
@@ -94,7 +96,12 @@ onMounted(async()=>{
         <template v-if="preview && !creating">
           <p v-if="kind==='delete'">确认移入最近删除？将保留整个项目，包含 {{preview.folders}} 个文件夹和 {{preview.files}} 个文件。</p>
           <p v-else>目标位置　{{preview.to}}</p>
-          <p class="hint">影响 {{affected.length}} 个打开的标签页 · 未发现需要改写的引用</p>
+          <p class="hint">影响 {{affected.length}} 个打开的标签页 · {{preview.changes.length}} 处引用变更</p>
+          <div class="linkReview scroller">
+            <p v-for="([path,old,next],i) in preview.changes" :key="i">{{path}}<br><code>{{old}}</code> → <code>{{next}}</code></p>
+            <p v-for="(warning,i) in preview.issues" :key="'w'+i" class="problem">{{warning}}</p>
+          </div>
+          <label v-if="preview.issues.length"><input type="checkbox" v-model="only"> 已核对以上风险，仅{{labels[kind]}}，所有引用保持原文</label>
           <p v-for="n in affected" :key="n.id">{{n.relative}}</p>
         </template>
         <template v-else-if="kind!=='delete'">
@@ -115,7 +122,7 @@ onMounted(async()=>{
         <button type="button" v-if="preview && kind!=='delete' && !creating" @click="preview=undefined" :disabled="working">返回修改</button>
         <button type="button" v-if="changes.length && kind!=='trash'" class="primary" @click="submit(true)" :disabled="working">保存后继续</button>
         <button v-else-if="kind!=='trash'" class="primary" :class="{remove:kind==='delete' && preview}"
-          :disabled="working || (parent==='?' && kind!=='delete')">{{working?'处理中…':creating?'创建':preview?'确认'+labels[kind]:'预览'}}</button>
+          :disabled="working || (!!preview?.issues.length && !only) || (parent==='?' && kind!=='delete')">{{working?'处理中…':creating?'创建':preview?'确认'+labels[kind]:'预览'}}</button>
       </div>
     </form>
   </dialog>

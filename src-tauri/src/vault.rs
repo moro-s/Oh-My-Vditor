@@ -25,7 +25,7 @@ fn now() -> u64 {
 fn token() -> String {
     Uuid::new_v4().to_string()
 }
-fn digest(text: &str) -> String {
+pub(crate) fn digest(text: &str) -> String {
     use base64::prelude::*;
     BASE64_STANDARD.encode(Sha256::digest(text.as_bytes()))
 }
@@ -609,6 +609,25 @@ impl Vault {
     }
     pub(crate) fn saved_identity(&self, handle: &str) -> Result<Id> {
         Ok(self.binding(handle)?.loc.identity.clone())
+    }
+    pub(crate) fn repaired(&mut self, old: &Id, new: &Id, path: &Path, before: &str) -> Result<()> {
+        let mut catalog = self.catalog.clone();
+        if let Some(loc) = catalog.recent.iter_mut().find(|l| l.identity == *old) {
+            let mut versions = self.history(&loc.key)?;
+            if versions.first().is_none_or(|v| v.text != before) {
+                versions.insert(
+                    0,
+                    Snapshot::new(&loc.key, loc.name(), before, before, false),
+                );
+                versions.truncate(10);
+                self.put("history", &loc.key, &versions)?;
+            }
+            loc.path = path.to_owned();
+            loc.parent = storage::guard(path)?.id;
+            loc.identity = new.clone();
+            self.catalog(catalog)?;
+        }
+        Ok(())
     }
     pub(crate) fn relocate(&mut self, old: &Path, new: &Path, ids: &[Id]) -> Result<()> {
         let mut next = self.catalog.clone();

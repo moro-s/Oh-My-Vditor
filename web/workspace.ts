@@ -8,6 +8,8 @@ import type { Mode, Snapshot, mountEditor } from "./editor";
 export interface FileData {
   node?: string;
   scope?: string;
+  copied?:string;
+  importing?:boolean;
   locate?: {offset:number; length:number};
   relative?: string;
   key?: string;

@@ -70,7 +70,7 @@ export const useBooks = defineStore("books",()=>{
     cleanup(()=>{live=false;clearTimeout(timeout);});
   },{flush:"sync"});
 
-  async function open(id:string,hit?:Hit){
+  async function open(id:string,hit?:Hit,anchor?:{offset:number;length:number;line:string}){
     if(w.busy || !w.book) return;
     const seq=++opening, epoch=w.book, query=w.query;
     const node=byId.value.get(id);
@@ -83,21 +83,25 @@ export const useBooks = defineStore("books",()=>{
         if(await run("refresh")) w.notice="文件内容有变化，已重新读取，请核对命中位置";
         return;
       }
+      if(anchor && (existing?.draft.source ?? file.text.replace(/^\uFEFF/,"").replaceAll("\r\n","\n")).slice(anchor.offset,anchor.offset+anchor.length)!==anchor.line){
+        w.notice="目标标题已改变，请先保存并重新扫描";return;
+      }
       if(existing) w.select(existing);
       const n=existing || add(node,file);
       reveal(node.path);
-      if(hit?.body) {
-        const actual=n.draft.source.slice(hit.offset,hit.offset+query.length);
-        if(actual.toLowerCase()!==query.toLowerCase()){
+      if(hit?.body || anchor) {
+        const offset=anchor?.offset??hit!.offset;
+        const actual=n.draft.source.slice(offset,offset+query.length);
+        if(!anchor && actual.toLowerCase()!==query.toLowerCase()){
           w.notice="命中内容已改变，请重新扫描";
           return;
         }
-        n.locate={offset:hit.offset,length:query.length};
+        n.locate={offset,length:anchor?.length??query.length};
         if(n.mode!=="sv"){
           if(n.ready) w.mode("sv");
           else { n.mode="sv"; if(existing) n.epoch++; }
         }
-        w.notice="已在源码分屏中定位匹配文字";
+        w.notice=anchor?"已定位标题 · "+node.path:"已在源码分屏中定位匹配文字";
       } else w.notice=node.path;
     }catch(e){if(seq===opening && epoch===w.book) w.notice=String(e);}
   }
@@ -219,12 +223,12 @@ export const useBooks = defineStore("books",()=>{
         await run("switch",last);
     }catch(e){problem.value=w.notice=String(e);}
     window.addEventListener("focus",()=>{
-      if(w.book && !w.busy && !document.querySelector("dialog[open]")) void run("refresh");
+      if(w.book && !w.busy && !w.notes.some(n=>n.importing) && !document.querySelector("dialog[open]")) void run("refresh");
     });
   }
-  async function apply(token:string,kind:Kind){
+  async function apply(token:string,kind:Kind,only=false){
     await w.rememberBook();
-    const path=await invoke<string>("apply_change",{epoch:w.book,token});
+    const path=await invoke<string>("apply_change",{epoch:w.book,token,only});
     w.query="";
     try {
       await activate(key.value,true,true);

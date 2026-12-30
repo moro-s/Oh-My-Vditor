@@ -32,8 +32,13 @@ async function verifyCommands(){
     await reject(save(epoch,id("备选/报告.md"),handle),/不匹配/);
     await reject(save(epoch,node,randomUUID()),/授权/);
     await reject(open("../哨兵.md"),/无效/);
+    const resource=(epoch,node,request)=>call("attachment",{epoch,node,request});
+    const preview={action:"resources",text:"![](../../归档/共享.png)"};
+    await reject(resource(epoch,"../哨兵.md",preview),/失效/);
     for(const bad of ["../","%2e%2e%2f","C:\\","\\\\host\\share","CON","bad:s"]){
       await reject(plan("note","",bad,"新建"),/无效目标/);
+      await reject(resource(epoch,node,{action:"start",name:bad+"/x.txt",size:1}),/名称/);
+      await reject(resource(epoch,node,{action:"open",href:bad+"/x.txt"}),/链接/);
       await reject(plan("move",bad,"","改名"),/失效/);
       await reject(plan("restore",bad,"","改名"),/无效回收/);
     }
@@ -50,11 +55,18 @@ async function verifyCommands(){
     const target=await plan("move",node,id("归档"),"报告.md");
     await rename(join(a,"归档"),join(a,"旧归档"));
     await symlink(b,join(a,"归档"),"junction");
-    try {await reject(apply(target),/联接|重解析/);}
+    try {
+      await reject(apply(target),/联接|重解析/);
+      const result=await resource(epoch,node,preview);
+      assert.deepEqual(result.images,{});
+      assert.match(result.warnings.join(" "),/联接|重解析/);
+    }
     finally {await unlink(join(a,"归档"));await rename(join(a,"旧归档"),join(a,"归档"));}
     const outdated=await plan("delete",node);
     tree=await scan("乙",epoch);
     await reject(save(epoch,node,handle),/切换/);
+    await reject(resource(epoch,node,preview),/切换/);
+    await reject(resource(tree.epoch,node,preview),/失效/);
     await reject(save(tree.epoch,id(path),handle),/授权/);
     await reject(call("search_library",{epoch,query:"报告"}),/切换/);
     await reject(apply(outdated),/失效/);

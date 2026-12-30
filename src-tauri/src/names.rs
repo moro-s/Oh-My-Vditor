@@ -68,3 +68,35 @@ pub fn resolve(parent: &str, link: &str) -> Result<std::path::PathBuf, String> {
     }
     Ok(path)
 }
+
+pub fn target(source: &str, href: &str) -> Result<String, String> {
+    let dir = source.rsplit_once('/').map_or("", |x| x.0);
+    Ok(resolve(dir, href)?.to_string_lossy().replace('\\', "/"))
+}
+pub fn relative(source: &str, target: &str) -> String {
+    let mut a = source.split('/').collect::<Vec<_>>();
+    a.pop();
+    let b = target.split('/').collect::<Vec<_>>();
+    let prefix = a
+        .iter()
+        .zip(&b)
+        .take(b.len().saturating_sub(1))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let parts = b[prefix..]
+        .iter()
+        .map(|s| {
+            let mut out = String::new();
+            for c in s.chars() {
+                if c.is_ascii() && !c.is_ascii_alphanumeric() && !"-._~".contains(c) {
+                    out.push_str(&format!("%{:02X}", c as u8));
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    "../".repeat(a.len() - prefix) + &parts
+}
