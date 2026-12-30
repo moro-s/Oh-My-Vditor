@@ -1,0 +1,6 @@
+{
+  "identifier": "main-close",
+  "description": "Allow the main window to check unsaved tabs before closing.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-destroy"]
+}

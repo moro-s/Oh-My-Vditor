@@ -1,11 +1,22 @@
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { build } from "vite";
+import vue from "@vitejs/plugin-vue";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 process.chdir(root);
-rmSync("dist", { recursive: true, force: true });
-mkdirSync("dist");
-cpSync("web", "dist", { recursive: true });
+await build({
+  configFile: false, root: "web", plugins: [vue()],
+  build: {
+    outDir: "../dist", emptyOutDir: true,
+    rollupOptions: {
+      // Keep the preview module independently addressable for WebView regression tests.
+      input: { app: "web/index.html", images: "web/images.js" },
+      preserveEntrySignatures: "strict",
+      output: { entryFileNames: "[name].js" },
+    },
+  },
+});
 cpSync("samples/demo.md", "dist/demo.md");
 
 // Vditor appends /dist/... to its cdn option, even for local assets.

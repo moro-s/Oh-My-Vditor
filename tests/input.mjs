@@ -63,6 +63,40 @@ await runDesktop(async (page, context) => {
     await page.locator("#editor button[data-type=undo]").click();
   }
   const complex = (await readFile("samples/extended.md", "utf8")).replaceAll("\r\n", "\n");
+  // Leave SV with a pending undo timer. It must not snapshot uncommitted
+  // composition text from the new mode, even during a long candidate lookup.
+  for (const mode of ["ir", "wysiwyg"]) {
+    await page.evaluate(({mode, complex}) => {
+      document.querySelector("[data-view=sv]").click();
+      const source = document.querySelector("#editor .vditor-sv");
+      source.value = complex;
+      source.dispatchEvent(new InputEvent("input", {bubbles: true}));
+      document.querySelector("[data-view=" + mode + "]").click();
+      const pre = document.querySelector("#editor .vditor-" + mode + " pre[contenteditable=true]");
+      pre.focus();
+      const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const i = walker.currentNode.data.indexOf("列表项目");
+        if (i >= 0) return getSelection().collapse(walker.currentNode, i + 2);
+      }
+      throw Error("找不到列表项目");
+    }, {mode, complex});
+    await compose("ceshi");
+    await settle();
+    await commit("测试");
+    await settle();
+    assert.equal((await capture()).output, complex.replace("列表项目", "列表测试项目"));
+    // WebView can drop selection while the comparison dialog owns focus.
+    await page.locator("#editor button[data-type=undo]").evaluate(button => {
+      getSelection().removeAllRanges();
+      button.click();
+    });
+    assert.equal((await capture()).output, complex, mode + " 快速切换后撤销");
+    await page.locator("#editor button[data-type=redo]:not(.vditor-menu--disabled)").click();
+    assert.equal((await capture()).output, complex.replace("列表项目", "列表测试项目"));
+    console.log(mode, "pending undo timer, empty selection and redo OK");
+  }
+  await page.locator("[data-view=sv]").click();
   await page.locator(".vditor-sv").fill(complex);
   for (const mode of ["ir", "wysiwyg"]) {
     await page.locator(`[data-view=${mode}]`).click();

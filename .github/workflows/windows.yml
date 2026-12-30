@@ -62,7 +62,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path artifact | Out-Null
           Copy-Item src-tauri/target/release/oh-my-vditor.exe artifact/
-          Copy-Item LICENSE, README.md, M0.md artifact/
+          Copy-Item LICENSE, README.md, M0.md, M0.5.md, M0.5-Plan.md, UI-Design.md, Release.md artifact/
+          Copy-Item node_modules/vue/LICENSE artifact/LICENSE-Vue.txt
+          Copy-Item node_modules/pinia/LICENSE artifact/LICENSE-Pinia.txt
+          Copy-Item node_modules/@lucide/vue/LICENSE artifact/LICENSE-Lucide.txt
           Copy-Item node_modules/vditor/LICENSE artifact/LICENSE-Vditor.txt
           Copy-Item node_modules/vditor/dist/js/highlight.js/LICENSE artifact/LICENSE-highlight.js.txt
           $hash = (Get-FileHash artifact/oh-my-vditor.exe -Algorithm SHA256).Hash
