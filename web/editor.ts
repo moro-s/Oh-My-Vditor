@@ -11,6 +11,16 @@ declare const mermaid: { initialize(options: Record<string, unknown>): void };
 const initialize = mermaid.initialize.bind(mermaid);
 mermaid.initialize = options => initialize({ ...options, securityLevel: "strict" });
 
+// Vditor 4.0.1 schedules a separate timer per mode but records the undo
+// snapshot against the mode active when the timer fires. Retire stale work
+// when we seed a fresh stack so it cannot capture the next mode's IME text.
+function cancelPendingHistory(editor: Editor) {
+  const { sv, ir, wysiwyg } = editor.vditor;
+  clearTimeout(sv?.processTimeoutId);
+  clearTimeout(ir?.processTimeoutId);
+  clearTimeout(wysiwyg?.afterRenderTimeoutId);
+}
+
 // The source textarea preserves intentional trailing newlines that getValue() trims.
 function value(editor: Editor) {
   const mode = editor.getCurrentMode();
@@ -65,12 +75,25 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
         if (!item.querySelector("[data-type=edit-mode]")) tools.append(item);
       }
       editor.clearStack();
+      cancelPendingHistory(editor);
       baseline = value(editor);
       refresh();
     },
   });
   const events = new AbortController();
   const { signal } = events;
+  tools.addEventListener("click", event => {
+    if (!(event.target instanceof Element) || !event.target.closest("[data-type=undo],[data-type=redo]")) return;
+    const mode = editor.getCurrentMode();
+    if (mode === "sv") return;
+    // renderDiff expects a range even for a snapshot without a caret. A
+    // modal can clear selection or leave it in a different document.
+    const selection = window.getSelection();
+    const body = editor.vditor[mode]!.element;
+    if (selection && (!selection.rangeCount || !body.contains(selection.anchorNode))) {
+      selection.collapse(body, 0);
+    }
+  }, { capture: true, signal });
   root.addEventListener("compositionstart", () => { composing = true; }, { signal });
   root.addEventListener("compositionend", () => {
     composing = false;
@@ -105,12 +128,14 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
       range = undefined;
       root.querySelector<HTMLButtonElement>('.vditor-toolbar button[data-mode="' + next + '"]')!.click();
       editor.setValue(source, true);
+      cancelPendingHistory(editor);
       baseline = value(editor);
       refresh();
     },
     destroy() {
       disposed = true;
       events.abort();
+      cancelPendingHistory(editor);
       setPreviews(root, {});
       editor.destroy();
     },

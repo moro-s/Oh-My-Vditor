@@ -8,9 +8,22 @@ import { resolve } from "node:path";
 
 // Run only the prototype with an isolated profile. The proxy blocks external HTTP(S)
 // from the first navigation, without changing the system network configuration.
-export async function runDesktop(test, { replacedImage } = {}) {
+export async function runDesktop(test, { replacedImage, afterRestart } = {}) {
   await mkdir(".m0-test", { recursive: true });
   const profile = await mkdtemp(resolve(".m0-test/profile-"));
+  try {
+    await runInstance(profile, test, replacedImage);
+    if (afterRestart) {
+      // Give WebView2 time to release the previous process's profile and CDP port.
+      await delay(1000);
+      await runInstance(profile, afterRestart, replacedImage);
+    }
+  } finally {
+    await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+  }
+}
+
+async function runInstance(profile, test, replacedImage) {
   const server = createServer();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -40,7 +53,7 @@ export async function runDesktop(test, { replacedImage } = {}) {
     await session.send("Network.setCacheDisabled", { cacheDisabled: true });
     page.setDefaultTimeout(6000);
     await page.waitForSelector("#editor .katex");
-    page.on("pageerror", error => errors.push(error.message));
+    page.on("pageerror", error => errors.push(error.stack || error.message));
     page.on("console", m => { if (m.type() === "error") errors.push(m.text().slice(0, 300)); });
     page.on("requestfailed", r => {
       // Replacing the relative src with a local srcset can cancel the initial
@@ -61,6 +74,5 @@ export async function runDesktop(test, { replacedImage } = {}) {
   } finally {
     await browser?.close();
     if (child.exitCode === null) { child.kill(); await once(child, "exit"); }
-    await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
   }
 }

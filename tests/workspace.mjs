@@ -23,6 +23,12 @@ await runDesktop(async page => {
   const source = ui("#editor .vditor-sv");
   await page.waitForSelector("#editor .katex");
   await text("#outline", "会议记录");
+  for (const [label, visible] of [["隐藏笔记列表", ["right"]], ["隐藏目录", []],
+    ["显示两侧", ["left","right"]], ["隐藏两侧", []], ["显示两侧", ["left","right"]]]) {
+    await click('[title="布局"]');
+    await menu(label);
+    assert.deepEqual(await ui("aside:visible").evaluateAll(nodes => nodes.map(n => n.id)), visible);
+  }
   await click('[title="布局"]');
   await menu("左右互换");
   assert.ok((await ui("#left").boundingBox()).x > (await ui("#right").boundingBox()).x);
@@ -37,13 +43,19 @@ await runDesktop(async page => {
   await press("F8");
   assert.equal(await ui("aside:visible").count(), 2);
   await click('[title="切换主题"]');
+  const requests = [];
+  const track = request => requests.push(request.url());
+  page.on("request", track);
   await click("#sync");
+  await ui("#settingsPane").getByText("仅本地", { exact: true }).waitFor();
   await text("#tabs", "快捷键");
   await click('.keyCap[aria-label="搜索笔记"]');
   await press("Control+s");
   assert.match(await ui("#keyHint").innerText(), /已用于/);
   await press("Control+Alt+k");
   await text(".preferences", "完成");
+  page.off("request", track);
+  assert.deepEqual(requests, [], "仅本地时同步按钮不发起请求");
   await page.reload();
   await page.waitForSelector("#editor .katex");
   assert.equal(await ui("body.swapped.light").count(), 1);
@@ -128,4 +140,20 @@ await runDesktop(async page => {
   assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes("测试段落")), false);
   await page.screenshot({path:".m0-test/workspace.png"});
   console.log("Tags, move, rename, delete, restore and preference-only storage OK.");
+}, {
+  async afterRestart(page) {
+    await page.waitForSelector("#editor .katex");
+    assert.equal(await page.locator("body.swapped.light").count(), 1);
+    assert.ok((await page.locator("#left").boundingBox()).width > 286);
+    await page.keyboard.press("Control+Alt+k");
+    assert.equal(await page.locator("#search:focus").count(), 1);
+    assert.deepEqual(await page.locator(".tabTitle").allTextContents(), ["会议记录.md"]);
+    assert.deepEqual(await page.locator(".document").allTextContents(), ["会议记录.md"]);
+    assert.equal(await page.locator(".directory").count(), 1);
+    assert.equal(await page.locator("#tags .entry").count(), 0);
+    await page.locator("#compare").click();
+    assert.equal(await page.locator("#output").inputValue(), await page.locator("#original").inputValue());
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(localStorage)), /测试段落|第二篇|收集箱|测试目录/);
+    console.log("Restart preserved preferences and discarded session-only data.");
+  },
 });
