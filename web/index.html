@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Oh-My-Vditor</title>
+  <link rel="stylesheet" href="./vendor/dist/index.css">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <span class="mark" aria-hidden="true">V</span>
+    <div class="file"><strong id="filename">会议记录.md</strong><span id="state">正在载入…</span></div>
+    <nav aria-label="编辑模式">
+      <button data-view="wysiwyg">所见即所得</button>
+      <button data-view="ir">即时渲染</button>
+      <button data-view="sv">源码分屏</button>
+    </nav>
+    <div class="actions"><button id="open">打开文件</button><button id="save">另存副本</button></div>
+  </header>
+  <main id="editor"></main>
+  <footer><span class="local">本地编辑</span><span id="notice" role="status">正在载入本地资源…</span><button id="compare">对比源码</button><span id="count"></span></footer>
+  <dialog id="review">
+    <form method="dialog"><strong>源码对比</strong><button>关闭</button></form>
+    <p id="summary"></p>
+    <section><label>原始文件<textarea readonly id="original"></textarea></label>
+      <label>Vditor 导出<textarea readonly id="exported"></textarea></label>
+      <label>将写入副本<textarea readonly id="output"></textarea></label></section>
+  </dialog>
+  <script id="vditorIconScript" src="./vendor/dist/js/icons/ant.js"></script>
+  <script id="vditorMermaidScript" src="./vendor/dist/js/mermaid/mermaid.min.js"></script>
+  <script src="./vendor/dist/index.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
