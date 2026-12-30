@@ -8,6 +8,8 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+base64 = "0.23"
+regex = "1"
 tauri = { version = "2", features = [] }
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }

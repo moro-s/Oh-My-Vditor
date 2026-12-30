@@ -38,9 +38,18 @@ function patchCell(raw, old, next, start, end) {
 
 // Formatting before an edit and relocated definitions after it can defeat
 // both anchors. Map only unique, unchanged source lines in the same order.
+// Lute expands tabs and can normalize bullet markers. Match the item text
+// only when it identifies exactly one list item in both documents.
+function listItem(line) {
+  return /^([ \t]*[-*+][ \t]+)(\S.*)$/.exec(line);
+}
+
 function uniquePositions(lines) {
   const positions = new Map();
-  lines.forEach((line, i) => positions.set(line, positions.has(line) ? -1 : i));
+  lines.forEach((line, i) => {
+    const key = listItem(line)?.[2] ?? line;
+    positions.set(key, positions.has(key) ? -1 : i);
+  });
   return positions;
 }
 
@@ -52,10 +61,19 @@ function patchLines(raw, old, next, start, end) {
   const result = raw.slice();
   for (let i = start; i < end; i++) {
     if (old[i] === next[i]) continue;
-    if (!old[i].trim() || old[i].includes("|") || original.get(old[i]) !== i) return;
-    const index = positions.get(old[i]) ?? -1;
+    const item = listItem(old[i]);
+    const key = item?.[2] ?? old[i];
+    if (!key.trim() || key.includes("|") || original.get(key) !== i) return;
+    const index = positions.get(key) ?? -1;
     if (index <= previous) return;
-    result[index] = next[i];
+    if (raw[index] === old[i]) {
+      result[index] = next[i];
+    } else {
+      const sourceItem = listItem(raw[index]);
+      const editedItem = listItem(next[i]);
+      if (!item || !sourceItem || !editedItem || item[1] !== editedItem[1]) return;
+      result[index] = sourceItem[1] + editedItem[2];
+    }
     previous = index;
   }
   return result.join("\n");

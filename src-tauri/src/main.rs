@@ -4,10 +4,13 @@ use rfd::AsyncFileDialog;
 use serde::Serialize;
 use std::{fs, io::Write, path::Path};
 
+mod images;
+
 #[derive(Serialize)]
 struct Document {
     name: String,
     text: String,
+    images: std::collections::HashMap<String, String>,
 }
 
 fn check_path(path: &Path) -> Result<(), String> {
@@ -23,6 +26,7 @@ fn read_document(path: &Path) -> Result<Document, String> {
     check_path(path)?;
     let text = fs::read_to_string(path).map_err(|e| format!("无法读取 UTF-8 文件：{e}"))?;
     Ok(Document {
+        images: images::previews(path, &text),
         name: path
             .file_name()
             .unwrap_or_default()

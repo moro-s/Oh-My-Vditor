@@ -25,6 +25,19 @@ test("ambiguous normalization must be disclosed", () => {
   assert.equal(project("|a|\n|a|", "| a |\n| a |\n", "| b |\n| a |\n").review, true);
 });
 
+test("M0-002: preserve tabs and original bullets when editing nested list text", () => {
+  const source = "- 一级\n\t- 二级\n\t\t- 三级\n\t\t\t* 列表项目\n\n|a|\n|---|\n";
+  const baseline = source.replaceAll("\t", "  ").replace("* ", "- ").replace("|a|", "| a |");
+  const edit = text => text.replace("列表项目", "列表新项目");
+  assert.deepEqual(project(source, baseline, edit(baseline)), { source: edit(source), review: false });
+  for (const extra of ["- 列表项目", "列表项目"]) {
+    assert.equal(project(source + extra, baseline, edit(baseline)).review, true);
+  }
+  for (const newLine of ["    - 列表项目", "      * 列表项目", "列表项目"]) {
+    assert.equal(project(source, baseline, baseline.replace("      - 列表项目", newLine)).review, true);
+  }
+});
+
 test("preserve task spacing, footnotes and table padding between separate edits", () => {
   const source = "- [ ]  任务\n\n- 列表项目\n\n[^1]: 注\n\n|a|\n|---|\n\n末段";
   const baseline = "- [ ] 任务\n\n- 列表项目\n\n| a |\n| --- |\n\n末段\n\n[^1]: 注\n";

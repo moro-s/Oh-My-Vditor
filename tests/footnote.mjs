@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const minimal = await readFile("samples/footnote-cancel.md", "utf8");
+const nested = "- 一级\n\t- 二级\n\t\t- 三级\n\t\t\t- 列表项目\n";
 const extended = "- [ ]  任务\n\n|名称|备注|\n|---|---|\n|甲|乙|\n\n" + minimal;
 await runDesktop(async (page, context) => {
   const session = await context.newCDPSession(page);
@@ -11,7 +12,10 @@ await runDesktop(async (page, context) => {
   });
   const failures = [];
   await page.waitForSelector(".katex");
-  const cases = [["sv", minimal], ["ir", minimal], ["wysiwyg", minimal], ["ir", extended], ["wysiwyg", extended]];
+  const cases = [
+    ["sv", minimal], ["ir", minimal], ["wysiwyg", minimal], ["ir", extended], ["wysiwyg", extended],
+    ["sv", nested], ["ir", nested], ["wysiwyg", nested],
+  ];
   for (const [mode, sample] of cases) {
     for (const insert of ["", "新"]) {
       await page.route("**/demo.md", route => route.fulfill({ body: sample, contentType: "text/plain" }), { times: 1 });
@@ -25,7 +29,7 @@ await runDesktop(async (page, context) => {
           el.setSelectionRange(pos, pos);
         });
       } else {
-        await page.locator("#editor pre[contenteditable=true]:visible li").filter({ hasText: "列表项目" }).evaluate(el => {
+        await page.locator("#editor pre[contenteditable=true]:visible li").filter({ hasText: "列表项目" }).last().evaluate(el => {
           el.closest("pre").focus();
           const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
           while (walker.nextNode()) {
@@ -41,7 +45,7 @@ await runDesktop(async (page, context) => {
       await page.waitForTimeout(350);
       await page.locator("#compare").click();
       const output = await page.locator("#output").inputValue();
-      const label = mode + (sample === minimal ? " 最小" : " 扩展") + (insert ? " 插入" : " 取消");
+      const label = mode + (sample === minimal ? " 最小" : sample === nested ? " 多级列表" : " 扩展") + (insert ? " 插入" : " 取消");
       try {
         assert.equal(await page.locator("#original").inputValue(), sample);
         assert.equal(output, sample.replace("列表项目", `列表${insert}项目`));

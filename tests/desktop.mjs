@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 
 // Run only the prototype with an isolated profile. The proxy blocks external HTTP(S)
 // from the first navigation, without changing the system network configuration.
-export async function runDesktop(test) {
+export async function runDesktop(test, { replacedImage } = {}) {
   await mkdir(".m0-test", { recursive: true });
   const profile = await mkdtemp(resolve(".m0-test/profile-"));
   const server = createServer();
@@ -42,7 +42,13 @@ export async function runDesktop(test) {
     await page.waitForSelector("#editor .katex");
     page.on("pageerror", error => errors.push(error.message));
     page.on("console", m => { if (m.type() === "error") errors.push(m.text().slice(0, 300)); });
-    page.on("requestfailed", r => errors.push(r.url().slice(0, 200)));
+    page.on("requestfailed", r => {
+      // Replacing the relative src with a local srcset can cancel the initial
+      // request. The preview test checks the replacement's decoded dimensions.
+      if (r.url() === replacedImage && r.resourceType() === "image" &&
+          r.failure()?.errorText === "net::ERR_ABORTED") return;
+      errors.push(r.url().slice(0, 200));
+    });
     await page.reload();
     await test(page, context);
     if (errors.length) throw Error([...new Set(errors)].join("\n"));

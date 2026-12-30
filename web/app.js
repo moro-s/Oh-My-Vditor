@@ -1,3 +1,4 @@
+import { setPreviews } from "./images.js";
 import { unpack, project, encode } from "./markdown.js";
 
 const $ = id => document.getElementById(id);
@@ -120,6 +121,7 @@ async function fileAction(action) {
       if (saved !== current.text && !confirm("有未另存的修改。放弃这些修改并打开其他文件？")) return;
       const file = await invoke("open_document");
       if (!file) return;
+      setPreviews($("editor"), file.images);
       doc = unpack(file.text);
       source = doc.source;
       saved = doc.text;

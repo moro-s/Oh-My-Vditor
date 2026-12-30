@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const sample = (await readFile("samples/demo.md", "utf8")).replaceAll("\r\n", "\n");
+const link = "../../_resources/0123456789abcdef0123456789abcdef.png";
 await runDesktop(async page => {
   const select = mode => page.locator(`[data-view=${mode}]`).click();
   const render = async (formula, lastNode) => {
@@ -43,4 +44,30 @@ await runDesktop(async page => {
   assert.deepEqual(assets.filter(url => !url.startsWith("http://tauri.localhost/")), []);
   assert.ok(assets.some(url => url.endsWith(".woff2")));
   console.log("Local resources:", assets.length, "No external URLs. Formula and graph updates OK.");
-});
+  await page.locator("#review button").click();
+  // Exercise the preview layer separately from the native file picker.
+  await page.evaluate(async path => {
+    const { setPreviews } = await import("/images.js");
+    const canvas = document.createElement("canvas");
+    canvas.width = 23;
+    setPreviews(document.querySelector("#editor"), { [path]: canvas.toDataURL() });
+  }, link);
+  const note = "![本地图](" + link + ")\n";
+  await select("sv");
+  await page.locator(".vditor-sv").fill(note);
+  for (const mode of ["sv", "ir", "wysiwyg"]) {
+    await select(mode);
+    await page.waitForFunction(path => [...document.querySelectorAll("#editor img")].some(img =>
+      img.getClientRects().length && img.getAttribute("src") === path && img.naturalWidth === 23), link);
+    await page.locator("#compare").click();
+    assert.equal(await page.locator("#output").inputValue(), note);
+    assert.ok(!(await page.locator("#exported").inputValue()).includes("blob:"));
+    await page.locator("#review button").click();
+  }
+  await page.evaluate(async () => {
+    const { setPreviews } = await import("/images.js");
+    setPreviews(document.querySelector("#editor"), {});
+  });
+  assert.equal(await page.locator('#editor img[srcset^="blob:"]').count(), 0);
+  console.log("Image preview, relative Markdown and document isolation OK.");
+}, { replacedImage: new URL(link, "http://tauri.localhost/").href });
