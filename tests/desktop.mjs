@@ -16,7 +16,9 @@ export async function runDesktop(test) {
   await once(server, "listening");
   const port = server.address().port;
   server.close();
-  const child = spawn(resolve("src-tauri/target/debug/oh-my-vditor.exe"), [], {
+  const executable = resolve(process.env.M0_TEST_EXE || "src-tauri/target/debug/oh-my-vditor.exe");
+  console.log("Testing", executable);
+  const child = spawn(executable, [], {
     stdio: "inherit", env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --proxy-server=http://127.0.0.1:9 --disable-background-networking` },
   });
