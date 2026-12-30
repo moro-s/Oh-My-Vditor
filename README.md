@@ -6,6 +6,8 @@
 
 [开发与协作](AGENTS.md) · [路线图](RoadMap.md) · [版本与发布](Release.md) · [许可证](LICENSE)
 
+M0.5 已通过 Windows 构建复验。原路径保存、自动保存和草稿恢复处于规划阶段，详见 [M1 开发计划](M1-Plan.md)和[验收标准](M1-Acceptance.md)。
+
 ## 想解决的三个问题
 
 - **写起来顺手。** 可在所见即所得、即时渲染和源码分屏之间切换。中文组合输入测试和 Windows 候选窗复测范围见 [M0 验证记录](M0.md)。
@@ -28,7 +30,7 @@
 
 ## 在 Windows 上运行 M0.5
 
-[界面设计规范](UI-Design.md) · [开发与验收计划](M0.5-Plan.md) · [M0.5 本机验收](M0.5.md) · [定版交互原型](prototypes/workspace/README.md)
+[界面设计规范](UI-Design.md) · [开发与验收计划](M0.5-Plan.md) · [M0.5 最终复验](M0.5.md) · [定版交互原型](prototypes/workspace/README.md)
 
 需要 [Tauri 2 的 Windows 构建环境](https://v2.tauri.app/start/prerequisites/)、Rust MSVC 工具链、Node.js 与 npm。实测版本为 Rust 1.98.1、Node.js 26.13.1、npm 12.2.3、WebView2 158.0.4370.45。首次安装与编译需要联网取得依赖。
 
@@ -64,7 +66,7 @@ npm run desktop
 
 ### 下载 Windows x64 测试构建（远端分支）
 
-M0.5 合并后可在 `release/v0.1.0` 分支的构建记录中下载测试程序。附件中的 `M0.5.md` 记录合并前的本机验收结果。
+M0.5 已合入 `release/v0.1.0`。[Windows Build #7](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52709114511) 的附件内含合并前的本机验收结果，下载版复验见[完整验收报告](M0.5.md)。
 
 登录 GitHub，在 [Actions](https://github.com/moro-s/Oh-My-Vditor/actions) 中打开目标提交对应的 **Windows build** 成功记录，从 **Artifacts** 下载 `Oh-My-Vditor-windows-x64-<提交哈希>`。附件保留 14 天。
 
