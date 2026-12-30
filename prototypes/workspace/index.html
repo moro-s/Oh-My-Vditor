@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; img-src 'self' file: data: blob:; style-src 'self' file: 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oh-My-Vditor · 工作区原型</title>
+<link rel="icon" type="image/png" href="app-icon.png">
+<link rel="stylesheet" href="../../dist/vendor/dist/index.css">
+<link rel="stylesheet" href="workspace.css">
+</head>
+<body>
+<header>
+  <img class="brand" src="app-icon.png" alt="Oh-My-Vditor" width="34" height="34">
+  <nav id="menus"></nav>
+  <div class="spacer"></div>
+  <div id="panels"></div>
+  <b class="sep"></b>
+  <div id="tools"></div>
+</header>
+<div id="layout">
+  <aside id="left">
+    <div class="grip" id="leftGrip" title="拖动修改笔记栏宽度，双击复位"></div>
+    <div class="shelf">
+      <button id="space" aria-label="切换工作区"><i data-icon="library"></i><span id="spaceName" class="truncate"></span><i data-icon="down"></i></button>
+      <button id="add" aria-label="新建"><i data-icon="plus"></i>新建<i data-icon="down"></i></button>
+    </div>
+    <div id="finder"><i data-icon="search"></i><input id="search" placeholder="搜索工作区" aria-label="搜索笔记" autocomplete="off"><kbd>Ctrl K</kbd><div id="clear"></div></div>
+    <div class="caption"><i data-icon="notes"></i>笔记列表<span class="count" id="amount"></span><div class="spacer"></div><div id="trash" hidden></div><div id="sort"></div></div>
+    <div id="filter"></div>
+    <div id="list" class="scroller"></div>
+    <div id="labels">
+      <div id="tagGrip" class="grip" title="拖动调整标签区高度，双击复位"></div>
+      <div class="caption"><i data-icon="tag"></i>标签<span class="count" id="tagCount"></span><div class="spacer"></div><div id="newtag"></div></div>
+      <div id="tags" class="scroller"></div>
+    </div>
+    <div id="syncBar">
+      <button id="sync"><i data-icon="sync"></i>同步</button>
+      <button id="syncStatus" title="同步设置"></button>
+    </div>
+  </aside>
+  <main>
+    <div id="tabStrip">
+      <div id="documents" role="tablist" aria-label="已打开的笔记"></div>
+      <button id="tabAdd" title="新建笔记" aria-label="新建笔记"><i data-icon="plus"></i></button>
+    </div>
+    <div id="emptySpace" hidden><i data-icon="notes"></i><span id="emptyMessage"></span><button id="emptyCreate">新建笔记</button><button id="emptyFind">搜索笔记</button><button id="emptyRestore">最近删除</button></div>
+    <div class="toolbar"><div id="format"></div><div id="mode" role="group" aria-label="编辑模式"></div></div>
+    <div id="paper" class="scroller">
+      <article>
+        <div id="heading"><input id="title" aria-label="笔记标题" placeholder="无标题笔记" maxlength="90"><div id="favorite"></div><div id="more"></div></div>
+        <div id="meta"></div>
+        <div id="editor"></div>
+      </article>
+    </div>
+  </main>
+  <aside id="right">
+    <div class="grip" id="rightGrip" title="拖动修改目录宽度，双击复位"></div>
+    <div class="caption"><i data-icon="outline"></i>目录<div class="spacer"></div><div id="fold"></div></div>
+    <div id="outline" class="scroller"></div>
+  </aside>
+</div>
+<footer>
+  <span id="status"></span><b class="sep"></b><span id="words"></span>
+  <div class="spacer"></div><span id="position"></span><b class="sep"></b><span>Markdown</span><span>UTF-8</span><span>LF</span>
+</footer>
+<div class="popup" id="popup" hidden></div>
+<div class="popup" id="formats" aria-label="导出格式" hidden></div>
+<dialog id="dialog"><form method="dialog"><div class="caption"><strong id="dlgTitle"></strong><div class="spacer"></div><button aria-label="关闭" id="closeDialog" type="button"><i data-icon="x"></i></button></div><div id="content"></div></form></dialog>
+<script id="vditorIconScript" src="../../dist/vendor/dist/js/icons/ant.js"></script>
+<script id="vditorMermaidScript" src="../../dist/vendor/dist/js/mermaid/mermaid.min.js"></script>
+<script src="../../dist/vendor/dist/index.min.js"></script>
+<script src="notes.js"></script>
+<script src="library.js"></script>
+<script src="export.js"></script>
+<script src="shortcuts.js"></script>
+<script src="tabs.js"></script>
+<script src="workspace.js"></script>
+</body>
+</html>
