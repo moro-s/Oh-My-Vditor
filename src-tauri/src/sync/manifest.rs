@@ -5,7 +5,7 @@ use super::{
     Result,
 };
 use crate::{images, library::attachments, names, storage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -39,21 +39,29 @@ pub(super) fn digest(hash: Sha256) -> String {
         })
 }
 pub(super) const LIMIT: u64 = 128 * 1024 * 1024;
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(super) struct Entry {
-    pub kind: &'static str,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Kind {
+    Note,
+    Attachment,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Content {
+    pub kind: Kind,
     pub bytes: u64,
     pub sha256: String,
+}
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(super) struct Entry {
+    #[serde(flatten)]
+    pub content: Content,
     pub id: storage::Id,
     pub parent: storage::Id,
 }
-impl Entry {
-    pub fn same(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.bytes == other.bytes && self.sha256 == other.sha256
-    }
-}
 pub(super) type Paths = BTreeSet<String>;
-#[derive(Default, Debug, PartialEq, Serialize)]
+#[derive(Default, Clone, Debug, PartialEq, Serialize)]
 pub(super) struct Manifest {
     pub files: BTreeMap<String, Entry>,
     pub skipped: BTreeMap<String, &'static str>,
@@ -107,7 +115,7 @@ fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths)
         {
             return Err("changed");
         }
-        "attachment"
+        Kind::Attachment
     } else {
         let mut text = String::new();
         file.read_to_string(&mut text).map_err(|_| "utf8")?;
@@ -122,12 +130,14 @@ fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths)
                 }
             }
         }
-        "note"
+        Kind::Note
     };
     Ok(Entry {
-        kind,
-        bytes,
-        sha256: digest(hash),
+        content: Content {
+            kind,
+            bytes,
+            sha256: digest(hash),
+        },
         id,
         parent: parent.clone(),
     })

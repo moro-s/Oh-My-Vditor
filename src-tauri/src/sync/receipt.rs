@@ -1,7 +1,7 @@
-//! Test-only bootstrap receipt. A verified path that disappears is blocked,
-//! never silently re-created. Three-way decisions belong to the next stage.
+//! Private state of one isolated client / endpoint binding. A missing key
+//! carries no history. An explicit Absent is retained across restarts.
 use super::{
-    manifest::{Manifest, Paths},
+    manifest::{Content, Manifest, Paths},
     scope::{Names, Root},
     Result,
 };
@@ -12,12 +12,31 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Checkpoint {
+    Absent,
+    Present(Content),
+}
+impl Checkpoint {
+    pub fn content(&self) -> Option<&Content> {
+        match self {
+            Self::Absent => None,
+            Self::Present(content) => Some(content),
+        }
+    }
+}
+pub(super) type Baseline = BTreeMap<String, Checkpoint>;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
+    schema: u8,
     local: storage::Id,
     remote: storage::Id,
-    files: BTreeMap<String, String>,
+    files: Baseline,
+    // Device identities at the point of agreement. Never compare these
+    // across devices or treat an identity-only change as a new revision.
+    identities: BTreeMap<String, (storage::Id, storage::Id)>,
 }
 pub(super) struct Receipt {
     path: PathBuf,
@@ -26,33 +45,46 @@ pub(super) struct Receipt {
     pub tracked: Paths,
 }
 
+fn read(path: &Path) -> Result<Option<(storage::Id, String)>> {
+    match path.symlink_metadata() {
+        Ok(_) => storage::read(path).map(Some).map_err(|_| "receipt"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("receipt"),
+    }
+}
+
 impl Receipt {
     pub fn load(profile: &Path, endpoint: &str, local: &Root, remote: &Root) -> Result<Self> {
         let path = profile.join(format!("verified-{endpoint}.json"));
-        let original = match path.symlink_metadata() {
-            Ok(_) => Some(storage::read(&path).map_err(|_| "receipt")?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return Err("receipt"),
-        };
+        let original = read(&path)?;
         let record: Record = match &original {
             Some((_, data)) => serde_json::from_str(data).map_err(|_| "receipt")?,
             None => Record {
+                schema: 2,
                 local: local.id.clone(),
                 remote: remote.id.clone(),
-                files: BTreeMap::new(),
+                files: Baseline::new(),
+                identities: BTreeMap::new(),
             },
         };
-        if record.local != local.id || record.remote != remote.id {
+        if record.schema != 2 || record.local != local.id || record.remote != remote.id {
             return Err("receipt");
         }
         let mut names = Names::default();
-        for (path, digest) in &record.files {
+        let mut tracked = Paths::new();
+        for (path, point) in &record.files {
             names.register(path, false)?;
-            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("receipt");
+            if let Some(value) = point.content() {
+                if value.sha256.len() != 64 || !value.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err("receipt");
+                }
+                tracked.insert(path.clone());
             }
         }
-        let tracked = record.files.keys().cloned().collect();
+        if !tracked.iter().eq(record.identities.keys()) {
+            return Err("receipt");
+        }
         Ok(Self {
             path,
             original,
@@ -60,30 +92,48 @@ impl Receipt {
             tracked,
         })
     }
-    pub fn check(&self, data: &Manifest) -> Result<()> {
-        if !self
-            .tracked
-            .iter()
-            .all(|path| data.files.contains_key(path))
-        {
-            return Err("missing-tracked");
+    pub fn base(&self) -> &Baseline {
+        &self.record.files
+    }
+    pub fn current(&self) -> Result<()> {
+        if read(&self.path)? != self.original {
+            return Err("receipt-changed");
         }
         Ok(())
     }
-    pub fn store(&mut self, data: &Manifest) -> Result<()> {
-        self.check(data)?;
-        let files = data
-            .files
-            .iter()
-            .map(|(p, e)| (p.clone(), e.sha256.clone()))
-            .collect();
+    pub fn store(&mut self, local: &Manifest, remote: &Manifest) -> Result<()> {
+        self.current()?;
+        if local.files.len() != remote.files.len() {
+            return Err("verify");
+        }
+        let mut files = Baseline::new();
+        let mut identities = BTreeMap::new();
+        for key in self.base().keys() {
+            files.insert(key.clone(), Checkpoint::Absent);
+        }
+        for (path, entry) in &local.files {
+            let other = remote.files.get(path).ok_or("verify")?;
+            if entry.content != other.content {
+                return Err("verify");
+            }
+            let point = Checkpoint::Present(entry.content.clone());
+            let ids = if self.base().get(path) == Some(&point) {
+                self.record.identities[path].clone()
+            } else {
+                (entry.id.clone(), other.id.clone())
+            };
+            identities.insert(path.clone(), ids);
+            files.insert(path.clone(), point);
+        }
         if self.record.files == files {
             return Ok(());
         }
         let next = Record {
+            schema: 2,
             local: self.record.local.clone(),
             remote: self.record.remote.clone(),
             files,
+            identities,
         };
         let text = serde_json::to_string(&next).map_err(|_| "receipt")?;
         if let Some((id, old)) = &self.original {
@@ -96,7 +146,7 @@ impl Receipt {
             return Err("receipt");
         }
         self.original = Some(saved);
-        self.tracked = next.files.keys().cloned().collect();
+        self.tracked = next.identities.keys().cloned().collect();
         self.record = next;
         Ok(())
     }

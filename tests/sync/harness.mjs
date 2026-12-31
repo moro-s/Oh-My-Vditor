@@ -18,7 +18,7 @@ export function compile(){
     "$d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetTempPath())); $d.DriveType.ToString()+' '+$d.DriveFormat"],{windowsHide:true,encoding:"utf8"});
   assert.equal(drive.trim(),"Fixed NTFS");
   const records=execFileSync("cargo",["test","--release","--locked","--offline","--manifest-path",
-    "src-tauri/Cargo.toml","--no-run","--message-format=json"],{encoding:"utf8",maxBuffer:16*1024*1024})
+    "src-tauri/Cargo.toml","--no-run","--message-format=json-render-diagnostics"],{encoding:"utf8",maxBuffer:16*1024*1024})
     .trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const bins=records.filter(r=>r.profile?.test&&r.executable&&r.target.name==="oh-my-vditor");
   assert.equal(bins.length,1,"expected exactly one native Rust test binary");
@@ -85,9 +85,9 @@ export async function openCase(build,id,fn){
     }
     assert.equal(first.ok,"ready");
     return {
-      call,close,
+      call,close,side:grant.side,
       preview:async (options={},err)=>call({action:"preview",...options},err),
-      fill:(view,err,fault)=>call({action:"fill",token:view.ok.token,fault},err)
+      fill:(view,err,fault,options={})=>call({action:"fill",token:view.ok.token,fault,...options},err)
     };
   }
   const connect=async (side="A",endpoint="R")=>start(await lab.grant(side,endpoint));
@@ -97,7 +97,7 @@ export async function openCase(build,id,fn){
     assert.deepEqual(final.outside,initial.outside);
     assert.deepEqual(final.seed,initial.seed);
     assert.deepEqual(final.R2,initial.R2);
-    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(k=>k==="verified-R.json"||/^[a-f0-9-]+\.(grant|used)$/.test(k)));
+    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(k=>k==="verified-R.json"||/^[a-f0-9-]+\.backup$/.test(k)||/^[a-f0-9-]+\.(grant|used)$/.test(k)));
     console.log(id,"OK");
   }finally{
     for(const child of children)if(child.exitCode===null)child.kill();
@@ -109,7 +109,7 @@ export async function settle({connect,snapshot,dir},a,b,options={}){
   b??=await connect("B");
   for(const client of [a,b,a]){
     const view=await client.preview(options);
-    assert.ok(!Object.values(view.ok.items).includes("different"));
+    assert.ok(!Object.values(view.ok.items).includes("conflict"));
     await client.fill(view);
   }
   const before=await snapshot("settled");
@@ -118,13 +118,18 @@ export async function settle({connect,snapshot,dir},a,b,options={}){
       const view=await client.preview({...options,reverse});
       assert.deepEqual(view.ok.items,{});
       const result=await client.fill(view);
-      for(const key of ["attempts","creates","reads"])assert.equal(result.counts[key],view.counts[key]);
+      for(const key of ["attempts","creates","reads","replacements","removals"])assert.equal(result.counts[key],view.counts[key]);
     }
   }
   const after=await snapshot("empty-twice");
   for(const profile of ["PA","PB"]){
     const receipt=JSON.parse(readFileSync(join(dir(profile),"verified-R.json"),"utf8"));
-    assert.deepEqual(receipt.files,Object.fromEntries(Object.entries(after.R).map(([p,e])=>[p,e.sha256])));
+    assert.equal(receipt.schema,2);
+    const live=Object.entries(receipt.files).filter(([,v])=>v!=="absent");
+    const actual=Object.fromEntries(live.map(([path,v])=>[path,{bytes:v.present.bytes,sha256:v.present.sha256}]));
+    assert.deepEqual(actual,content(after.R));
+    assert.deepEqual(Object.keys(receipt.identities).sort(),Object.keys(after.R).sort());
+    for(const path of Object.keys(after.R))assert.deepEqual(content(after[profile.slice(1)])[path],actual[path]);
   }
   assert.deepEqual(after,before);
   await a.close();

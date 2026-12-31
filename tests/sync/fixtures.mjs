@@ -13,10 +13,10 @@ export const F={
   [N]:Buffer.from(note),[J]:Buffer.from("[去会议](项目%20甲/会议.md#会议)\n"),
   [K]:Buffer.from("- [ ] 核对\n"),[P]:png(1,[255,0,0]),[T]:Buffer.from("普通附件\n"),
 };
-const variants={
+export const variants={
   N甲:Buffer.from(note.replace("原稿","甲稿")),N乙:Buffer.from(note.replace("原稿","乙稿")),
   N合:Buffer.from(note.replace("原稿","合稿")),K甲:Buffer.from("- [x] 核对\n"),
-  U:Buffer.from("周报\n"),blue:png(1,[0,0,255]),green:png(1,[0,255,0]),
+  U:Buffer.from("周报\n"),U乙:Buffer.from("月报\n"),blue:png(1,[0,0,255]),green:png(1,[0,255,0]),
 };
 export const hash=bytes=>createHash("sha256").update(bytes).digest("hex");
 export function expected(){

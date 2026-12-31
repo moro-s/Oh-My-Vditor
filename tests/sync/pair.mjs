@@ -17,7 +17,7 @@ const build=compile();
 const run=(id,test)=>openCase(build,id,test);
 const actions=direction=>Object.fromEntries(Object.keys(F).map(p=>[p,direction]));
 const checkF=s=>{for(const side of ["A","B","R"])assert.deepEqual(content(s[side]),frozen().files);};
-const untouched=res=>{for(const k of ["creates","attempts","reads"])assert.equal(res.counts[k],0);};
+const untouched=res=>{for(const k of ["creates","attempts","reads","replacements","removals"])assert.equal(res.counts[k],0);};
 
 await normal(build.regular);
 await run("SY01.1",async ctx=>{
@@ -110,10 +110,12 @@ await run("SY01.3",async ctx=>{
   const session=await connect();
   const changed=await session.preview();
   assert.ok(changed.ok.local.files[img]);
-  assert.deepEqual(changed.ok.items,{[link]:"different"});
-  await session.fill(changed,"different");
+  assert.deepEqual(changed.ok.items,{[link]:"upload"});
+  await session.fill(changed,"confirm-update");
   renameSync(dir("A/"+T),dir("held-T"));
-  await session.preview({},"missing-tracked");
+  const missing=await session.preview();
+  assert.equal(missing.ok.items[T],"delete_remote");
+  await session.fill(missing,"referenced",undefined,{updates:true,confirm_deletes:[T]});
   renameSync(dir("held-T"),dir("A/"+T));
   writeFileSync(dir("A/"+T),Buffer.alloc(1025,65));
   appendFileSync(dir("A/"+T),Buffer.from([0,1,2]));

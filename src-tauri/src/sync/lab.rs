@@ -1,13 +1,15 @@
-use super::receipt::Receipt;
 use super::{
+    compare::{self, Plan},
     manifest::{Manifest, Paths},
     mock::{self, Counts, Fault, Remote},
+    receipt::Receipt,
     scope::{Names, Root},
     Result,
 };
 use crate::storage;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 use std::{
     collections::BTreeMap,
     io::{BufRead, Read, Write},
@@ -107,6 +109,10 @@ enum Request {
     Fill {
         token: Uuid,
         #[serde(default)]
+        updates: bool,
+        #[serde(default)]
+        confirm_deletes: Paths,
+        #[serde(default)]
         fault: Fault,
     },
     CheckNames {
@@ -118,6 +124,8 @@ struct Frame {
     remote: Manifest,
     approved: Paths,
     version: u64,
+    plan: Plan,
+    issued: Instant,
     token: Uuid,
 }
 struct Session {
@@ -132,6 +140,7 @@ struct Session {
 }
 impl Session {
     fn scan(&mut self, approved: Paths, reverse: bool, fault: Fault) -> Result<Frame> {
+        self.receipt.current()?;
         for path in &approved {
             super::scope::validate(path)?;
         }
@@ -152,10 +161,12 @@ impl Session {
         let remote = self
             .remote
             .list(&approved, &self.receipt.tracked, reverse, fault)?;
-        mock::compatible(&local, &remote)?;
-        self.receipt.check(&local)?;
-        self.receipt.check(&remote)?;
+        mock::compatible(&local, &remote, self.receipt.base())?;
+        let plan = compare::plan(self.receipt.base(), &local, &remote)?;
+        self.remote.accept(&remote);
         Ok(Frame {
+            plan,
+            issued: Instant::now(),
             local,
             remote,
             approved,
@@ -188,92 +199,52 @@ impl Session {
             } => {
                 self.pending = None;
                 let view = self.scan(approve, reverse, fault)?;
-                let mut items = BTreeMap::new();
-                for (path, entry) in &view.local.files {
-                    match view.remote.files.get(path) {
-                        None => {
-                            items.insert(path, "upload");
-                        }
-                        Some(other) if !entry.same(other) => {
-                            items.insert(path, "different");
-                        }
-                        _ => {}
-                    }
-                }
-                for path in view.remote.files.keys() {
-                    if !view.local.files.contains_key(path) {
-                        items.insert(path, "download");
-                    }
-                }
-                let out = json!({"token":view.token,"items":items,"local":view.local,"remote":view.remote,"version":view.version});
+                let out = json!({
+                    "token":view.token, "version":view.version,
+                    "items":view.plan.items(), "plan":view.plan,
+                    "local":view.local, "remote":view.remote, "baseline":self.receipt.base()
+                });
                 self.pending = Some(view);
                 Ok(out)
             }
-            Request::Fill { token, fault } => {
-                let plan = self.pending.take().ok_or("stale")?;
-                if plan.token != token {
+            Request::Fill {
+                token,
+                fault,
+                updates,
+                confirm_deletes,
+            } => {
+                let preview = self.pending.take().ok_or("stale")?;
+                if preview.token != token || preview.issued.elapsed() > Duration::from_secs(300) {
                     return Err("stale");
                 }
-                let mut now = self.scan(plan.approved.clone(), false, Fault::None)?;
-                if now.local != plan.local
-                    || now.remote != plan.remote
-                    || plan.version != now.version
+                let mut now = self.scan(preview.approved.clone(), false, Fault::None)?;
+                if now.local != preview.local
+                    || now.remote != preview.remote
+                    || preview.version != now.version
+                    || preview.plan != now.plan
                 {
                     return Err("stale");
                 }
-                if now
-                    .local
-                    .files
+                mock::Executor {
+                    local: &self.local,
+                    private: &self.private,
+                    endpoint: &mut self.remote,
+                    confirmed: &confirm_deletes,
+                    updates,
+                    fault,
+                }
+                .execute(&preview.plan, &mut now.local, &mut now.remote)?;
+                let verified = self.scan(preview.approved, false, Fault::None)?;
+                if verified
+                    .plan
+                    .steps
                     .iter()
-                    .any(|(p, f)| now.remote.files.get(p).is_some_and(|g| !f.same(g)))
-                {
-                    return Err("different");
-                }
-                for path in now
-                    .local
-                    .files
-                    .keys()
-                    .filter(|p| !plan.remote.files.contains_key(*p))
-                {
-                    self.remote.counts.attempts += 1;
-                    mock::create_missing(
-                        &self.local,
-                        &now.local,
-                        &self.remote.root,
-                        &mut now.remote,
-                        path,
-                        fault,
-                    )?;
-                    self.remote.counts.creates += 1;
-                }
-                for path in now
-                    .remote
-                    .files
-                    .keys()
-                    .filter(|p| !plan.local.files.contains_key(*p))
-                {
-                    self.remote.counts.reads += 1;
-                    mock::create_missing(
-                        &self.remote.root,
-                        &now.remote,
-                        &self.local,
-                        &mut now.local,
-                        path,
-                        fault,
-                    )?;
-                }
-                let verified = self.scan(plan.approved, false, Fault::None)?;
-                if verified.local.files.len() != verified.remote.files.len()
-                    || !verified
-                        .local
-                        .files
-                        .iter()
-                        .all(|(p, f)| verified.remote.files.get(p).is_some_and(|g| f.same(g)))
+                    .any(|s| s.action != compare::Action::Align)
                 {
                     return Err("verify");
                 }
-                self.receipt.store(&verified.local)?;
-                Ok(json!({"verified":self.receipt.tracked}))
+                self.receipt.store(&verified.local, &verified.remote)?;
+                Ok(json!({"verified":self.receipt.base()}))
             }
         }
     }
