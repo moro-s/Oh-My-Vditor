@@ -1,5 +1,5 @@
 // Compare the same WebView2 startup + Markdown import path without timing
-// a human file picker. Disk save latency is measured separately on M1.
+// a human file picker. Disk save latency is measured separately on the candidate.
 import { runDesktop } from "./desktop.mjs";
 import { prepareSession } from "./session.mjs";
 import { join } from "node:path";
@@ -8,8 +8,10 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 
-const candidate=process.env.M0_TEST_EXE, baseline=process.env.M05_BASELINE;
-if(!baseline || !candidate) throw Error("Set M05_BASELINE and M0_TEST_EXE to the two optimized executables");
+const candidate=process.env.M0_TEST_EXE, baseline=process.env.BASELINE_EXE || process.env.M05_BASELINE;
+const names=[process.env.BASELINE_NAME || "M0.5", process.env.CANDIDATE_NAME || "M1"];
+assert.notEqual(...names,"Use distinct benchmark labels");
+if(!baseline || !candidate) throw Error("Set BASELINE_EXE and M0_TEST_EXE to the two optimized executables");
 const sample=(await readFile("samples/demo.md","utf8")).split("|")[0].trim().replaceAll("\r\n","\n");
 function generate(count){
   const sentence=sample.split("\n").at(-1);
@@ -30,9 +32,10 @@ function peak(pid){
   return Math.round(Number(execFileSync("powershell.exe",["-NoProfile","-Command",ps],{windowsHide:true,encoding:"utf8"}).trim())/1024);
 }
 const results=[];
+for(const [i,path] of [baseline,candidate].entries()) console.log(names[i],createHash("sha256").update(await readFile(path)).digest("hex"));
 for(const text of [medium,large]) console.log("fixture",text.length,Buffer.byteLength(text),createHash("sha256").update(text).digest("hex"));
 for(let i=0;i<6;i++){
-  for(const [version,exe] of [["M0.5",baseline],["M1",candidate]]) {
+  for(const [version,exe] of [[names[0],baseline],[names[1],candidate]]) {
     process.env.M0_TEST_EXE=exe;
     await runDesktop(async(page,context,pid,startup)=>{
       const item={version,iteration:i,startup};
@@ -78,7 +81,7 @@ for(let i=0;i<6;i++){
   }});
 }
 for(const metric of ["startup","medium","large","peakMiB","save"]) {
-  for(const version of ["M0.5","M1"]) {
+  for(const version of names) {
     const data=results.filter(r=>r.version===version).map(r=>r[metric]).filter(Number.isFinite).sort((a,b)=>a-b);
     if(data.length) console.log(metric,version,"median",data[2],"max",data[4]);
   }

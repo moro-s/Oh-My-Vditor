@@ -10,17 +10,18 @@ import { tmpdir } from "node:os";
 
 // Run only the prototype with an isolated profile. The proxy blocks external HTTP(S)
 // from the first navigation, without changing the system network configuration.
-export async function runDesktop(test, { replacedImage, afterRestart, prepare, benchmark, blockedImage } = {}) {
+export async function runDesktop(test, { replacedImage, afterRestart, beforeRestart, prepare, benchmark, blockedImage, cwd, privateData=false } = {}) {
   await mkdir(".m0-test", { recursive: true });
   const profile = await mkdtemp(resolve(".m0-test/profile-"));
   const id=randomUUID();
   try {
     if (prepare) await prepare(resolve(tmpdir(),"omv-test-"+id));
-    await runInstance(profile, test, replacedImage,id,benchmark,blockedImage);
+    await runInstance(profile, test, replacedImage,id,benchmark,blockedImage,cwd,privateData);
     if (afterRestart) {
+      if(beforeRestart)await beforeRestart();
       // Give WebView2 time to release the previous process's profile and CDP port.
       await delay(1000);
-      await runInstance(profile, afterRestart, replacedImage,id,false,blockedImage);
+      await runInstance(profile, afterRestart, replacedImage,id,false,blockedImage,cwd,privateData);
     }
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
@@ -28,7 +29,7 @@ export async function runDesktop(test, { replacedImage, afterRestart, prepare, b
   }
 }
 
-async function runInstance(profile, test, replacedImage,id,benchmark,blockedImage) {
+async function runInstance(profile, test, replacedImage,id,benchmark,blockedImage,cwd,privateData) {
   const server = createServer();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -38,7 +39,7 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
   console.log("Testing", executable);
   const started=performance.now();
   const child = spawn(executable, [], {
-    stdio: "inherit", env: { ...process.env, OMV_TEST_PROFILE:id, WEBVIEW2_USER_DATA_FOLDER: profile,
+    cwd, stdio: "inherit", env: { ...process.env, OMV_TEST_PROFILE:id, WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --proxy-server=http://127.0.0.1:9 --disable-background-networking` },
   });
   let browser, page;
@@ -58,7 +59,7 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
     await session.send("Network.enable");
     await session.send("Network.setCacheDisabled", { cacheDisabled: true });
     page.setDefaultTimeout(benchmark ? 60000 : 12000);
-    await page.waitForSelector("#editor .format [data-type=undo]");
+    await page.waitForSelector("#editor .format [data-type=undo], #editor .bookPath, #left [title=重新扫描]");
     const startup=Math.round(performance.now()-started);
     await page.waitForLoadState("networkidle");
     page.on("pageerror", error => errors.push(error.stack || error.message));
@@ -76,18 +77,19 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
       if(blockedImage && r.url()===blockedImage && r.resourceType()==="image") return;
       // Replacing the relative src with a local srcset can cancel the initial
       // request. The preview test checks the replacement's decoded dimensions.
-      if (r.url() === replacedImage && r.resourceType() === "image" &&
+      if ((replacedImage instanceof RegExp ? replacedImage.test(r.url()) : r.url() === replacedImage) && r.resourceType() === "image" &&
           r.failure()?.errorText === "net::ERR_ABORTED") return;
       errors.push(r.url().slice(0, 200));
     });
     if(!benchmark) {
       await page.reload();
-      await page.waitForSelector("#editor .format [data-type=undo]");
+      await page.waitForSelector("#editor .format [data-type=undo], #editor .bookPath, #left [title=重新扫描]");
     }
     await test(page, context, child.pid, startup);
     if(blockedImage && !denied) throw Error("No CSP denial for the remote image");
     if (errors.length) throw Error([...new Set(errors)].join("\n"));
   } catch (error) {
+    if(privateData)throw Error('私有样本验证失败，已禁用正文、文件名和截图输出');
     if (page && !page.isClosed()) {
       console.error(errors.slice(0, 8), await page.locator("body").innerText().then(t => t.slice(0, 320)));
       await page.screenshot({ path: ".m0-test/failure.png" });

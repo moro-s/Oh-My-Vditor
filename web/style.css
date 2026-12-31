@@ -13,11 +13,11 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 button:active{filter:brightness(.95)}
 .lucide{display:block;flex:none;width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .tool{width:30px;height:30px;color:var(--muted)}
-header,footer,.brand,.caption,#panels,#tools,#menus,.toolbar,.format,.heading,.meta,#finder,.entry,#status,.actions{display:flex;align-items:center}
+header,footer,.caption,#panels,#tools,#menus,.toolbar,.format,.heading,.meta,#finder,.entry,#status,.actions{display:flex;align-items:center}
 header,footer,aside,.toolbar{user-select:none}
 header,footer{background:var(--top);padding:0 17px}
 header{border-bottom:1px solid var(--line);gap:12px}
-.brand{object-fit:contain;flex:none}
+header{padding-left:7px}
 #menus{gap:3px}#menus button{padding:5px 11px;font-size:13px;color:var(--text)}
 .spacer{flex:1}
 .sep{display:block;flex:none;height:16px;width:1px;background:var(--line)}
@@ -147,10 +147,10 @@ kbd{font:11px "Segoe UI",sans-serif;border:1px solid color-mix(in srgb,var(--mut
 .format .vditor-hint,.vditor .vditor-hint{background:var(--panel);border:1px solid var(--line);color:var(--fg);box-shadow:0 6px 24px #1115}
 .format .vditor-hint button{color:var(--fg)}
 .format .vditor-hint button:hover{background:var(--hover)}
-.mode{display:flex;align-items:center;flex:none;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
-.mode button{width:31px;height:25px;border-radius:5px;color:var(--muted)}
-.mode button:hover{color:var(--fg)}
-.mode button[aria-pressed=true]{color:var(--accent);background:var(--on)}
+.mode{display:flex;align-items:center;flex:none;gap:3px}
+.mode button{width:30px;height:26px;border-radius:5px;color:var(--muted)}
+.mode button:hover{background:transparent;color:var(--fg)}
+.mode button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
 .mode svg{width:16px;height:16px}
 .paper{flex:1;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 article{max-width:var(--width);width:calc(100% - clamp(54px,7.5vw,126px));margin:0 auto;padding:28px 0 0}
@@ -355,3 +355,55 @@ footer{white-space:nowrap}
 #content .savePrefs select{width:145px;padding:4px 7px}
 #content .savePrefs input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
 @media(max-width:900px){footer #compare~*{display:none}}
+/* Local library and workspace settings */
+#space{min-width:0}
+#space .lucide{flex:none}
+.bookPath{color:var(--muted);font-size:12px}
+.skipped{flex:none;max-height:25%;overflow:auto;font-size:12px;line-height:1.65;color:var(--muted);overflow-wrap:anywhere;margin:0 15px 8px}
+.skipped summary{color:var(--accent);cursor:pointer}
+.bookHit,.workspaceName{display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:5px;padding:9px 10px;width:100%;font-size:13px}
+.bookHit small,.workspaceName small{font-size:12px;color:var(--muted)}
+.workspaceRow,.bookButtons,.restoreBook,.scanProgress{display:flex;align-items:center;gap:8px}
+.workspaceName{min-width:0;overflow-wrap:anywhere}
+.workspaceRow>.tool{flex:none}
+.bookButtons{flex-wrap:wrap}
+.bookButtons button,.scanProgress button{background:var(--soft);padding:7px 12px;gap:6px}
+.bookButtons .primary{background:var(--accent);color:var(--top)}
+.bookManager{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
+.bookManager p{margin:0}
+.bookManager .hint,.restoreBook{font-size:13px;line-height:1.65}
+.scanProgress{position:fixed;z-index:60;top:62px;left:50%;transform:translateX(-50%);background:var(--back);border:1px solid var(--line);box-shadow:0 6px 24px #0004;border-radius:8px;padding:10px 14px}
+#formats .extension:empty{display:none}
+#formats button>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45vw}
+
+#change{width:min(460px,92vw);overflow-wrap:anywhere}
+#change .field input,#change .field select{background:var(--block);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:9px;width:100%;min-width:0}
+#change .field{grid-template-columns:minmax(0,1fr)}
+#change .hint{font-size:13px;color:var(--muted)}
+#change .remove{background:#c43c4e;color:white}
+#change .binRow{display:flex;align-items:center;gap:10px;padding:10px;width:100%}
+.binRow span{flex:1;text-align:left;overflow-wrap:anywhere;min-width:0}
+.bookPath{max-width:50%}
+
+#change .linkReview{max-height:34vh;font-size:13px}
+#change .linkReview code{color:var(--accent);white-space:pre-wrap}
+.noteLinks,.imports{font-size:13px;color:var(--muted);margin:8px 0;overflow-wrap:anywhere;max-height:150px;overflow:auto}
+.noteLinks summary{cursor:pointer}
+.noteLinks button,.imports button{color:var(--accent);padding:3px 6px}
+.noteLinks button{display:block;word-break:break-all;text-align:left}
+.imports{padding:8px;background:var(--block);border-radius:6px}
+.imports>button{float:right}
+
+.labelRow,.bookFilters,.cacheInfo,.labelChoices label,#organize .rowActions{display:flex;align-items:center;gap:5px}
+.labelRow .entry{min-width:0;flex:1}
+.bookFilters,.cacheInfo{flex-wrap:wrap;margin:0 12px 7px;font-size:12px;color:var(--muted)}
+.bookFilters button,.cacheInfo button{color:var(--accent);padding:4px 6px;max-width:100%;background:var(--on)}
+.bookFilters svg{width:13px;height:13px}
+.cacheInfo progress{width:36%;accent-color:var(--accent)}
+.labelChoices{max-height:40vh}
+.labelChoices label{padding:8px;gap:8px;overflow-wrap:anywhere}
+#organize .rowActions button{padding:8px 12px}
+#organize table{font-size:13px;text-align:center;width:100%}
+#organize .reportItem{display:grid;justify-items:start;text-align:left;width:100%;gap:4px;padding:8px}
+.reportItem span{max-width:100%}
+#left .caption .tool.on{color:var(--accent)}

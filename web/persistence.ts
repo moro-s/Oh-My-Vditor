@@ -15,6 +15,7 @@ export type Catalog = {
 export const desktop = (window as Window & { __TAURI__?: {
   core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
   window: { getCurrentWindow(): {
+    setTheme(theme: "light" | "dark"): Promise<void>;
     onCloseRequested(handler: (e: { preventDefault(): void }) => void): Promise<() => void>;
     destroy(): Promise<void>;
   }};
@@ -22,6 +23,10 @@ export const desktop = (window as Window & { __TAURI__?: {
 export function invoke<T>(command: string,args?:Record<string,unknown>) {
   if (!desktop) return Promise.reject(new Error("请在桌面程序中操作"));
   return desktop.core.invoke<T>(command,args);
+}
+
+export function scoped<T>(epoch:string|undefined,action:string,args:Record<string,unknown>={}){
+  return epoch ? invoke<T>("library_io",{epoch,request:{action,...args}}) : invoke<T>(action,args);
 }
 
 export function replaceBuffer(n: Note, text: string, review=false) {
@@ -42,10 +47,10 @@ export function status(n: Note) {
   return "未保存";
 }
 
-export function persistence(n:Note, delay:()=>number, composing:()=>boolean, notify:(s:string)=>void) {
+export function persistence(n:Note, delay:()=>number, composing:()=>boolean, notify:(s:string)=>void, saved?:()=>void) {
   async function discard() {
     if (n.checkpoint !== undefined) {
-      await invoke("discard_draft",{key:n.draftKey});
+      await scoped(n.scope,"discard_draft",{key:n.draftKey});
       n.checkpoint=undefined;
       n.stamp=0;
     }
@@ -54,8 +59,11 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
     if (n.saved === n.draft.text && !n.recovered) return discard();
     const {text,review}=n.draft;
     if (n.checkpoint===text) return;
-    n.stamp=await invoke<number>("checkpoint",{key:n.draftKey,document:n.key,name:n.name,text,base:n.saved,review});
+    n.stamp=await scoped<number>(n.scope,"checkpoint",{key:n.draftKey,document:n.key,name:n.name,text,base:n.saved,review});
     n.checkpoint=text;
+    // For unbound notes the only background write is the recovery draft.
+    // Never clear a bound document’s disk failure on a draft acknowledgement.
+    if(!n.handle && !n.conflict) n.failure="";
   }
   async function perform(kind:Operation) {
     if (kind==="discard") {
@@ -76,7 +84,7 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
     }
     const {text,review}=n.draft;
     if (kind==="saveAs" || kind==="export" || (kind==="save" && !n.handle)) {
-      const bind=kind!=="export";
+      const bind=kind!=="export" && !n.node;
       if (review && !confirm("部分格式可能重排，请先核对源码。仍要写入新文件吗？")) {
         await checkpoint();
         return false;
@@ -96,7 +104,9 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
         if(latest.text!==text) await checkpoint();
         if (previous) await invoke("release_document",{handle:previous});
         notify("已另存为 "+n.name+"，请核对相对图片路径");
-      } else notify("已导出 "+file.name);
+      } else {
+        notify("已导出 "+file.name+(n.node?" · 当前笔记仍绑定原路径":""));
+      }
       return true;
     }
     if (text===n.saved && !n.recovered) {
@@ -123,9 +133,11 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
     try {
       // Keep a durable copy even on an immediate save before the idle timer.
       await checkpoint();
-      await invoke("save_document",{handle,text});
+      await scoped(n.scope,"save_document",n.node?{handle,text,node:n.node}:{handle,text});
       if (n.handle!==handle) return false;
       n.saved=n.text=text;
+      if(n.draft.text===text) n.copied=undefined;
+      if(n.node) saved?.();
       n.failure="";
       n.recovered=false;
       if (n.revision===revision || n.draft.text===text) await discard();
@@ -136,7 +148,7 @@ export function persistence(n:Note, delay:()=>number, composing:()=>boolean, not
   const channel=saveChannel(async kind=>{
     try {return await perform(kind);}
     catch(e) {
-      n.failure=String(e);
+      n.failure=(n.copied?"附件已复制，正文未保存 · "+n.copied+" · ":"")+String(e);
       notify(n.name+" · "+n.failure);
       return false;
     }

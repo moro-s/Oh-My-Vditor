@@ -232,3 +232,34 @@ test("S04/S05: native picker substitute on disk preserves links, originals and e
   }
   assert.equal(picks.length,10);
 });
+
+test("M2.2: workspace copies keep the original handle, draft and scoped save target",async t=>{
+  const calls=[];
+  let cancel=true;
+  globalThis.window={__TAURI__:{core:{async invoke(cmd,args){
+    calls.push([cmd,args]);
+    if(cmd==="save_copy")return cancel ? null : {name:"副本.md",text:args.text};
+    assert.equal(cmd,"library_io");
+    if(args.request.action==="checkpoint")return 123;
+  }}}};
+  const {persistence,status}=await import("../web/persistence.ts?workspace");
+  const n={node:"node",scope:"epoch",key:"doc",handle:"handle",name:"报告.md",draftKey:"draft",
+    saved:"原稿",draft:{text:"新稿"},ready:true,revision:1};
+  const channel=persistence(n,()=>0,()=>false,()=>{});
+  t.after(()=>{channel.cancel();delete globalThis.window;});
+  await channel.flush("checkpoint");
+  assert.equal(await channel.flush("saveAs"),false);
+  cancel=false;
+  for(const op of ["saveAs","export"]){
+    assert.equal(await channel.flush(op),true);
+    assert.deepEqual(calls.at(-1),["save_copy",{text:"新稿",bind:false}]);
+    assert.equal(n.saved,"原稿");
+    assert.equal(n.checkpoint,"新稿");
+    assert.match(status(n),/未保存/);
+  }
+  assert.equal(await channel.flush("save"),true);
+  assert.deepEqual(calls.at(-2),["library_io",{epoch:"epoch",
+    request:{action:"save_document",node:"node",handle:"handle",text:"新稿"}}]);
+  assert.equal(n.checkpoint,undefined);
+  assert.equal(n.saved,"新稿");
+});

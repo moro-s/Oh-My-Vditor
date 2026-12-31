@@ -44,7 +44,13 @@ function value(editor: Editor) {
 }
 
 export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
-  images: Record<string, string>, initial: Snapshot, mode: Mode, update: (s: Snapshot) => void) {
+  images: Record<string, string>, initial: Snapshot, mode: Mode, update: (s: Snapshot) => void, readOnly=false) {
+  function protect() {
+    if(!readOnly) return;
+    root.querySelectorAll<HTMLElement>('[contenteditable="true"]').forEach(el=>el.contentEditable="false");
+    root.querySelectorAll("textarea").forEach(el=>el.readOnly=true);
+    root.querySelectorAll("input").forEach(el=>el.disabled=true);
+  }
   const original = unpack(text);
   let { source, review } = initial;
   let baseline: string | undefined;
@@ -55,6 +61,7 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
 
   function refresh() {
     if (disposed || composing || baseline === undefined) return;
+    if(readOnly) {update(initial);return;}
     const next = project(source, baseline, value(editor));
     const ambiguous = mixed(original) && original.source.split("\n").length !== next.source.split("\n").length;
     update({ source: next.source, review: review || next.review || ambiguous, text: encode(original, next.source) });
@@ -76,7 +83,20 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
       for (const item of Array.from(bar.children)) {
         if (!item.querySelector("[data-type=edit-mode]")) tools.append(item);
       }
-      installSourceHistory(editor,tools,refresh);
+      if(!readOnly) {
+        installSourceHistory(editor,tools,refresh);
+        // Vditor 4.0.1 stores rich-mode DOM in history. Blob URLs belong
+        // only to the live preview and can be revoked before a redo.
+        const undo=editor.vditor.undo;
+        const snapshot=undo && Reflect.get(undo,"addCaret");
+        if(undo && typeof snapshot==="function"){
+          Reflect.set(undo,"addCaret",(...args:unknown[])=>{
+            const html:string=snapshot.apply(undo,args);
+            return editor.getCurrentMode()==="sv"?html:html.replace(/ srcset="blob:[^"]*"/g,"");
+          });
+        }
+      }
+      protect();
       editor.clearStack();
       cancelPendingHistory(editor);
       baseline = value(editor);
@@ -85,6 +105,16 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
   });
   const events = new AbortController();
   const { signal } = events;
+  if(readOnly){
+    for(const event of ["beforeinput","cut","paste","drop","dragover"]) root.addEventListener(event,e=>{
+      e.preventDefault();e.stopImmediatePropagation();
+    },{capture:true,signal});
+    root.addEventListener("keydown",e=>{
+      if(e.ctrlKey && ["a","c"].includes(e.key.toLowerCase())) return;
+      if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","PageDown","PageUp","Home","End","Tab"].includes(e.key)) return;
+      e.preventDefault();e.stopImmediatePropagation();
+    },{capture:true,signal});
+  }
   tools.addEventListener("click", event => {
     if (!(event.target instanceof Element) || !event.target.closest("[data-type=undo],[data-type=redo]")) return;
     const mode = editor.getCurrentMode();
@@ -113,6 +143,31 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
     get ready() { return !composing && baseline !== undefined; },
     get composing() { return composing; },
     raw: () => editor.getValue(),
+    insertAttachment(markdown:string) {
+      if(disposed || !this.ready) return false;
+      const v=editor.vditor;
+      // Compare this insertion with the immediately preceding text. A
+      // previous edit outside the table must not prevent a one-cell patch.
+      const before=value(editor);
+      const current=project(source,baseline!,before);
+      source=current.source;
+      review ||= current.review;
+      baseline=before;
+      cancelPendingHistory(editor);
+      v.undo?.addToUndoStack(v);
+      if(editor.getCurrentMode()==="sv"){
+        const input=v.sv!.element;
+        input.setRangeText(markdown,input.selectionStart,input.selectionEnd,"end");
+        input.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:markdown}));
+      }else {
+        editor.insertMD(markdown);
+        // Do not record a second undo step when preview URLs arrive.
+        cancelPendingHistory(editor);
+      }
+      refresh();
+      v.undo?.addToUndoStack(v);
+      return true;
+    },
     restore() {
       if (editor.getCurrentMode() === "sv") {
         root.querySelector<HTMLTextAreaElement>(".vditor-sv")?.focus({ preventScroll: true });
@@ -124,13 +179,14 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
     },
     switchMode(next: Mode) {
       if (!this.ready || next === editor.getCurrentMode()) return;
-      const current = project(source, baseline!, value(editor));
+      const current = readOnly ? initial : project(source, baseline!, value(editor));
       source = current.source;
       review ||= current.review;
       baseline = undefined;
       range = undefined;
       root.querySelector<HTMLButtonElement>('.vditor-toolbar button[data-mode="' + next + '"]')!.click();
       editor.setValue(source, true);
+      protect();
       cancelPendingHistory(editor);
       baseline = value(editor);
       refresh();

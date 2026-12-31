@@ -8,7 +8,7 @@ static IMAGE: LazyLock<Regex> = LazyLock::new(|| {
 });
 const MIB: usize = 1024 * 1024;
 
-fn mime(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn mime(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [137, 80, 78, 71, 13, 10, 26, 10, ..] => Some("image/png"),
         [255, 216, 255, ..] => Some("image/jpeg"),

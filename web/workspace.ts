@@ -1,11 +1,17 @@
 import { markRaw, computed, reactive, ref, watch } from "vue";
 import { defineStore } from "pinia";
-import { desktop, invoke, persistence, type Catalog } from "./persistence";
+import { desktop, invoke, scoped, persistence, type Catalog } from "./persistence";
 export { desktop };
 import { unpack } from "./markdown.js";
 import type { Mode, Snapshot, mountEditor } from "./editor";
 
 export interface FileData {
+  node?: string;
+  scope?: string;
+  copied?:string;
+  importing?:boolean;
+  locate?: {offset:number; length:number};
+  relative?: string;
   key?: string;
   handle?: string;
   name: string;
@@ -47,7 +53,7 @@ export interface Session {
 
 
 export const defaults = { l: 286, r: 228, h: 232, font: 16, width: 900,
-  light: false, left: true, right: true, swapped: false };
+  compact: false, wrapTabs: false, light: false, left: true, right: true, swapped: false };
 export const ranges = [
   ["font", "正文字号", 13, 23], ["width", "正文最大宽度", 600, 1200],
   ["l", "笔记列表宽度", 224, 420], ["r", "目录宽度", 180, 360], ["h", "标签区域高度", 80, 400],
@@ -77,10 +83,11 @@ export const useWorkspace = defineStore("workspace", () => {
   const prefs = reactive({ ...defaults });
   const keys = reactive({ ...defaultKeys });
   const notice = ref("");
-  const options = reactive({ auto:true, delay:2, restore:true, mode:"ir" as Mode });
+  const options = reactive({ restoreWorkspace:false, auto:true, delay:2, restore:true, mode:"ir" as Mode });
   const prefKey = "workspace.preferences.v1";
   try {
     const data = JSON.parse(localStorage.getItem(prefKey) || "{}");
+    if (typeof data.options?.restoreWorkspace==="boolean") options.restoreWorkspace=data.options.restoreWorkspace;
     if (typeof data.options?.auto==="boolean") options.auto=data.options.auto;
     if (typeof data.options?.restore==="boolean") options.restore=data.options.restore;
     if ([1,2,5,10,30].includes(data.options?.delay)) options.delay=data.options.delay;
@@ -88,7 +95,7 @@ export const useWorkspace = defineStore("workspace", () => {
     for (const [id, , min, max] of ranges) {
       if (Number.isInteger(data.prefs?.[id])) prefs[id] = Math.min(max, Math.max(min, data.prefs[id]));
     }
-    for (const id of ["light", "left", "right", "swapped"] as const) {
+    for (const id of ["compact", "wrapTabs", "light", "left", "right", "swapped"] as const) {
       if (typeof data.prefs?.[id] === "boolean") prefs[id] = data.prefs[id];
     }
     for (const id of actions) if (typeof data.keys?.[id] === "string") keys[id] = data.keys[id];
@@ -103,6 +110,9 @@ export const useWorkspace = defineStore("workspace", () => {
   const query = ref("");
   const tag = ref("");
   const notes = ref<Note[]>([]);
+  const book = ref("");
+  const savedRevision=ref(0);
+  let nextId = 0;
   const live = computed(() => notes.value.filter(n => !n.deleted));
   const tabs = ref<number[]>([]);
   const opened = computed(() => tabs.value.map(id => notes.value.find(n => n.id === id)!)
@@ -134,8 +144,8 @@ export const useWorkspace = defineStore("workspace", () => {
     for (const n of notes.value) if (dirty(n)) channel(n).changed();
   });
   function select(n: Note) {
-    if (busy.value || session()?.editor.composing || n.deleted) return;
-    if (current.value!==n.id) leave();
+    if ((busy.value && !n.node) || session()?.editor.composing || n.deleted) return;
+    if (current.value!==n.id) {leave(); headings.value=[];position.value=progress.value=0;}
     n.retained=false;
     if (!tabs.value.includes(n.id)) tabs.value.push(n.id);
     current.value = n.id;
@@ -150,24 +160,81 @@ export const useWorkspace = defineStore("workspace", () => {
       return existing;
     }
     const { text } = file;
-    const id = notes.value.length + 1;
+    const id = ++nextId;
     notes.value.push({ ...file, id, folder, key:file.key || crypto.randomUUID(), draftKey:crypto.randomUUID(), conflict:false, revision:0, epoch:0,
       writing:false, recovered:false, failure:"", stamp:0, scroll:initial?.scroll??0, sourceScroll:initial?.source_scroll??0,
       tags: [], star: false, pinned: initial?.pinned??false, deleted: false,
       saved: text, draft: { source: unpack(text).source, text, review: false }, ready: false,
       mode: initial?.mode??options.mode, opened: new Date().toLocaleString("sv-SE").slice(0, 16) });
-    query.value = tag.value = "";
+    if (!file.node) query.value = tag.value = "";
     const n=notes.value.at(-1)!;
     channels.set(id,persistence(n,()=>options.auto ? options.delay*1000 : 0,
-      ()=>!!session(n)?.editor.composing, msg=>notice.value=msg));
+      ()=>!!session(n)?.editor.composing, msg=>notice.value=msg,()=>savedRevision.value++));
     select(n);
     return n;
   }
   const closing=ref<Note[]>([]);
   const quitting=ref(false);
   const closeError=ref("");
+  // Park single-file buffers while library channels use their own epoch.
+  let parked: {catalog?:Catalog;notes:Note[]; tabs:number[]; current:number; query:string; tag:string}|undefined;
+  function enterBook(epoch:string) {
+    if(book.value) releaseBook();
+    parked ??= {catalog:library.value,notes:notes.value,tabs:tabs.value,current:current.value,query:query.value,tag:tag.value};
+    library.value=undefined;
+    book.value=epoch;
+    notes.value=[]; tabs.value=[]; current.value=0;
+    query.value=tag.value="";
+    headings.value=[]; position.value=progress.value=0;
+  }
+  function releaseBook(){
+    for(const n of notes.value){channel(n)?.cancel();channels.delete(n.id);}
+    recentNodes.value={};
+  }
+  function resumeSession(){
+    if(!parked) return;
+    releaseBook();
+    library.value=parked.catalog;
+    book.value="";
+    notes.value=parked.notes; tabs.value=parked.tabs; current.value=parked.current;
+    query.value=parked.query; tag.value=parked.tag;
+    headings.value=[]; position.value=progress.value=0;
+    parked=undefined;
+  }
+  const switching=ref(false);
+  let decision: ((ok:boolean)=>void)|undefined;
+  async function prepareSwitch(){
+    if(busy.value || session()?.editor.composing) return false;
+    busy.value=true;
+    closeError.value="";
+    for(const item of notes.value) session(item)?.editor.refresh();
+    await Promise.all(notes.value.map(item=>channel(item).flush()));
+    const pending=notes.value.filter(n=>!(n.retained && n.checkpoint===n.draft.text && !n.failure)
+      && (dirty(n)||n.failure||n.recovered));
+    if(!pending.length) return true;
+    switching.value=true;
+    quitting.value=false;
+    closing.value=pending;
+    return new Promise<boolean>(resolve=>{decision=resolve;});
+  }
+  function endSwitch(ok:boolean){
+    closing.value=[];
+    switching.value=false;
+    busy.value=ok;
+    decision?.(ok);
+    decision=undefined;
+  }
+  async function rememberBook() {
+    await invoke("remember_library",{epoch:book.value,tabs:opened.value.map(n=>({
+      id:n.node,mode:n.mode,scroll:n.scroll,source_scroll:n.sourceScroll,pinned:n.pinned,active:n.id===current.value,
+    }))});
+  }
   async function remember() {
     if (!desktop) return;
+    if(book.value){
+      try {await rememberBook();} catch(e){notice.value="工作区标签页记录失败 · "+String(e);}
+      return;
+    }
     const tabs=options.restore ? opened.value.filter(n=>n.handle).map(n=>({
       key:n.key,mode:n.mode,scroll:n.scroll,source_scroll:n.sourceScroll,pinned:n.pinned,active:n.id===current.value,
     })) : [];
@@ -175,6 +242,7 @@ export const useWorkspace = defineStore("workspace", () => {
     catch(e){notice.value="标签页记录失败 · "+String(e);}
   }
   async function finishClose() {
+    if(switching.value) return endSwitch(true);
     if (quitting.value && desktop) {
       await remember();
       await desktop.window.getCurrentWindow().destroy();
@@ -186,6 +254,7 @@ export const useWorkspace = defineStore("workspace", () => {
     }
   }
   function cancelClose() {
+    if(switching.value) return endSwitch(false);
     closing.value=[];
     quitting.value=busy.value=false;
   }
@@ -205,12 +274,26 @@ export const useWorkspace = defineStore("workspace", () => {
     } else closing.value=pending;
   }
   const library=ref<Catalog>();
+  const recentNodes=ref<Record<string,string>>({});
+  const paths=ref<Record<string,string>>({});
+  async function recent(key:string){
+    if(!book.value)return invoke<FileData>("recent_document",{key});
+    const scope=book.value,node=recentNodes.value[key];
+    if(!node)throw Error("原文件已变化，不能绑定旧草稿");
+    const file=await invoke<FileData>("open_node",{epoch:scope,id:node});
+    if(scope!==book.value || file.key!==key)throw Error("文件已改变，请重新打开");
+    return {...file,scope,node,relative:paths.value[node]};
+  }
   async function catalog() {
-    library.value=await invoke<Catalog>("recovery");
+    if(book.value){
+      const data=await scoped<{catalog:Catalog;ids:Record<string,string>}>(book.value,"recovery");
+      recentNodes.value=data.ids;
+      library.value=data.catalog;
+    }else library.value=await invoke<Catalog>("recovery");
     return library.value;
   }
   async function reopen(key:string, initial?:Catalog["tabs"][number]) {
-    try {return add(await invoke<FileData>("recent_document",{key}),folders.value[0],initial);}
+    try {return add(await recent(key),folders.value[0],initial);}
     catch(e){notice.value=String(e);return undefined;}
   }
   async function start() {
@@ -242,7 +325,7 @@ export const useWorkspace = defineStore("workspace", () => {
     editor.switchMode(next);
     n.mode = next;
   }
-  return { options, channel, update, leave, closing, quitting, closeError, finishClose, cancelClose, library, catalog,
+  return { book, savedRevision, recent, paths, switching, enterBook, resumeSession, prepareSwitch, rememberBook, options, channel, update, leave, closing, quitting, closeError, finishClose, cancelClose, library, catalog,
     reopen, start, remember, prefs, keys, focus, folders, collapsed, query, tag, notes, live, tabs, opened, current, active,
     sessions, session, headings, position, progress, notice, busy, select, add, close, detach, mode };
 });

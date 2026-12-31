@@ -1,12 +1,18 @@
 <script setup lang="ts">
+import BookManager from "./BookManager.vue";
 import { ref, onMounted } from "vue";
 import { SlidersHorizontal, Library, RefreshCw, Keyboard, Save, X } from "@lucide/vue";
 import { actions, defaults, defaultKeys, keyName, ranges, shortcuts, useWorkspace, type Action } from "./workspace";
 
 const props = defineProps<{ page: string }>();
 defineEmits<{ close: [] }>();
+const appearance = [
+  {key:"compact",label:"界面风格",choices:["现代","紧凑"]},
+  {key:"light",label:"界面主题",choices:["深色","浅色"]},
+  {key:"wrapTabs",label:"标签页布局",choices:["单行","多行"]}
+] as const;
 const pages = { 外观与编辑: SlidersHorizontal, 保存与恢复: Save, 工作区: Library, 同步: RefreshCw, 快捷键: Keyboard };
-const page = ref(props.page);
+const page = ref(props.page==="新建工作区"?"工作区":props.page);
 const dialog = ref<HTMLDialogElement>();
 const recording = ref<Action>();
 const hint = ref("");
@@ -46,6 +52,13 @@ function record(e: KeyboardEvent) {
       <div id="settingsPane"><h2 id="settingsTitle">{{ page }}</h2>
         <div id="options">
           <div v-if="page === '外观与编辑'" id="ranges">
+            <div v-for="option in appearance" :key="option.key" class="appearance">
+              {{option.label}}
+              <div role="group" :aria-label="option.label">
+                <button v-for="(item,i) in option.choices" :key="item" :aria-pressed="w.prefs[option.key]===!!i"
+                  @click="w.prefs[option.key]=!!i">{{item}}</button>
+              </div>
+            </div>
             <label v-for="[id, label, min, max] in ranges" :key="id">{{ label }}
               <input type="range" :min="min" :max="max" v-model.number="w.prefs[id]"><span>{{ w.prefs[id] }} px</span>
             </label>
@@ -74,9 +87,7 @@ function record(e: KeyboardEvent) {
             <span id="keyHint" role="status" :class="{warning: hint}">{{ hint || '点击按键录制，Esc 取消，退格键清除。' }}</span>
           </template>
           <template v-else-if="page === '工作区'">
-            <p class="context">当前会话 · {{ w.live.length }} 篇笔记</p>
-            <p>用“文件 → 打开文件”添加 Markdown。文件夹、标签和收藏仅在本次会话有效。新笔记首次保存时选择位置。</p>
-            <p class="hint">本地笔记库和目录选择计划在 M2 开放。</p>
+            <BookManager :create="props.page==='新建工作区'" @dismiss="dialog?.close()"/>
           </template>
           <template v-else><p class="context">仅本地</p><p>同步尚未启用。WebDAV 和 Git 将在同步与冲突处理完成后开放。</p></template>
           <div class="actions">

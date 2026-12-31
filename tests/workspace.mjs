@@ -10,6 +10,8 @@ async function checkSidebar(page) {
       if (width) await session.send("Emulation.setDeviceMetricsOverride", {
         width, height: 820, deviceScaleFactor: 1, mobile: false,
       });
+      assert.equal(await page.locator("header img.brand").count(),0);
+      assert.equal(await page.locator("#menus button").first().innerText(),"文件");
       const [viewport, preferred, actual] = await page.evaluate(() => [
         innerWidth, parseFloat(document.body.style.getPropertyValue("--l")),
         document.querySelector("#left").getBoundingClientRect().width,

@@ -1,31 +1,70 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch, watchEffect } from "vue";
-import { ChevronDown, ChevronRight, ChevronsDownUp, CircleCheck, Columns3, FileText, List, Maximize,
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch, watchEffect } from "vue";
+import { ChevronLeft, ChevronDown, ChevronRight, ChevronsDownUp, CircleCheck, Columns3, FileText, List, Maximize,
   Minimize, Moon, Pin, Plus, Settings, Sun, X } from "@lucide/vue";
+import Menu from "./Menu.vue";
 import { status } from "./persistence";
+import BookOperations from "./BookOperations.vue";
 import Files from "./Files.vue";
 import Actions from "./Actions.vue";
 import Library from "./Library.vue";
 import EditorPane from "./EditorPane.vue";
 import { actions, defaults, desktop, dirty, keyName, ranges, useWorkspace } from "./workspace";
-import icon from "../src-tauri/icons/icon.png";
 
+import { useBooks } from "./books";
 const w = useWorkspace();
+const books=useBooks();
 const files=ref<InstanceType<typeof Files>>();
 const controls = ref<InstanceType<typeof Actions>>();
+watch(()=>books.recovery,()=>nextTick(()=>files.value?.show("恢复草稿")));
 const folded = reactive(new Set<number>());
 const p = w.prefs;
+if (desktop) {
+  const win = desktop.window.getCurrentWindow();
+  watch(() => p.light, light => {
+    win.setTheme(light ? "light" : "dark").catch(() => {
+      w.notice = "系统标题栏未能切换主题，请重试";
+    });
+  }, { immediate: true });
+}
 watchEffect(() => {
   for (const [id] of ranges) document.body.style.setProperty("--" + id, p[id] + "px");
   document.body.classList.toggle("light", p.light);
+  document.body.classList.toggle("denseUI", p.compact);
   document.body.classList.toggle("noleft", !p.left || w.focus);
   document.body.classList.toggle("noright", !p.right || w.focus);
   document.body.classList.toggle("swapped", p.swapped);
 });
 watch(() => w.current, () => folded.clear());
-watch(() => [w.current, ...w.opened.map(n => n.id)], () => {
-  nextTick(() => document.querySelector(".docTab.current")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
-});
+const documents=ref<HTMLElement>(), tabMenu=ref<InstanceType<typeof Menu>>();
+const overflow=ref(false), previous=ref(false), more=ref(false);
+function measure(){
+  const el=documents.value;
+  if(!el)return;
+  const rest=el.scrollWidth-el.clientWidth;
+  overflow.value=!p.wrapTabs && rest>(overflow.value?49:1);
+  previous.value=el.scrollLeft>1;
+  more.value=el.scrollLeft+1<rest;
+}
+function reveal(){
+  measure();
+  nextTick(()=>documents.value?.querySelector(".docTab.current")?.scrollIntoView({block:"nearest",inline:"nearest"}));
+}
+const resize=new ResizeObserver(reveal);
+onMounted(()=>resize.observe(documents.value!));
+onBeforeUnmount(()=>resize.disconnect());
+watch(()=>[w.current,p.wrapTabs,p.compact,...w.opened.flatMap(n=>[n.id,n.name,n.relative,n.pinned,dirty(n)])],reveal,{flush:"post"});
+function scrollByTab(direction:number){
+  const el=documents.value!;
+  el.scrollBy({left:direction*el.clientWidth*.8,behavior:"smooth"});
+}
+function wheel(e:WheelEvent){
+  if(!p.wrapTabs){e.preventDefault();documents.value!.scrollLeft+=e.deltaY || e.deltaX;}
+}
+function showTabs(e:MouseEvent){
+  tabMenu.value?.show(e,w.opened.map(n=>({label:n.relative||n.name,icon:n.pinned?Pin:FileText,
+    key:n.id===w.current?"✓":dirty(n)?"●":"",run:()=>{w.select(n);reveal();}})));
+}
 const rows = computed(() => {
   const result = [];
   const base = Math.min(...w.headings.map(h => h.level));
@@ -76,6 +115,9 @@ function keydown(e: KeyboardEvent) {
 }
 onMounted(async () => {
   document.addEventListener("keydown", keydown, true);
+  for(const event of ["dragover","drop"] as const)window.addEventListener(event,e=>{
+    if(e.dataTransfer?.types.includes("Files")) e.preventDefault();
+  });
   if (desktop) {
     const win = desktop.window.getCurrentWindow();
     await win.onCloseRequested(e => {
@@ -87,17 +129,17 @@ onMounted(async () => {
   await w.start();
   if(!w.active) w.add({ name: "会议记录.md", text: await fetch("./demo.md").then(r => r.text()), images: {} });
   if(w.library?.drafts.length || w.library?.warnings.length) files.value?.show("恢复草稿");
+  await books.start();
   let timer:number;
   watch(()=>[w.current,w.options.restore,...w.opened.map(n=>[n.key,n.pinned,n.mode,n.scroll,n.sourceScroll])],()=>{
     clearTimeout(timer);
-    timer=window.setTimeout(()=>w.remember(),500);
+    timer=window.setTimeout(()=>{if(!w.busy) void w.remember();},500);
   });
 });
 </script>
 
 <template>
   <header :inert="w.busy">
-    <img class="brand" :src="icon" width="34" height="34" alt="Oh-My-Vditor">
     <nav id="menus"><button v-for="name in ['文件','编辑','视图','笔记','帮助']" :key="name"
       @click="controls?.show($event,name)">{{ name }}</button></nav>
     <span class="spacer"></span>
@@ -113,22 +155,27 @@ onMounted(async () => {
     <Library @menu="(e,type,target) => controls?.show(e,type,target)" @create="group => controls?.create(group)" @drag="drag" @settings="page => controls?.preferences(page)"
       @tags="controls?.edit('编辑标签', w.active)"/>
     <main>
-      <div id="tabStrip">
-        <div id="documents" @wheel.prevent="($event.currentTarget as HTMLElement).scrollLeft += $event.deltaY || $event.deltaX">
+      <div id="tabStrip" :class="{wrapTabs:p.wrapTabs}">
+        <Menu ref="tabMenu"/>
+        <button v-if="overflow" class="tabArrow" title="向前滚动" :disabled="!previous" @click="scrollByTab(-1)"><ChevronLeft/></button>
+        <div id="documents" ref="documents" @wheel="wheel" @scroll="measure">
           <div v-for="n in w.opened" :key="n.id" class="docTab" :class="{current:n.id === w.current,pinned:n.pinned}"
             @contextmenu.prevent="controls?.show($event,'tab',n)">
             <button class="pinTab" :title="n.pinned ? '取消固定' : '固定标签'" @click="n.pinned = !n.pinned">
               <Pin class="pin"/><FileText class="file"/></button>
-            <button class="tabTitle" :title="n.name" @click="w.select(n)"><span class="truncate">{{ n.name }}</span>
+            <button class="tabTitle" :title="n.relative || n.name" @click="w.select(n)"><span class="truncate">{{ n.relative && w.opened.some(t=>t.name===n.name && t.id!==n.id) ? n.relative : n.name }}</span>
               <i v-if="dirty(n)" class="dot"/></button>
             <button class="closeTab" v-if="!n.pinned" title="关闭标签" @click="w.close(n)"><X/></button>
           </div>
         </div>
+        <button v-if="overflow" class="tabArrow" title="向后滚动" :disabled="!more" @click="scrollByTab(1)"><ChevronRight/></button>
         <button id="tabAdd" title="新建笔记" @click="controls?.create()"><Plus/></button>
+        <button v-if="w.opened.length>1" id="tabList" title="已打开的文档" @click="showTabs"><ChevronDown/></button>
       </div>
-      <div v-if="!w.active" id="emptySpace"><FileText/>未打开笔记
-        <button id="emptyCreate" @click="controls?.create()">新建笔记</button>
-        <button @click="controls?.run('open')">打开文件</button>
+      <div v-if="!w.active" id="emptySpace"><FileText/>{{ w.book ? "请从笔记树选择文件，或搜索当前工作区" : "未打开笔记" }}
+        <button v-if="!w.book" id="emptyCreate" @click="controls?.create()">新建笔记</button>
+        <button v-if="!w.book" @click="controls?.run('open')">打开文件</button>
+        <button v-else @click="controls?.run('search')">搜索笔记</button>
       </div>
       <EditorPane v-for="n in w.opened" :key="n.id+'-'+n.epoch" :note="n" :active="w.current === n.id"
         @more="controls?.show($event,'more',n)"/>
@@ -162,4 +209,6 @@ onMounted(async () => {
   </footer>
   <Actions ref="controls" @files="kind=>files?.show(kind)"/>
   <Files ref="files"/>
+  <BookOperations v-if="books.operation"/>
+  <div class="scanProgress" role="status" v-if="books.request">正在扫描笔记库…<button @click="books.cancel">取消</button></div>
 </template>

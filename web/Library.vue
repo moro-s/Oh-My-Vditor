@@ -3,6 +3,9 @@ import { computed, ref } from "vue";
 import { Library, Plus, ChevronRight, ChevronDown, Search, NotebookText, Folder, FileText, Star,
   Tags, Hash, RefreshCw, ListFilter, X } from "@lucide/vue";
 import { useWorkspace, tagColor, dirty, type Note } from "./workspace";
+import BookTree from "./BookTree.vue";
+import { useBooks } from "./books";
+const books=useBooks();
 const w = useWorkspace();
 defineEmits<{
   menu: [event: MouseEvent, type: "folder" | "note" | "new" | "space", target?: Note | string];
@@ -28,9 +31,11 @@ function fold(folder: string) {
 <template>
   <aside id="left">
     <div class="shelf">
-      <button id="space" @click="$emit('menu',$event,'space')"><Library class="library"/>本次会话<ChevronDown class="down"/></button>
+      <button id="space" :title="books.current?.path || '工作区'" @click="$emit('menu',$event,'space')"><Library class="library"/><span class="truncate">{{books.current?.name || '本次会话'}}</span><ChevronDown class="down"/></button>
       <button id="add" @click="$emit('menu',$event,'new')"><Plus class="plus"/>新建<ChevronDown class="down"/></button>
     </div>
+    <BookTree v-if="w.book" @drag="$emit('drag',$event,'h')"/>
+    <template v-else>
     <label id="finder"><Search/><input id="search" placeholder="搜索本次会话" v-model="w.query" @input="w.collapsed.clear()">
       <kbd v-if="!w.query && w.keys.search">{{ w.keys.search.replaceAll('+',' ') }}</kbd>
       <button v-if="w.query" title="清除搜索" @click="w.query = ''"><X/></button>
@@ -72,6 +77,7 @@ function fold(folder: string) {
         <span class="empty" v-if="!tags.length">暂无标签</span>
       </div>
     </div>
+    </template>
     <div id="syncBar"><button id="sync" @click="$emit('settings','同步')"><RefreshCw/>同步</button>
       <button id="syncStatus" @click="$emit('settings','同步')">仅本地</button></div>
     <div id="leftGrip" class="grip" @pointerdown="$emit('drag',$event,'l')" @dblclick="w.prefs.l = 286"></div>
