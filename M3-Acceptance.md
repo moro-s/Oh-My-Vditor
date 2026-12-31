@@ -1,6 +1,6 @@
 # M3 验收标准 · 双端同步与恢复
 
-**[M3.0](M3.0.md)、[M3.1](M3.1.md)、[M3.2](M3.2.md) 和 [M3.3](M3.3.md) 已在本机通过 SY01–SY04 共 24 项，SY05–SY07 余 18 项待验。** 对应 [M3 开发计划](M3-Plan.md)和[路线图](RoadMap.md)。7 组 42 项全部为进入真实后端开发的门槛。每行列出的变体都要运行，缺证记“待验”，失败后保留首次结果。#13 只承担本地编辑基准与回退检查，没有同步能力。
+**[M3.0](M3.0.md)、[M3.1](M3.1.md)、[M3.2](M3.2.md)、[M3.3](M3.3.md) 和 [M3.4](M3.4.md) 已在本机通过 SY01–SY05 共 30 项，SY06–SY07 余 12 项待验。** 对应 [M3 开发计划](M3-Plan.md)和[路线图](RoadMap.md)。7 组 42 项全部为进入真实后端开发的门槛。每行列出的变体都要运行，缺证记“待验”，失败后保留首次结果。#13 只承担本地编辑基准与回退检查，没有同步能力。
 
 ## 1. 固定环境与判定方法
 
@@ -138,14 +138,15 @@ npm run test:references:performance
 
 ### 分阶段测试入口与证据
 
-M3.0–M3.3 的 [Rust 测试模块](src-tauri/src/sync/mod.rs)只在 `cfg(test)` 下编译。普通优化版构建完成后，使用本机 NTFS 临时目录、可创建符号链接的权限和空闲桌面，按顺序执行以下命令。测试根由[启动器](tests/sync/harness.mjs)创建，不能指定已有笔记库。Rust 测试程序离线编译，需要本地已有锁定依赖。测试副本与证据会保留在临时目录，单轮建议预留 2 GiB 空间。
+M3.0–M3.4 的 [Rust 测试模块](src-tauri/src/sync/mod.rs)只在 `cfg(test)` 下编译。普通优化版构建完成后，使用本机 NTFS 临时目录、可创建符号链接的权限和空闲桌面，按顺序执行以下命令。测试根由[启动器](tests/sync/harness.mjs)创建，不能指定已有笔记库。Rust 测试程序离线编译，需要本地已有锁定依赖。测试副本与证据会保留在临时目录，单轮建议预留 2 GiB 空间。
 
-- `npm run test:sync:pair` 依次执行 [SY01 双端专项](tests/sync/pair.mjs)、[SY02 三方比较](tests/sync/comparison.mjs)、SY03 安全执行和 SY04 冲突与引用。单独检查普通优化版的“仅本地”与命令隔离可运行 `npm run test:sync:windows`。
+- `npm run test:sync:pair` 依次执行 [SY01 双端专项](tests/sync/pair.mjs)、[SY02 三方比较](tests/sync/comparison.mjs)、SY03 安全执行、SY04 冲突与引用和 SY05 中断恢复。单独检查普通优化版的“仅本地”与命令隔离可运行 `npm run test:sync:windows`。
 - `npm run test:sync:compare` 单独运行 SY02 的双端场景。48 种组合、左右对称与未知输入由 `npm test` 中的 [Rust 单元测试](src-tauri/src/sync/compare.rs)覆盖。
 - `npm run test:sync:execute` 单独执行 [SY03 文件事务与故障](tests/sync/execution.mjs)和[保存队列与刷新](tests/sync/queue.mjs)。需要支持 NTFS 文件事务的本机临时盘。专用驱动在隔离 WebView 中加载协调模块，普通程序不提供模拟端入口。
 - `npm run test:sync:conflicts` 单独执行 [SY04 冲突与引用](tests/sync/conflicts.mjs)。先用隔离的双端进程核对原始字节、备份和重试，再用普通优化版重开指定样例，读取实际图片像素、入链和标题位置。
+- `npm run test:sync:recovery` 单独执行 [SY05 中断与重试](tests/sync/recovery.mjs)。按进程信号注入断连、丢失应答、取消和强退。每个方向使用独立临时根，禁写只作用于本次生成的私有目录。普通程序的离线重开及导出检查串行运行。
 - `npm run test:sync:performance` 冻结[独立清单](tests/sync/expected.json)，测量 1,300 文件的只读预览。用例核验摘要，不会自动改写预期。
-- 强制退出和丢失应答后的恢复、界面人工引导和 SY07.3 的端到端测量尚未实现。后续按阶段扩展这些入口，不能把目前的专项通过视作后续阶段通过。
+- 界面人工引导和 SY07.3 的端到端测量尚未实现。后续按阶段扩展这些入口，不能把目前的专项通过视作后续阶段通过。
 
 本机按候选提交、编号和变体分目录留存原始输入、前后清单、请求序列、基线差异、备份核对、退出码与脱敏界面记录。报告汇总机器、系统、WebView2、模拟端版本、分支提交、时间、EXE 摘要和复跑说明。任何未解释的差异、误报成功、越界、遗漏或无证据项均阻塞验收。真实 WebDAV 与 Git 另行验收。
 
