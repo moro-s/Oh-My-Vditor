@@ -1,0 +1,56 @@
+{
+  "files": {
+    "_attachments/图.png": {
+      "bytes": 73,
+      "sha256": "18f4fa5bba0f3aee92c9c6c7b85367a2247e976a9ff46056a06338685487cfc1"
+    },
+    "_resources/说明.txt": {
+      "bytes": 13,
+      "sha256": "a78c86886e4de91db430ee65f3558dd53dbd99a6618df8297480e4d92076bf69"
+    },
+    "归档/待办.md": {
+      "bytes": 13,
+      "sha256": "55d0995a8c9c8f7d3e57a485fdc2f9c00039c897c61facdca9425859d058e958"
+    },
+    "索引.markdown": {
+      "bytes": 43,
+      "sha256": "9e1b984467b0185823d7292b2db96ba36179f3aa3d014a049c183d56f5a30d74"
+    },
+    "项目 甲/会议.md": {
+      "bytes": 101,
+      "sha256": "fe7c73f4fb67ba34118255dff881d7b42209bc391541d1eef5190dc90265dadc"
+    }
+  },
+  "digest": "fc58113d71f6a01def4676b2bf1684ea172194384abb9c3f8a6d770e59f875d3",
+  "variants": {
+    "K甲": {
+      "bytes": 13,
+      "sha256": "7dac8aae49818c22171742c1d0539e5e41c8cdb2e705f2b58aefe36dae3e6353"
+    },
+    "N乙": {
+      "bytes": 101,
+      "sha256": "306ac2dc5fd8e2e231cae78cf6aff9a1dd351f1aa1a038a3431085a3dfa5069e"
+    },
+    "N合": {
+      "bytes": 101,
+      "sha256": "4d58b10dc2a41e1df89faa69bdde2cd5bf35cd81b77fa86fa1bfcdf911ca4222"
+    },
+    "N甲": {
+      "bytes": 101,
+      "sha256": "be1cd532d96be6a8dc87666edcd363648796ee9ca01759d06a9dd973e9ef2261"
+    },
+    "U": {
+      "bytes": 7,
+      "sha256": "485925657f7d74ee910f3c67dafb6198a208b040659cceb22af73bd7df9aca69"
+    },
+    "blue": {
+      "bytes": 73,
+      "sha256": "5d5364dd67ec3c930211d21e26615d9ab9138efac88e5042be602189ba5e0043"
+    },
+    "green": {
+      "bytes": 73,
+      "sha256": "2663daf0ee0a13f3b9432b4fe4e1a876f2f55300112251da1e35bc5314ffe869"
+    }
+  },
+  "performance": "a0847f6c2794e17c56cc82f83a99fd096d8178868516b771cbc10965073e8916"
+}

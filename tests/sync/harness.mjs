@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import {execFileSync,spawn} from "node:child_process";
+import {once} from "node:events";
+import {createInterface} from "node:readline";
+import {readFileSync,writeFileSync,appendFileSync,lstatSync,existsSync} from "node:fs";
+import {join,resolve,dirname} from "node:path";
+import {tmpdir} from "node:os";
+import {createFixture,inventory,hash,content,frozen} from "./fixtures.mjs";
+
+export function compile(){
+  assert.equal(process.platform,"win32");
+  assert.equal(process.argv.length,2,"temporary roots only; arguments are not supported");
+  for(let dir=resolve(tmpdir());;dir=dirname(dir)){
+    assert.ok(!lstatSync(dir).isSymbolicLink()&&!existsSync(join(dir,".git")),"unsafe temporary parent");
+    if(dir===dirname(dir))break;
+  }
+  const drive=execFileSync("powershell.exe",["-NoProfile","-Command",
+    "$d=[IO.DriveInfo]::new([IO.Path]::GetPathRoot([IO.Path]::GetTempPath())); $d.DriveType.ToString()+' '+$d.DriveFormat"],{windowsHide:true,encoding:"utf8"});
+  assert.equal(drive.trim(),"Fixed NTFS");
+  const records=execFileSync("cargo",["test","--release","--locked","--offline","--manifest-path",
+    "src-tauri/Cargo.toml","--no-run","--message-format=json"],{encoding:"utf8",maxBuffer:16*1024*1024})
+    .trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  const bins=records.filter(r=>r.profile?.test&&r.executable&&r.target.name==="oh-my-vditor");
+  assert.equal(bins.length,1,"expected exactly one native Rust test binary");
+  const worker=bins[0].executable, regular=resolve("src-tauri/target/release/oh-my-vditor.exe");
+  const info={regular:hash(readFileSync(regular)),worker:hash(readFileSync(worker))};
+  assert.notEqual(info.worker,info.regular);
+  console.log("builds",info);
+  return {regular,worker,info};
+}
+
+export async function openCase(build,id,fn){
+  const lab=await createFixture();
+  const dir=key=>join(lab.home,key);
+  console.log(id,lab.home);
+  const save=(name,record)=>writeFileSync(dir("evidence/"+name+".json"),JSON.stringify(record,null,2)+"\n",{flag:"wx"});
+  save("builds",build.info);
+  const children=new Set();
+  const record=entry=>appendFileSync(dir("evidence/requests.jsonl"),JSON.stringify(entry)+"\n");
+  let seq=0;
+  async function snapshot(label){
+    const all={};
+    for(const name of ["A","B","R","R2","PA","PB","seed","outside"])all[name]=await inventory(dir(name));
+    save(++seq+"-"+label,all);
+    return all;
+  }
+  const initial=await snapshot("initial");
+  assert.deepEqual(content(initial.A),frozen().files);
+  assert.deepEqual(content(initial.seed),frozen().files);
+  for(const name of ["B","R","R2","PA","PB"])assert.deepEqual(initial[name],{});
+  async function start(grant,error){
+    const child=spawn(build.worker,["--exact","library::sync::lab::worker","--nocapture"],{
+      env:{...process.env,OMV_SYNC_LAB:"pipe-v1"},stdio:["pipe","pipe","inherit"],windowsHide:true
+    });
+    const done=once(child,"exit");
+    children.add(child);
+    const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+    async function call(data,want){
+      const timer=setTimeout(()=>child.kill(),90000);
+      try{
+        child.stdin.write(JSON.stringify(data)+"\n");
+        while(true){
+          const {value,done}=await lines.next();
+          assert.ok(!done,"native worker stopped");
+          if(!value.startsWith("SYNC "))continue;
+          const response=JSON.parse(value.slice(5));
+          const request=data===grant?{action:"start",side:data.side,endpoint:data.endpoint}:data;
+          record({pid:child.pid,request,response});
+          if(Array.isArray(want))assert.ok(want.includes(response.error),JSON.stringify(response));
+          else assert.equal(response.error,want,JSON.stringify(response).slice(0,320));
+          return response;
+        }
+      }finally{clearTimeout(timer);}
+    }
+    const first=await call(grant,error);
+    async function close(){
+      child.stdin.end();
+      assert.equal((await done)[0],0);
+      children.delete(child);
+    }
+    if(error){
+      assert.ok(Object.values(first.counts).every(n=>n===0));
+      await close();
+      return;
+    }
+    assert.equal(first.ok,"ready");
+    return {
+      call,close,
+      preview:async (options={},err)=>call({action:"preview",...options},err),
+      fill:(view,err,fault)=>call({action:"fill",token:view.ok.token,fault},err)
+    };
+  }
+  const connect=async (side="A",endpoint="R")=>start(await lab.grant(side,endpoint));
+  try{
+    await fn({lab,dir,start,connect,snapshot,save,initial});
+    const final=await snapshot("final");
+    assert.deepEqual(final.outside,initial.outside);
+    assert.deepEqual(final.seed,initial.seed);
+    assert.deepEqual(final.R2,initial.R2);
+    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(k=>k==="verified-R.json"||/^[a-f0-9-]+\.(grant|used)$/.test(k)));
+    console.log(id,"OK");
+  }finally{
+    for(const child of children)if(child.exitCode===null)child.kill();
+  }
+}
+
+export async function settle({connect,snapshot,dir},a,b,options={}){
+  a??=await connect();
+  b??=await connect("B");
+  for(const client of [a,b,a]){
+    const view=await client.preview(options);
+    assert.ok(!Object.values(view.ok.items).includes("different"));
+    await client.fill(view);
+  }
+  const before=await snapshot("settled");
+  for(const client of [a,b]){
+    for(const reverse of [false,true]){
+      const view=await client.preview({...options,reverse});
+      assert.deepEqual(view.ok.items,{});
+      const result=await client.fill(view);
+      for(const key of ["attempts","creates","reads"])assert.equal(result.counts[key],view.counts[key]);
+    }
+  }
+  const after=await snapshot("empty-twice");
+  for(const profile of ["PA","PB"]){
+    const receipt=JSON.parse(readFileSync(join(dir(profile),"verified-R.json"),"utf8"));
+    assert.deepEqual(receipt.files,Object.fromEntries(Object.entries(after.R).map(([p,e])=>[p,e.sha256])));
+  }
+  assert.deepEqual(after,before);
+  await a.close();
+  await b.close();
+  return after;
+}
