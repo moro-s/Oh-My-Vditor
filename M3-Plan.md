@@ -1,6 +1,6 @@
 # M3 开发计划 · 统一同步与冲突规则
 
-**状态**　[M3.0 隔离环境](M3.0.md)与 [M3.1 只读比较](M3.1.md)已在本机通过 SY01、SY02 共 12 项，M3.2–M3.6 尚未实施。分支 `feature/m3-sync-core` 从 `release/v0.1.0` 的 `d6afe52` 创建。基准为 [M2.7 Windows Build #13](M2.7.md#合并后-windows-复验)。按[路线图](RoadMap.md)做内部验证，不分配版本号。[验收标准](M3-Acceptance.md)包括 7 组 42 项，以下阶段按依赖顺序推进。
+**状态**　[M3.0 隔离环境](M3.0.md)、[M3.1 只读比较](M3.1.md)和 [M3.2 安全执行](M3.2.md)已在本机通过 SY01–SY03 共 18 项，M3.3–M3.6 尚未实施。分支 `feature/m3-sync-core` 从 `release/v0.1.0` 的 `d6afe52` 创建。基准为 [M2.7 Windows Build #13](M2.7.md#合并后-windows-复验)。按[路线图](RoadMap.md)做内部验证，不分配版本号。[验收标准](M3-Acceptance.md)包括 7 组 42 项，以下阶段按依赖顺序推进。
 
 ## 1. 用户流程与边界
 
@@ -33,6 +33,7 @@
 | [operations.rs](src-tauri/src/operations.rs)、[attachments.rs](src-tauri/src/attachments.rs) | 与建库、移动、回收、恢复及附件复制互斥。复用类型校验与本机回收记录，补齐二进制备份。只信任私有记录 |
 | [index.rs](src-tauri/src/index.rs)、[citations.rs](src-tauri/src/citations.rs)、[references.rs](src-tauri/src/references.rs) | 提交后按新代次刷新树、搜索和入链。刷新失败显示需要重扫，不反向覆盖正文，不重发已确认的写操作 |
 | [`src-tauri/src/sync/`](src-tauri/src/sync/mod.rs) | 分离清单、比较器、后端接口、执行器、恢复记录和测试模拟端。Rust 拥有操作计划和路径解析，前端只传受限的操作标识、用户选择与合并稿 |
+| [保存与刷新协调](web/sync.ts)、[条件写入](src-tauri/src/sync/execute.rs) | 隔离环境下检查活动和后台标签、保存队列与预览修订号，逐项执行文件事务。重扫时重新绑定干净标签页和本地整理信息 |
 | [Library.vue](web/Library.vue)、[Actions.vue](web/Actions.vue)、[Preferences.vue](web/Preferences.vue)、[workspace.ts](web/workspace.ts) | 接入单一手动入口和按库状态，展示进度与差异。新面板沿用[界面规范](UI-Design.md)，不复用保存成功提示来表示同步成功 |
 
 ### 清单与身份
