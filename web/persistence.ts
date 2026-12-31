@@ -15,6 +15,7 @@ export type Catalog = {
 export const desktop = (window as Window & { __TAURI__?: {
   core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
   window: { getCurrentWindow(): {
+    setTheme(theme: "light" | "dark"): Promise<void>;
     onCloseRequested(handler: (e: { preventDefault(): void }) => void): Promise<() => void>;
     destroy(): Promise<void>;
   }};

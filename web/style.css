@@ -147,10 +147,10 @@ kbd{font:11px "Segoe UI",sans-serif;border:1px solid color-mix(in srgb,var(--mut
 .format .vditor-hint,.vditor .vditor-hint{background:var(--panel);border:1px solid var(--line);color:var(--fg);box-shadow:0 6px 24px #1115}
 .format .vditor-hint button{color:var(--fg)}
 .format .vditor-hint button:hover{background:var(--hover)}
-.mode{display:flex;align-items:center;flex:none;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
-.mode button{width:31px;height:25px;border-radius:5px;color:var(--muted)}
-.mode button:hover{color:var(--fg)}
-.mode button[aria-pressed=true]{color:var(--accent);background:var(--on)}
+.mode{display:flex;align-items:center;flex:none;gap:3px}
+.mode button{width:30px;height:26px;border-radius:5px;color:var(--muted)}
+.mode button:hover{background:transparent;color:var(--fg)}
+.mode button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
 .mode svg{width:16px;height:16px}
 .paper{flex:1;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 article{max-width:var(--width);width:calc(100% - clamp(54px,7.5vw,126px));margin:0 auto;padding:28px 0 0}

@@ -19,6 +19,14 @@ const controls = ref<InstanceType<typeof Actions>>();
 watch(()=>books.recovery,()=>nextTick(()=>files.value?.show("恢复草稿")));
 const folded = reactive(new Set<number>());
 const p = w.prefs;
+if (desktop) {
+  const win = desktop.window.getCurrentWindow();
+  watch(() => p.light, light => {
+    win.setTheme(light ? "light" : "dark").catch(() => {
+      w.notice = "系统标题栏未能切换主题，请重试";
+    });
+  }, { immediate: true });
+}
 watchEffect(() => {
   for (const [id] of ranges) document.body.style.setProperty("--" + id, p[id] + "px");
   document.body.classList.toggle("light", p.light);

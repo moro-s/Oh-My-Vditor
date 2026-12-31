@@ -75,7 +75,7 @@ await runDesktop(async p=>{
           small.map(b=>[b.title||b.className,b.offsetWidth,b.offsetHeight]),
           document.body.scrollWidth-innerWidth];
       });
-      assert.equal(bar,style==="现代"?40:32);
+      assert.equal(bar,style==="现代"?28:25);
       assert.deepEqual(menu,[]);
       // Fractional device pixels can round body width up by a single CSS pixel.
       assert.ok(overflow<=1);

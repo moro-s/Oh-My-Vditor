@@ -1,6 +1,6 @@
 /* Theme and density are independent of editor typography. */
 body{
-  --bar:40px;--tab:36px;--tools:42px;--row:34px;--foot:28px;--radius:8px;
+  --bar:28px;--tab:36px;--tools:42px;--row:34px;--foot:28px;--radius:8px;
   --back:#1b1e26;--top:#14171e;--panel:#171a22;--line:#2a303c;--soft:#222733;
   --on:#293959;--accent:#98baff;--muted:#a1adc3;--dim:#8c98af;
   --button:#93b5ff;--ink:#10203e;--lift:0 14px 45px #060d2260;
@@ -11,7 +11,7 @@ body.light{
   --on:#dce8ff;--accent:#2452bb;--button:#325ed4;--ink:white;--lift:0 14px 46px #21386626;
 }
 body.denseUI{
-  --bar:32px;--tab:30px;--tools:34px;--row:28px;--foot:24px;--radius:4px;
+  --bar:25px;--tab:30px;--tools:34px;--row:28px;--foot:24px;--radius:4px;
   --back:#1c2023;--panel:#171b1e;--top:#14181b;--soft:#252b30;--hover:#2b3339;
   --line:#363d43;--on:#1e4142;--accent:#73dbcb;--button:#75d4c6;--ink:#0b2725;
   --lift:0 5px 20px #0004;--muted:#a7b5b7;--dim:#93a1a6;
@@ -22,10 +22,17 @@ body.denseUI.light{
   --lift:0 4px 18px #15262322;
 }
 button,#finder,.folderLine,#content input:not([type=range]),#content select{border-radius:var(--radius)}
-#tools .tool{width:28px;height:28px}
-.denseUI #menus button{padding:3px 9px;min-height:25px}
-.denseUI #tools{gap:3px}
-.denseUI header{padding-right:9px}
+header{padding:0 8px 0 4px}
+#menus{gap:1px}
+#menus button,#tools .tool{height:24px;border-radius:4px}
+#menus button{padding:0 9px;line-height:18px}
+#tools{gap:3px}
+#tools .tool{width:27px}
+#tools .lucide{width:16px;height:16px}
+#tools .sep{height:14px;margin-inline:3px}
+.denseUI #menus button{padding-inline:7px}
+.denseUI #tools{gap:2px}
+.denseUI #tools .tool{width:24px}
 .toolbar{height:var(--tools)}
 #list .entry,#tags .entry,#outline .row{height:var(--row)}
 #list .entry,.folderLine,#tags .entry{margin-bottom:1px}
@@ -36,7 +43,11 @@ button,#finder,.folderLine,#content input:not([type=range]),#content select{bord
 .denseUI #finder{height:29px;margin:0 10px 6px}
 .denseUI #syncBar{height:39px}
 .denseUI #right .caption{height:42px}
-body:not(.denseUI) .entry.active{box-shadow:inset 3px 0 var(--accent)}
+#list .document.active,#list .bookHit.active{
+  background:color-mix(in srgb,var(--accent) 12%,var(--panel));
+  border-radius:min(5px,var(--radius));
+}
+#list .document.active .truncate,#list .bookHit.active>span{color:var(--fg)}
 body .actions button.primary,body .bookButtons .primary,body #add{background:var(--button);color:var(--ink)}
 .actions button{min-height:32px;padding-inline:14px}
 body #add:hover,.actions .primary:hover{filter:brightness(1.08)}
@@ -45,8 +56,7 @@ body:not(.denseUI) .docTab.current{background:color-mix(in srgb,var(--accent) 11
 body:not(.denseUI) .docTab.current:before{inset:0 8px auto;border-radius:2px}
 body:not(.denseUI) #tabStrip{padding-inline:5px}
 .denseUI #tabStrip,.denseUI .toolbar{background:var(--panel)}
-.denseUI .mode,.denseUI .mode button{border-radius:4px}
-.denseUI .mode button[aria-pressed=true]{box-shadow:inset 0 -2px var(--accent)}
+.denseUI .mode button{width:26px;height:24px;border-radius:4px}
 .denseUI #sync{background:transparent;border:1px solid var(--line);height:27px}
 .denseUI .preferences #content{height:min(432px,76vh)}
 .denseUI #add{height:26px}
