@@ -160,7 +160,7 @@ onMounted(async () => {
     </div>
   </header>
   <div id="layout" :inert="w.busy">
-    <Library @menu="(e,type,target) => controls?.show(e,type,target)" @create="group => controls?.create(group)" @drag="drag" @settings="page => controls?.preferences(page)"
+    <Library @synchronize="controls?.synchronize()" @menu="(e,type,target) => controls?.show(e,type,target)" @create="group => controls?.create(group)" @drag="drag" @settings="page => controls?.preferences(page)"
       @tags="controls?.edit('编辑标签', w.active)"/>
     <main>
       <div id="tabStrip" :class="{wrapTabs:p.wrapTabs}">

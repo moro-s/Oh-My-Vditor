@@ -29,6 +29,7 @@ pub(super) enum Fault {
     AfterCopy,
     AttachmentCommit,
     NoteCommit,
+    Interactive,
     Barrier {
         at: super::recovery::Phase,
         index: usize,

@@ -36,7 +36,13 @@ export async function openCase(build,id,fn){
   const save=(name,record)=>writeFileSync(dir("evidence/"+name+".json"),JSON.stringify(record,null,2)+"\n",{flag:"wx"});
   save("builds",build.info);
   const children=new Set();
-  const record=entry=>appendFileSync(dir("evidence/requests.jsonl"),JSON.stringify(entry)+"\n");
+  // Only anonymous traffic counts and stages for UI diagnostics.
+  const record=entry=>{
+    const {pid,request,response}=entry;
+    const row=id.startsWith("SY06.")?{pid,action:request.action,event:response.event,index:response.index,
+      error:response.error,counts:response.counts}:entry;
+    appendFileSync(dir("evidence/requests.jsonl"),JSON.stringify(row)+"\n");
+  };
   let seq=0;
   async function snapshot(label){
     const all={};
@@ -66,6 +72,11 @@ export async function openCase(build,id,fn){
           if(!value.startsWith("SYNC "))continue;
           const response=JSON.parse(value.slice(5));
           const request=data===grant?{action:"start",side:data.side,endpoint:data.endpoint}:data;
+          if(response.event && typeof signal==="function"){
+            record({pid:child.pid,request,response});
+            child.stdin.write(await signal(response)+"\n");
+            continue;
+          }
           if(response.event){
             assert.ok(signal&&!reached,"unexpected boundary");
             assert.deepEqual(response,{event:data.fault.barrier.at,index:data.fault.barrier.index});
@@ -82,8 +93,9 @@ export async function openCase(build,id,fn){
             child.stdin.write(signal+"\n");
             continue;
           }
-          if(signal)assert.ok(reached,"worker did not reach expected boundary "+JSON.stringify(response).slice(0,240));
+          if(signal && typeof signal!=="function")assert.ok(reached,"worker did not reach expected boundary "+JSON.stringify(response).slice(0,240));
           record({pid:child.pid,request,response});
+          if(typeof signal==="function")return response;
           if(Array.isArray(want))assert.ok(want.includes(response.error),JSON.stringify(response));
           else assert.equal(response.error,want,JSON.stringify(response).slice(0,320));
           return response;
@@ -108,14 +120,17 @@ export async function openCase(build,id,fn){
       fill:(view,err,fault,options={})=>call({action:"fill",token:view.ok.token,fault,...options},err)
     };
   }
-  const connect=async (side="A",endpoint="R")=>start(await lab.grant(side,endpoint));
+  const connect=async (side="A",endpoint="R",fresh=false)=>start(await lab.grant(side,endpoint,fresh));
   try{
     await fn({lab,dir,start,connect,snapshot,save,initial});
     const final=await snapshot("final");
     assert.deepEqual(final.outside,initial.outside);
     assert.deepEqual(final.seed,initial.seed);
     assert.deepEqual(final.R2,initial.R2);
-    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(k=>/^(verified|progress)-R2?\.(json|previous)$/.test(k)||/^[a-f0-9-]+\.(backup|intent|copy|quarantine)$/.test(k)||/^[a-f0-9-]+\.(grant|used)$/.test(k)));
+    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(path=>{
+      const k=id.startsWith("SY06.")?path.replace(/^[a-f0-9-]{36}\//,""):path;
+      return /^(verified|progress)-R2?\.(json|previous)$/.test(k)||/^[a-f0-9-]+\.(backup|intent|copy|quarantine)$/.test(k)||/^[a-f0-9-]+\.(grant|used)$/.test(k);
+    }));
     console.log(id,"OK");
   }finally{
     for(const child of children)if(child.exitCode===null)child.kill();

@@ -56,15 +56,15 @@ export async function createFixture(){
   for(const key of ["A","B","R","R2","PA","PB",""])grants.set(key,await identity(join(home,key)));
   return {
     home,run,
-    async grant(side="A",endpoint="R"){
+    async grant(side="A",endpoint="R",fresh=false){
       assert.ok(["A","B"].includes(side)&&["R","R2"].includes(endpoint));
       const profile="P"+side,ticket=randomUUID(),parents={};
       for(const key of ["",side,profile,endpoint])assert.deepEqual(await identity(join(home,key)),grants.get(key));
       for(const name of readdirSync(join(home,side),{withFileTypes:true})){
         if(name.isDirectory()&&!name.isSymbolicLink())parents[name.name]=await identity(join(home,side,name.name));
       }
-      put(join(home,profile),ticket+".grant",run+":"+endpoint+":"+ticket);
-      return {run,side,endpoint,ticket,home:grants.get(""),profile:grants.get(profile),local:grants.get(side),remote:grants.get(endpoint),parents};
+      put(join(home,profile),ticket+".grant",run+":"+endpoint+":"+ticket+(fresh?":fresh":""));
+      return {run,side,endpoint,ticket,...(fresh?{fresh}:{}),home:grants.get(""),profile:grants.get(profile),local:grants.get(side),remote:grants.get(endpoint),parents};
     },
   };
 }

@@ -166,7 +166,7 @@ impl Executor<'_> {
             fault.signal(Phase::Checkpoint, index + 1)?;
             self.journal.checkpoint(path)?;
             self.endpoint.counts.verified += 1;
-            if index + 1 < plan.steps.len() {
+            if matches!(fault, Fault::Interactive) || index + 1 < plan.steps.len() {
                 fault.signal(Phase::Between, index + 1)?;
             }
         }

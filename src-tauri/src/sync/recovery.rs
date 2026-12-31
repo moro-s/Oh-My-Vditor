@@ -38,7 +38,9 @@ impl Fault {
     // Block only when the isolated controller explicitly armed this boundary.
     // The controller may terminate the actual process while a TxF handle is live.
     pub fn signal(self, at: Phase, index: usize) -> Result<()> {
-        if !matches!(self,Self::Barrier{at:p,index:i} if p==at && i==index) {
+        if !matches!(self, Self::Interactive)
+            && !matches!(self,Self::Barrier{at:p,index:i} if p==at && i==index)
+        {
             return Ok(());
         }
         println!("SYNC {}", json!({"event":at,"index":index}));
@@ -409,6 +411,9 @@ impl Journal {
             }
         }
         self.persist()
+    }
+    pub fn last_success(&self) -> Option<u64> {
+        self.state.last_success
     }
     pub fn finish(&mut self, error: Option<&str>) -> Result<()> {
         if !self.active {

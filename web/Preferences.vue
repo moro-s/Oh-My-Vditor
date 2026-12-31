@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SyncSettings from "./SyncSettings.vue";
 import BookManager from "./BookManager.vue";
 import { ref, onMounted } from "vue";
 import { SlidersHorizontal, Library, RefreshCw, Keyboard, Save, X } from "@lucide/vue";
@@ -89,7 +90,7 @@ function record(e: KeyboardEvent) {
           <template v-else-if="page === '工作区'">
             <BookManager :create="props.page==='新建工作区'" @dismiss="dialog?.close()"/>
           </template>
-          <template v-else><p class="context">仅本地</p><p>同步尚未启用。WebDAV 和 Git 将在同步与冲突处理完成后开放。</p></template>
+          <SyncSettings v-else @workspace="page='工作区'"/>
           <div class="actions">
             <button v-if="page === '外观与编辑'" @click="Object.assign(w.prefs, defaults)">恢复默认布局</button>
             <button v-if="page === '快捷键'" @click="Object.assign(w.keys, defaultKeys); hint = ''">恢复默认快捷键</button>

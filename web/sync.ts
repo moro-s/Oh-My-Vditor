@@ -4,8 +4,8 @@ import type { useBooks } from "./books";
 type Workspace = ReturnType<typeof useWorkspace>;
 type Books = ReturnType<typeof useBooks>;
 type Preview = {token:string; writable:boolean; items:Record<string,string>};
-type Choice = {updates?:boolean; confirm_deletes?:string[]};
-type Outcome = {error?:string; verified:number; downloads:Record<string,string>};
+type Choice = {selected?:number[]; edits?:string[]; updates?:boolean; confirm_deletes?:string[]};
+type Outcome = {refresh?:boolean;error?:string; verified:number; downloads:Record<string,string>};
 type Transport = {
   preview():Promise<Preview>;
   cancel():Promise<void>;
@@ -171,7 +171,7 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
         const sha256=result.downloads[node.path], flags=b.prefs.notes[node.id];
         if(sha256 && flags)remap.set(node.path,{sha256,star:flags.star,tags:flags.tags.slice()});
       }
-      if(result.verified && Object.values(plan.preview.items).some(v=>v==="download"||v==="delete_local"))
+      if(result.refresh ?? (result.verified && Object.values(plan.preview.items).some(v=>v==="download"||v==="delete_local")))
         await rescan();
       if(result.error)throw Error(result.error);
       return result.verified;

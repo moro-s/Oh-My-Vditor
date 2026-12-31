@@ -195,7 +195,7 @@ impl Session {
         }
         let mut changed: Paths = f.plan.steps.iter().map(|step| step.path.clone()).collect();
         changed.extend(review.order);
-        for p in changed {
+        for (index, p) in changed.into_iter().enumerate() {
             let _l = execute::checked(&self.local, &f.local, &p)?;
             let _r = execute::checked(&self.remote.root, &f.remote, &p)?;
             let l = f.local.files.get(&p);
@@ -205,6 +205,9 @@ impl Session {
             self.receipt.advance(&p, l, f.remote.files.get(&p))?;
             self.journal.checkpoint(&p)?;
             self.remote.counts.verified += 1;
+            if matches!(fault, Fault::Interactive) {
+                fault.signal(super::super::super::recovery::Phase::Between, index + 1)?;
+            }
         }
         Ok(())
     }

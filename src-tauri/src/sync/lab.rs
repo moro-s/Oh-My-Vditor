@@ -25,6 +25,8 @@ use uuid::Uuid;
 struct Grant {
     run: Uuid,
     ticket: Uuid,
+    #[serde(default)]
+    fresh: bool,
     side: Side,
     endpoint: Endpoint,
     home: storage::Id,
@@ -79,10 +81,21 @@ impl Grant {
         file.take(256)
             .read_to_string(&mut binding)
             .map_err(|_| "grant")?;
-        if binding != format!("{}:{endpoint}:{}", self.run, self.ticket) {
+        let suffix = if self.fresh { ":fresh" } else { "" };
+        if binding != format!("{}:{endpoint}:{}{suffix}", self.run, self.ticket) {
             return Err("grant");
         }
         std::fs::File::create_new(grant.with_extension("used")).map_err(|_| "replay")?;
+        // An explicit backend switch always starts in a new generation.
+        // Only the launcher can grant this mode. Never reuse another generation's copy logs.
+        let private = if self.fresh {
+            let path = private.path.join(self.ticket.to_string());
+            std::fs::create_dir(&path).map_err(|_| "private-write")?;
+            let id = storage::directory(&path).map_err(|_| "private-write")?.id;
+            Root { path, id }
+        } else {
+            private
+        };
         let (journal, receipt) = Journal::open(&private, endpoint, &local, &remote)?;
         Ok(Session {
             home,
@@ -117,6 +130,7 @@ enum Request {
         token: Uuid,
         #[serde(default)]
         updates: bool,
+        selected: Option<Vec<usize>>,
         #[serde(default)]
         confirm_deletes: Paths,
         #[serde(default)]
@@ -307,7 +321,9 @@ impl Session {
                     return Err("verify");
                 }
                 self.journal.finish(None)?;
-                Ok(json!({"verified":self.receipt.base()}))
+                Ok(
+                    json!({"verified":self.receipt.base(),"last_success":self.journal.last_success()}),
+                )
             }
             Request::Restore { token, backup } => {
                 let (_lease, preview, mut now) = self.recheck(token, Fault::None)?;
@@ -320,18 +336,22 @@ impl Session {
                 token,
                 fault,
                 updates,
+                selected,
                 confirm_deletes,
             } => {
                 let (_lease, preview, mut now) = self.recheck(token, fault)?;
-                if preview.review.is_some() {
+                let mut plan = preview.plan;
+                if let Some(indices) = selected {
+                    self.select_independent(&now, &mut plan, indices)?;
+                } else if preview.review.is_some() {
                     return Err("stale");
                 }
                 // A simple fill may not bypass review of dangling note
                 // references. Keep the existing attachment guard as well.
                 use super::compare::Action::*;
-                if now.plan.steps.iter().any(|s| {
+                if plan.steps.iter().any(|s| {
                     matches!(s.action, DeleteLocal | DeleteRemote) || s.reason == "both_absent"
-                }) && !now.plan.steps.iter().any(|s| s.action == Conflict)
+                }) && !plan.steps.iter().any(|s| s.action == Conflict)
                     && !self.review(&now, Default::default())?.pending.is_empty()
                 {
                     return Err("referenced");
@@ -345,14 +365,26 @@ impl Session {
                     updates,
                     fault,
                 }
-                .execute(&preview.plan, &mut now.local, &mut now.remote)?;
-                fault.signal(Phase::Final, preview.plan.steps.len())?;
+                .execute(&plan, &mut now.local, &mut now.remote)?;
+                fault.signal(Phase::Final, plan.steps.len())?;
                 let verified = self.scan(preview.approved, false, Fault::None)?;
                 if !verified.plan.steps.is_empty() {
+                    if plan.steps.len() < now.plan.steps.len()
+                        && !verified
+                            .plan
+                            .steps
+                            .iter()
+                            .any(|s| plan.steps.iter().any(|p| p.path == s.path))
+                    {
+                        self.journal.finish(Some("partial"))?;
+                        return Ok(json!({"remaining":verified.plan.steps.len()}));
+                    }
                     return Err("verify");
                 }
                 self.journal.finish(None)?;
-                Ok(json!({"verified":self.receipt.base()}))
+                Ok(
+                    json!({"verified":self.receipt.base(),"last_success":self.journal.last_success()}),
+                )
             }
         }
     }

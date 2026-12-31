@@ -1,7 +1,7 @@
 //! Build a read-only projection from an authenticated frame. Only the frame
 //! (never paths or payloads from the confirmation request) can authorize writes.
 use super::super::{
-    compare::{Action, Expected, Step},
+    compare::{Action, Expected, Plan, Step},
     execute,
     manifest::{Content, Kind, Manifest, Paths},
     mock::Fault,
@@ -248,6 +248,63 @@ fn encode(original: &str, body: &str) -> Result<String> {
 }
 
 impl Session {
+    // A partial confirmation may include ordinary transfers only. Deletes,
+    // conflict projections and rewrites require a separate full review.
+    pub(super) fn select_independent(
+        &self,
+        f: &Frame,
+        plan: &mut Plan,
+        indices: Vec<usize>,
+    ) -> Result<()> {
+        use crate::library::{citations, operations::references::positions};
+        let chosen: Paths = indices
+            .iter()
+            .map(|i| {
+                plan.steps
+                    .get(*i)
+                    .map(|s| s.path.clone())
+                    .ok_or("selection")
+            })
+            .collect::<Result<_>>()?;
+        if indices.is_empty() || indices.len() != chosen.len() || chosen.len() >= plan.steps.len() {
+            return Err("selection");
+        }
+        let skipped: Paths = plan
+            .steps
+            .iter()
+            .filter(|s| !chosen.contains(&s.path))
+            .map(|s| s.path.clone())
+            .collect();
+        plan.steps.retain(|s| chosen.contains(&s.path));
+        plan.transfer_bytes = 0;
+        for step in &plan.steps {
+            let side = match step.action {
+                Action::Upload => Local,
+                Action::Download => Remote,
+                Action::Align => continue,
+                _ => return Err("selection"),
+            };
+            let file = &side.data(f).files[&step.path];
+            plan.transfer_bytes += file.content.bytes;
+            if file.content.kind != Kind::Note {
+                continue;
+            }
+            let text = side.text(self, f, &step.path)?;
+            let (links, warnings) = positions(&text);
+            if !warnings.is_empty()
+                || citations::parse(&text)
+                    .uses
+                    .iter()
+                    .any(|u| u.wiki || u.shared)
+                || links.into_iter().any(|span| {
+                    names::target(&step.path, &text[span]).is_ok_and(|p| skipped.contains(&p))
+                })
+            {
+                return Err("dependency");
+            }
+        }
+        Ok(())
+    }
     pub(super) fn review(&self, f: &Frame, mut choices: Choices) -> Result<Review> {
         use Action::*;
         let mut r = Review::default();
