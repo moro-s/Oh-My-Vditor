@@ -58,6 +58,7 @@ pub(super) struct Entry {
     #[serde(flatten)]
     pub content: Content,
     pub id: storage::Id,
+    pub revision: i64,
     pub parent: storage::Id,
 }
 pub(super) type Paths = BTreeSet<String>;
@@ -133,6 +134,7 @@ fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths)
         Kind::Note
     };
     Ok(Entry {
+        revision: storage::transaction::revision(&file)?,
         content: Content {
             kind,
             bytes,

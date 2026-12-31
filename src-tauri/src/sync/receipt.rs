@@ -1,7 +1,7 @@
 //! Private state of one isolated client / endpoint binding. A missing key
 //! carries no history. An explicit Absent is retained across restarts.
 use super::{
-    manifest::{Content, Manifest, Paths},
+    manifest::{Content, Entry, Paths},
     scope::{Names, Root},
     Result,
 };
@@ -101,32 +101,27 @@ impl Receipt {
         }
         Ok(())
     }
-    pub fn store(&mut self, local: &Manifest, remote: &Manifest) -> Result<()> {
+    // Advance only after reading back this path. Unrelated entries keep
+    // their previous state, including when a later transfer is interrupted.
+    pub fn advance(
+        &mut self,
+        path: &str,
+        local: Option<&Entry>,
+        remote: Option<&Entry>,
+    ) -> Result<()> {
         self.current()?;
-        if local.files.len() != remote.files.len() {
-            return Err("verify");
-        }
-        let mut files = Baseline::new();
-        let mut identities = BTreeMap::new();
-        for key in self.base().keys() {
-            files.insert(key.clone(), Checkpoint::Absent);
-        }
-        for (path, entry) in &local.files {
-            let other = remote.files.get(path).ok_or("verify")?;
-            if entry.content != other.content {
-                return Err("verify");
+        let mut files = self.record.files.clone();
+        let mut identities = self.record.identities.clone();
+        match (local, remote) {
+            (Some(l), Some(r)) if l.content == r.content => {
+                files.insert(path.to_owned(), Checkpoint::Present(l.content.clone()));
+                identities.insert(path.to_owned(), (l.id.clone(), r.id.clone()));
             }
-            let point = Checkpoint::Present(entry.content.clone());
-            let ids = if self.base().get(path) == Some(&point) {
-                self.record.identities[path].clone()
-            } else {
-                (entry.id.clone(), other.id.clone())
-            };
-            identities.insert(path.clone(), ids);
-            files.insert(path.clone(), point);
-        }
-        if self.record.files == files {
-            return Ok(());
+            (None, None) => {
+                files.insert(path.to_owned(), Checkpoint::Absent);
+                identities.remove(path);
+            }
+            _ => return Err("verify"),
         }
         let next = Record {
             schema: 2,

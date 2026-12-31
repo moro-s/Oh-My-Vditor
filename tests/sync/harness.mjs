@@ -97,7 +97,7 @@ export async function openCase(build,id,fn){
     assert.deepEqual(final.outside,initial.outside);
     assert.deepEqual(final.seed,initial.seed);
     assert.deepEqual(final.R2,initial.R2);
-    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(k=>k==="verified-R.json"||/^[a-f0-9-]+\.backup$/.test(k)||/^[a-f0-9-]+\.(grant|used)$/.test(k)));
+    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(k=>k==="verified-R.json"||/^[a-f0-9-]+\.(backup|intent)$/.test(k)||/^[a-f0-9-]+\.(grant|used)$/.test(k)));
     console.log(id,"OK");
   }finally{
     for(const child of children)if(child.exitCode===null)child.kill();
@@ -118,7 +118,7 @@ export async function settle({connect,snapshot,dir},a,b,options={}){
       const view=await client.preview({...options,reverse});
       assert.deepEqual(view.ok.items,{});
       const result=await client.fill(view);
-      for(const key of ["attempts","creates","reads","replacements","removals"])assert.equal(result.counts[key],view.counts[key]);
+      for(const key of ["attempts","creates","reads","replacements","removals","verified"])assert.equal(result.counts[key],view.counts[key]);
     }
   }
   const after=await snapshot("empty-twice");

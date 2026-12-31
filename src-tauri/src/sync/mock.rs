@@ -1,13 +1,10 @@
 //! Disk-backed fake endpoint. All writes are confined to disposable fixtures.
 use super::{
-    manifest::{Entry, Manifest, Paths},
-    scope::{self, Names, Root},
+    manifest::{Manifest, Paths},
+    scope::{Names, Root},
     Result,
 };
-use crate::storage;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs};
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -21,6 +18,14 @@ pub(super) enum Fault {
     Empty,
     Denied,
     BeforeCommit,
+    ReadOnly,
+    Occupied,
+    NoSpace,
+    ShortStage,
+    Flush,
+    Unsupported,
+    Expired,
+    Second,
 }
 
 #[derive(Default, Serialize)]
@@ -32,6 +37,7 @@ pub(super) struct Counts {
     pub attempts: u64,
     pub replacements: u64,
     pub removals: u64,
+    pub verified: u64,
 }
 
 pub(super) struct Remote {
@@ -156,190 +162,4 @@ pub(super) fn compatible(
         }
     }
     Ok(())
-}
-
-fn pin_chain(
-    root: &Root,
-    parents: &BTreeMap<String, storage::Id>,
-    path: &str,
-    create: bool,
-) -> Result<Vec<storage::Parent>> {
-    let mut pins = vec![root.pin()?];
-    let mut prefix = String::new();
-    for part in path.split('/').take(path.matches('/').count()) {
-        if !prefix.is_empty() {
-            prefix.push('/')
-        }
-        prefix.push_str(part);
-        let dir = root.path.join(&prefix);
-        if !parents.contains_key(&prefix) && create {
-            fs::create_dir(&dir).map_err(|_| "create-directory")?;
-        }
-        let parent = storage::directory(&dir).map_err(|_| "directory")?;
-        if parents.get(&prefix).is_some_and(|id| *id != parent.id) {
-            return Err("parent");
-        }
-        pins.push(parent);
-    }
-    Ok(pins)
-}
-fn create_missing(
-    source: &Root,
-    src: &Manifest,
-    target: &Root,
-    dst: &mut Manifest,
-    path: &str,
-    fault: Fault,
-) -> Result<()> {
-    scope::validate(path)?;
-    let expected = src.files.get(path).ok_or("source")?;
-    if dst.files.contains_key(path) {
-        return Err("exists");
-    }
-    let _source = pin_chain(source, &src.dirs, path, false)?;
-    let (mut input, id) = storage::binary(&source.path.join(path)).map_err(|_| "source")?;
-    if id != expected.id {
-        return Err("source");
-    }
-    let target_pins = pin_chain(target, &dst.dirs, path, true)?;
-    let dest = target.path.join(path);
-    let mut temp =
-        tempfile::NamedTempFile::new_in(dest.parent().ok_or("parent")?).map_err(|_| "temp")?;
-    let n = std::io::copy(&mut input, temp.as_file_mut()).map_err(|_| "copy")?;
-    if n != expected.content.bytes {
-        return Err("length");
-    }
-    temp.as_file().sync_all().map_err(|_| "flush")?;
-    std::io::Seek::rewind(temp.as_file_mut()).map_err(|_| "rewind")?;
-    verify(temp.as_file_mut(), expected)?;
-    if matches!(fault, Fault::BeforeCommit) {
-        return Err("before-commit");
-    }
-    temp.persist_noclobber(&dest).map_err(|_| "commit")?;
-    verify(
-        &mut storage::binary(&dest).map_err(|_| "verify")?.0,
-        expected,
-    )?;
-    for (index, (end, _)) in path.match_indices('/').enumerate() {
-        dst.dirs
-            .insert(path[..end].to_owned(), target_pins[index + 1].id.clone());
-    }
-    Ok(())
-}
-fn verify(file: &mut fs::File, expected: &Entry) -> Result<()> {
-    let mut h = Sha256::new();
-    let bytes = super::manifest::stream(file, &mut h, false)?;
-    if bytes != expected.content.bytes || super::manifest::digest(h) != expected.content.sha256 {
-        return Err("digest");
-    }
-    Ok(())
-}
-
-// Test executor only. Keep the previous bytes in the bound private profile.
-// Never derive a destination from a request: all steps come from the Rust plan.
-fn preserve(root: &Root, data: &mut Manifest, path: &str, private: &Root) -> Result<()> {
-    scope::validate(path)?;
-    let entry = data.files.get(path).ok_or("missing-target")?;
-    let _pins = pin_chain(root, &data.dirs, path, false)?;
-    let _private = private.pin()?;
-    let target = root.path.join(path);
-    let archive = private
-        .path
-        .join(format!("{}.backup", uuid::Uuid::new_v4()));
-    let (mut file, id) = storage::binary(&target).map_err(|_| "target")?;
-    if id != entry.id {
-        return Err("stale");
-    }
-    verify(&mut file, entry)?;
-    drop(file);
-    storage::move_exact(&target, &archive, &entry.id).map_err(|_| "backup")?;
-    verify(
-        &mut storage::binary(&archive).map_err(|_| "backup")?.0,
-        entry,
-    )?;
-    data.files.remove(path);
-    Ok(())
-}
-
-pub(super) struct Executor<'a> {
-    pub local: &'a Root,
-    pub private: &'a Root,
-    pub endpoint: &'a mut Remote,
-    pub confirmed: &'a Paths,
-    pub updates: bool,
-    pub fault: Fault,
-}
-impl Executor<'_> {
-    pub fn execute(
-        &mut self,
-        plan: &super::compare::Plan,
-        local: &mut Manifest,
-        remote: &mut Manifest,
-    ) -> Result<()> {
-        use super::compare::Action::*;
-        let mut deletes = Paths::new();
-        for step in &plan.steps {
-            match step.action {
-                Conflict => return Err("conflict"),
-                DeleteLocal | DeleteRemote => {
-                    if local.links.contains(&step.path) || remote.links.contains(&step.path) {
-                        return Err("referenced");
-                    }
-                    deletes.insert(step.path.clone());
-                }
-                Upload if remote.files.contains_key(&step.path) && !self.updates => {
-                    return Err("confirm-update")
-                }
-                Download if local.files.contains_key(&step.path) && !self.updates => {
-                    return Err("confirm-update")
-                }
-                _ => {}
-            }
-        }
-        if &deletes != self.confirmed {
-            return Err("confirm-deletion");
-        }
-        // A completely empty remote needs separate review even on readback.
-        // Stop before moving any bytes if the batch would trigger that guard.
-        if !deletes.is_empty()
-            && remote.files.keys().all(|p| deletes.contains(p))
-            && !plan.steps.iter().any(|step| step.action == Upload)
-        {
-            return Err("review-empty");
-        }
-        let counts = &mut self.endpoint.counts;
-        for step in &plan.steps {
-            let path = &step.path;
-            let (source, src, target, dst) = match step.action {
-                Upload | DeleteRemote => (self.local, &*local, &self.endpoint.root, &mut *remote),
-                Download | DeleteLocal => (&self.endpoint.root, &*remote, self.local, &mut *local),
-                Align => continue,
-                Conflict => return Err("conflict"),
-            };
-            if matches!(step.action, DeleteLocal | DeleteRemote) {
-                preserve(target, dst, path, self.private)?;
-                counts.removals += 1;
-                continue;
-            }
-            if step.action == Upload {
-                counts.attempts += 1
-            } else {
-                counts.reads += 1
-            }
-            let replacing = dst.files.contains_key(path);
-            if replacing {
-                if matches!(self.fault, Fault::BeforeCommit) {
-                    return Err("before-commit");
-                }
-                preserve(target, dst, path, self.private)?;
-            }
-            create_missing(source, src, target, dst, path, self.fault)?;
-            if replacing {
-                counts.replacements += 1
-            } else if step.action == Upload {
-                counts.creates += 1
-            }
-        }
-        Ok(())
-    }
 }

@@ -125,6 +125,7 @@ struct Frame {
     approved: Paths,
     version: u64,
     plan: Plan,
+    writable: bool,
     issued: Instant,
     token: Uuid,
 }
@@ -166,6 +167,7 @@ impl Session {
         self.remote.accept(&remote);
         Ok(Frame {
             plan,
+            writable: !matches!(fault, Fault::Unsupported),
             issued: Instant::now(),
             local,
             remote,
@@ -200,7 +202,7 @@ impl Session {
                 self.pending = None;
                 let view = self.scan(approve, reverse, fault)?;
                 let out = json!({
-                    "token":view.token, "version":view.version,
+                    "token":view.token, "version":view.version, "writable":view.writable,
                     "items":view.plan.items(), "plan":view.plan,
                     "local":view.local, "remote":view.remote, "baseline":self.receipt.base()
                 });
@@ -214,7 +216,20 @@ impl Session {
                 confirm_deletes,
             } => {
                 let preview = self.pending.take().ok_or("stale")?;
-                if preview.token != token || preview.issued.elapsed() > Duration::from_secs(300) {
+                // Serialize the two worker processes on this one disposable
+                // endpoint. Other labs and unrelated workspaces remain independent.
+                let (lease, _) =
+                    storage::binary(&self.home.path.join("writer.lock")).map_err(|_| "lock")?;
+                lease.try_lock().map_err(|_| "busy")?;
+                if !preview.writable {
+                    return Err("unsupported");
+                }
+                let age = if matches!(fault, Fault::Expired) {
+                    Duration::from_secs(301)
+                } else {
+                    preview.issued.elapsed()
+                };
+                if preview.token != token || age >= Duration::from_secs(300) {
                     return Err("stale");
                 }
                 let mut now = self.scan(preview.approved.clone(), false, Fault::None)?;
@@ -225,7 +240,8 @@ impl Session {
                 {
                     return Err("stale");
                 }
-                mock::Executor {
+                super::execute::Executor {
+                    receipt: &mut self.receipt,
                     local: &self.local,
                     private: &self.private,
                     endpoint: &mut self.remote,
@@ -235,15 +251,9 @@ impl Session {
                 }
                 .execute(&preview.plan, &mut now.local, &mut now.remote)?;
                 let verified = self.scan(preview.approved, false, Fault::None)?;
-                if verified
-                    .plan
-                    .steps
-                    .iter()
-                    .any(|s| s.action != compare::Action::Align)
-                {
+                if !verified.plan.steps.is_empty() {
                     return Err("verify");
                 }
-                self.receipt.store(&verified.local, &verified.remote)?;
                 Ok(json!({"verified":self.receipt.base()}))
             }
         }

@@ -40,6 +40,7 @@ export function put(dir,path,bytes){
 export async function createFixture(){
   const run=randomUUID(),home=join(tmpdir(),"omv-sync-"+run);
   mkdirSync(home);
+  writeFileSync(join(home,"writer.lock"),"",{flag:"wx"});
   for(const name of ["A","B","R","R2","PA","PB","seed","outside","evidence"])mkdirSync(join(home,name));
   for(const [path,bytes] of Object.entries(F)){
     const seed=join(home,"seed",path),target=join(home,"A",path);
