@@ -12,7 +12,8 @@ type Page = { id:string; active:boolean; pinned:boolean; scroll:number; source_s
 type Tree = { epoch:string; nodes:Node[]; warnings:string[]; tabs:Page[] };
 type Hit = { id:string; body:boolean; offset:number; snippet:string };
 export type Operation = "choose"|"create"|"switch"|"rename"|"remove"|"refresh"|"close";
-export type Kind="note"|"folder"|"rename"|"move"|"delete"|"trash"|"restore";
+export type Kind="note"|"folder"|"rename"|"move"|"delete"|"trash"|"restore"|"repair";
+export type Repair={ordinal:number;digest:string;target:string;heading:string};
 export type Target={id:string;path:string;directory:boolean};
 
 export const useBooks = defineStore("books",()=>{
@@ -30,7 +31,7 @@ export const useBooks = defineStore("books",()=>{
   const searching=ref(false);
   const searchError=ref("");
   const problem=ref("");
-  const operation=ref<{kind:Kind;target?:Target;destination?:string}>();
+  const operation=ref<{kind:Kind;target?:Target;destination?:string;selection?:Repair}>();
   const recovery=ref(0);
   function edit(kind:Kind,target?:Target,destination?:string){
     if(w.book && !w.busy && !w.session()?.editor.composing) operation.value={kind,target,destination};
@@ -91,14 +92,14 @@ export const useBooks = defineStore("books",()=>{
     cleanup(()=>clearTimeout(timer));
   });
 
-  async function open(id:string,hit?:Hit,anchor?:{offset:number;length:number;line:string}){
+  async function open(id:string,hit?:Hit,anchor?:{offset:number;length:number;line:string},guard?:()=>boolean){
     if(w.busy || !w.book) return;
     const seq=++opening, epoch=w.book, query=w.query;
     const node=byId.value.get(id);
     if(!node || node.directory) return;
     try{
       const file=await invoke<FileData>("open_node",{epoch,id});
-      if(epoch!==w.book || seq!==opening || w.busy || (hit && query!==w.query)) return;
+      if(epoch!==w.book || seq!==opening || guard?.()===false || w.busy || (hit && query!==w.query)) return;
       const existing=w.notes.find(n=>n.node===id);
       if(existing && existing.text!==file.text){
         if(await run("refresh")) w.notice="文件内容有变化，已重新读取，请核对命中位置";
@@ -125,6 +126,7 @@ export const useBooks = defineStore("books",()=>{
         }
         w.notice=anchor?"已定位原文 · "+node.path:"已在源码分屏中定位匹配文字";
       } else w.notice=node.path;
+      return n;
     }catch(e){if(seq===opening && epoch===w.book) w.notice=String(e);}
   }
   function add(node:Node,file:FileData,tab?:Page){

@@ -2,6 +2,9 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch, watchEffect } from "vue";
 import { ChevronLeft, ChevronDown, ChevronRight, ChevronsDownUp, CircleCheck, Columns3, FileText, List, Maximize,
   Minimize, Moon, Pin, Plus, Settings, Sun, X } from "@lucide/vue";
+import LinkChooser from "./LinkChooser.vue";
+import ReferencePanel from "./ReferencePanel.vue";
+import {useCitations} from "./citations";
 import Menu from "./Menu.vue";
 import { status } from "./persistence";
 import BookOperations from "./BookOperations.vue";
@@ -14,6 +17,7 @@ import { actions, defaults, desktop, dirty, keyName, ranges, useWorkspace } from
 import { useBooks } from "./books";
 const w = useWorkspace();
 const books=useBooks();
+const refs=useCitations();
 const files=ref<InstanceType<typeof Files>>();
 const controls = ref<InstanceType<typeof Actions>>();
 watch(()=>books.recovery,()=>nextTick(()=>files.value?.show("恢复草稿")));
@@ -103,7 +107,11 @@ function keydown(e: KeyboardEvent) {
     }
   }
   if (e.isComposing || e.keyCode === 229 || w.session()?.editor.composing || document.querySelector("dialog[open]")) return;
-  if (e.key === "Escape" && !document.querySelector("#popup")) w.focus = false;
+  if(refs.chooser && (e.target as Element).closest("#linkChooser"))return;
+  if (e.key === "Escape" && !document.querySelector("#popup")) {
+    if(refs.visible){refs.hide();e.preventDefault();return;}
+    w.focus=false;
+  }
   const combo = keyName(e);
   if (!combo) return;
   const action = actions.find(k => w.keys[k] === combo);
@@ -180,12 +188,20 @@ onMounted(async () => {
       <EditorPane v-for="n in w.opened" :key="n.id+'-'+n.epoch" :note="n" :active="w.current === n.id"
         @more="controls?.show($event,'more',n)"/>
     </main>
-    <aside id="right">
-      <div class="caption"><List/>目录<span class="spacer"></span>
-        <button class="tool" title="折叠或展开目录" @click="folded.size ? folded.clear() : rows.filter(r => r.parent).forEach(r => folded.add(r.index))">
+    <aside id="right" @keydown.alt.left.prevent="refs.goBack">
+      <div class="caption" :class="{refTabs:w.book}">
+        <template v-if="w.book">
+          <button :aria-pressed="!refs.visible" @click="refs.hide">目录</button>
+          <button id="showRefs" :aria-pressed="refs.visible" @click="refs.show()">引用</button>
+        </template>
+        <template v-else><List/>目录</template>
+        <span class="spacer"></span>
+        <button v-if="refs.visible" id="refClose" class="tool" title="关闭引用" @click="refs.hide"><X/></button>
+        <button v-else class="tool" title="折叠或展开目录" @click="folded.size ? folded.clear() : rows.filter(r => r.parent).forEach(r => folded.add(r.index))">
           <ChevronsDownUp/></button>
       </div>
-      <div class="scroller" id="outline">
+      <ReferencePanel v-if="refs.visible"/>
+      <div v-else class="scroller" id="outline">
         <span v-if="!rows.length" class="empty">暂无标题</span>
         <div class="row" v-for="row in rows" :key="row.index" :style="{'--level':row.depth}"
           :class="{active:w.position === row.index,child:row.depth}">
@@ -197,6 +213,7 @@ onMounted(async () => {
       <div class="grip" id="rightGrip" @pointerdown="drag($event,'r')" @dblclick="p.r = defaults.r"></div>
     </aside>
   </div>
+  <LinkChooser v-if="refs.chooser" :key="refs.chooser.revision"/>
   <footer :inert="w.busy">
     <button id="status" :class="{warning:w.active?.failure || w.active?.draft.review}"
       :title="w.active?.failure || '保存与恢复'" @click="files?.show(w.active?.failure ? '比较磁盘版本' : '恢复草稿')">

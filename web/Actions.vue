@@ -8,8 +8,9 @@ import Preferences from "./Preferences.vue";
 import { desktop, dirty, shortcuts, useWorkspace, type Action, type FileData, type Note } from "./workspace";
 
 const emit=defineEmits<{files:[kind:string]}>();
+import {useCitations} from "./citations";
 import { useBooks } from "./books";
-const books=useBooks();
+const books=useBooks(),refs=useCitations();
 const w = useWorkspace();
 const menu = ref<InstanceType<typeof Menu>>();
 const settings = ref("");
@@ -215,6 +216,7 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
         {label:"更名",icon:FilePenLine,run:()=>books.edit("rename",item)},
         {label:"移动到文件夹",icon:Folder,run:()=>books.edit("move",item)},
         output,
+        {label:"查看引用",run:()=>refs.show(true)},
         {label:"删除",icon:Trash2,danger:true,run:()=>books.edit("delete",item)},
       ];
     }

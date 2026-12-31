@@ -156,25 +156,29 @@ pub(super) fn execute(state: &mut StateData, epoch: &str, request: Request) -> R
                 DiskVersion { .. } => Ok(json!(vault.external(handle)?)),
                 ReloadDocument { ref expected, .. } => {
                     let file = vault.reload(handle, expected)?;
-                    doc.update(expected);
+                    let changed = doc.update(expected);
                     stamp(member);
                     scan.job = None;
+                    scan.refresh_source(node, changed);
                     Ok(json!(file))
                 }
                 SaveDocument { ref text, .. } => {
                     vault.save(handle, text)?;
                     doc.identity = vault.saved_identity(handle)?;
-                    doc.update(text);
+                    let changed = doc.update(text);
                     stamp(member);
                     scan.job = None;
+                    let path = member.path.clone();
+                    let identity = doc.identity.clone();
+                    scan.refresh_source(node, changed);
                     let mut data = state.registry.clone();
                     let entry = data
                         .entries
                         .iter_mut()
                         .find(|e| e.key == key)
                         .ok_or("库已移除")?;
-                    if let Some(tab) = entry.tabs.iter_mut().find(|t| t.path == member.path) {
-                        tab.identity = doc.identity.clone();
+                    if let Some(tab) = entry.tabs.iter_mut().find(|t| t.path == path) {
+                        tab.identity = identity;
                         state.commit(data)?;
                     }
                     Ok(Value::Null)
@@ -186,13 +190,19 @@ pub(super) fn execute(state: &mut StateData, epoch: &str, request: Request) -> R
 }
 
 impl Document {
-    fn update(&mut self, text: &str) {
+    fn update(&mut self, text: &str) -> bool {
+        let old = std::mem::take(&mut self.refs);
+        let metadata = self.source.starts_with("---")
+            || text.trim_start_matches('\u{feff}').starts_with("---");
         self.digest = vault::digest(text);
+        self.refs = citations::parse(text);
+        self.raw = text.to_owned();
         self.source = text
             .strip_prefix('\u{feff}')
             .unwrap_or(text)
             .replace("\r\n", "\n");
         self.folded = self.source.to_ascii_lowercase();
+        metadata || !self.refs.same_titles(&old)
     }
 }
 

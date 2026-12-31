@@ -196,6 +196,7 @@ fn main() {
             library::index::sync_index,
             library::index::index_progress,
             library::joplin::link_report,
+            library::citations::reference,
             library::operations::import_trash,
             library::remember_library,
             library::members::library_io,

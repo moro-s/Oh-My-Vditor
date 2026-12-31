@@ -1,6 +1,7 @@
 import type Editor from "vditor";
 import { project, encode, unpack, mixed } from "./markdown.js";
 import { setPreviews } from "./images.js";
+import { capture } from "./linkSelection";
 import { installSourceHistory } from "./sourceHistory";
 
 export type Mode = ReturnType<Editor["getCurrentMode"]>;
@@ -59,10 +60,21 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
   let range: Range | undefined;
   setPreviews(root, images);
 
+  // Rich undo restores normalized DOM, not the original Markdown bytes.
+  const exact=new Map<string,{source:string;review:boolean}>();
+  function remember(rendered:string,raw:string,needsReview:boolean){
+    // Even identical snapshots may precede a later, non-identical projection.
+    exact.set(rendered,{source:raw,review:needsReview});
+    const budget=Math.min(32,Math.max(2,Math.floor(8_000_000/(1+rendered.length+raw.length))));
+    while(exact.size>budget)exact.delete(exact.keys().next().value!);
+  }
+  function currentValue(rendered:string){
+    return exact.get(rendered) ?? project(source,baseline!,rendered);
+  }
   function refresh() {
     if (disposed || composing || baseline === undefined) return;
     if(readOnly) {update(initial);return;}
-    const next = project(source, baseline, value(editor));
+    const next = currentValue(value(editor));
     const ambiguous = mixed(original) && original.source.split("\n").length !== next.source.split("\n").length;
     update({ source: next.source, review: review || next.review || ambiguous, text: encode(original, next.source) });
   }
@@ -143,13 +155,56 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
     get ready() { return !composing && baseline !== undefined; },
     get composing() { return composing; },
     raw: () => editor.getValue(),
+    linkSelection(trigger:boolean){
+      if(readOnly || disposed || !this.ready)return;
+      refresh();
+      const before=value(editor), current=currentValue(before);
+      const position=capture(editor,range,current.source,before,trigger);
+      if(!position)return;
+      const mode=editor.getCurrentMode();
+      const valid=()=>!disposed && !composing && mode===editor.getCurrentMode() && position.valid() && value(editor)===before;
+      return {...position,valid,insert(markdown:string){
+        if(!valid())return false;
+        position.restore();
+        const v=editor.vditor;
+        const {left,right}=position.parts;
+        const next=left+markdown+right;
+        cancelPendingHistory(editor);
+        v.undo?.addToUndoStack(v);
+        remember(before,current.source,current.review);
+        if(mode==="sv"){
+          const el=v.sv!.element;
+          el.setRangeText(markdown,left.length,current.source.length-right.length,"end");
+          el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:markdown}));
+        }else{
+          editor.setValue(next);
+          cancelPendingHistory(editor);
+          const el=v[mode]!.element;
+          const links=el.querySelectorAll('a,[data-type=link]');
+          const link=Array.from(links).find(a=>a.getAttribute("href")===markdown.slice(markdown.lastIndexOf("](")+2,-1));
+          const caret=document.createRange();
+          if(link)caret.setStartAfter(link);
+          else caret.setStart(el,el.childNodes.length);
+          caret.collapse(true);
+          const sel=window.getSelection();
+          sel?.removeAllRanges();sel?.addRange(caret);
+        }
+        source=next;
+        review ||= current.review;
+        baseline=value(editor);
+        remember(baseline,next,review);
+        refresh();
+        v.undo?.addToUndoStack(v);
+        return true;
+      }};
+    },
     insertAttachment(markdown:string) {
       if(disposed || !this.ready) return false;
       const v=editor.vditor;
       // Compare this insertion with the immediately preceding text. A
       // previous edit outside the table must not prevent a one-cell patch.
       const before=value(editor);
-      const current=project(source,baseline!,before);
+      const current=currentValue(before);
       source=current.source;
       review ||= current.review;
       baseline=before;
@@ -179,11 +234,12 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
     },
     switchMode(next: Mode) {
       if (!this.ready || next === editor.getCurrentMode()) return;
-      const current = readOnly ? initial : project(source, baseline!, value(editor));
+      const current = readOnly ? initial : currentValue(value(editor));
       source = current.source;
       review ||= current.review;
       baseline = undefined;
       range = undefined;
+      exact.clear();
       root.querySelector<HTMLButtonElement>('.vditor-toolbar button[data-mode="' + next + '"]')!.click();
       editor.setValue(source, true);
       protect();

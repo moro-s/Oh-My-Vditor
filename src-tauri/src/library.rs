@@ -19,6 +19,8 @@ use uuid::Uuid;
 
 #[path = "attachments.rs"]
 pub mod attachments;
+#[path = "citations.rs"]
+pub mod citations;
 #[path = "index.rs"]
 pub mod index;
 #[path = "joplin.rs"]
@@ -237,6 +239,8 @@ struct Node {
     modified: u64,
 }
 struct Document {
+    raw: String,
+    refs: citations::Parsed,
     identity: Id,
     parent: Id,
     digest: String,
@@ -265,6 +269,7 @@ pub struct Hit {
 }
 
 struct Scan {
+    relations: std::sync::OnceLock<citations::Graph>,
     job: Option<Arc<index::Job>>,
     uploads: HashMap<String, attachments::Upload>,
     entry: Entry,
@@ -279,6 +284,7 @@ impl Scan {
         let _root = entry.pin()?;
         let mut scan = Self {
             job: None,
+            relations: Default::default(),
             uploads: HashMap::new(),
             entry,
             epoch: token(),
@@ -376,6 +382,8 @@ impl Scan {
                             identity,
                             parent: parent.id.clone(),
                             digest: vault::digest(&raw),
+                            refs: citations::parse(&raw),
+                            raw,
                             folded: source.to_ascii_lowercase(),
                             source,
                         },

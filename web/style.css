@@ -93,9 +93,8 @@ aside{min-height:0;min-width:0;background:var(--panel);position:relative;display
 .row:hover,.entry:hover{background:var(--hover)}
 .contextTarget{outline:1px solid var(--accent);outline-offset:-1px}
 .entry.contextTarget:not(.active){background:var(--soft)}
-.row.active,.entry.active,.row.active .arrow,.row.active .truncate{color:var(--accent)!important}
-.row.active,.entry.active{background:var(--on)}
-.row.active:after{content:'';position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:9px;background:var(--accent)}
+.row.active,.entry.active{background:var(--selection);color:var(--fg);font-weight:600;border-radius:3px}
+.row.active .truncate,.row.active .arrow{color:inherit}
 .grip{position:absolute;z-index:6;top:0;width:7px;bottom:0;cursor:col-resize;touch-action:none}
 #leftGrip{right:-4px}#rightGrip{left:-4px}
 .swapped #leftGrip{left:-4px;right:auto}.swapped #rightGrip{right:-4px;left:auto}
@@ -211,7 +210,7 @@ footer .sep{height:12px;margin:0 -5px}
 .popup button span{flex:1;max-width:230px;text-align:left;overflow:hidden;text-overflow:ellipsis}
 .popup button>.lucide{color:var(--muted);width:15px}
 .popup button>.check,.popup button[aria-expanded=true]>.lucide{color:var(--accent)}
-.popup button[aria-expanded=true]{background:var(--on);color:var(--accent)}
+.popup button[aria-expanded=true]{background:var(--selection);color:var(--fg);border-radius:3px}
 .formats{min-width:174px;z-index:21}
 .formats .extension{flex:none;color:var(--muted);font-size:12px}
 #popup hr{border:0;border-top:1px solid var(--line)}
@@ -238,7 +237,7 @@ dialog.preferences{width:min(676px,96vw)}
 #tabs{display:flex;flex-direction:column;padding:16px 10px;background:var(--panel);border-right:1px solid var(--line);gap:5px;overflow:auto}
 #tabs button{justify-content:flex-start;gap:10px;color:var(--text);font-size:14px;padding:8px 12px}
 #tabs .lucide{width:16px;color:var(--muted)}
-#tabs .active{color:var(--accent);background:var(--on)}
+#tabs .active{color:var(--fg);font-weight:600;background:var(--selection);border-radius:3px}
 #tabs .active .lucide{color:inherit}
 #settingsPane{min-height:0;background:var(--back);padding:20px 26px;display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin}
 #settingsTitle{margin:0 0 12px;font-size:17px;color:var(--fg)}
@@ -347,7 +346,7 @@ footer{white-space:nowrap}
 .compareFiles{grid-template-columns:repeat(2,minmax(0,1fr))}
 .versions .scroller{max-height:44vh}
 .versions button{width:100%}
-.versions .chosen{color:var(--accent);background:var(--on)}
+.versions .chosen{color:var(--fg);font-weight:600;background:var(--selection);border-radius:3px}
 #find .snippet{white-space:pre-wrap;padding:8px;background:var(--block)}
 #find mark{background:var(--accent);color:var(--top)}
 .savePrefs{overflow:auto;padding-right:6px;font-size:13px}
@@ -407,3 +406,11 @@ footer{white-space:nowrap}
 #organize .reportItem{display:grid;justify-items:start;text-align:left;width:100%;gap:4px;padding:8px}
 .reportItem span{max-width:100%}
 #left .caption .tool.on{color:var(--accent)}
+
+.refTools{display:flex;margin-left:auto;flex:none}
+.refTools .tool{min-width:24px;min-height:24px}
+#right .refTabs{gap:3px;padding:0 9px}
+.refTabs button{min-height:28px;min-width:28px;padding:0 7px;font-size:13px;color:var(--muted)}
+.refTabs button[aria-pressed=true]{color:var(--fg);border-radius:0;box-shadow:inset 0 -2px var(--accent)}
+@container(max-width:730px){.toolbar:has(.refTools) .format{overflow-x:auto;scrollbar-width:none}}
+@container(max-width:410px){.refTools .tool{width:25px}}

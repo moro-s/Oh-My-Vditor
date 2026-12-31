@@ -3,7 +3,7 @@
 use super::*;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io::Write, sync::atomic::AtomicUsize};
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 #[derive(Default)]
 pub(super) struct Job {
     request: String,
@@ -34,6 +34,7 @@ struct Row {
     title: String,
     folded: String,
     links: Vec<(bool, String)>,
+    references: citations::Parsed,
 }
 #[derive(Serialize, Deserialize)]
 struct Cache {
@@ -56,7 +57,7 @@ fn read(path: &Path, root: &Id) -> Result<Cache> {
 struct Work {
     root: Id,
     dir: PathBuf,
-    docs: Vec<(String, Id, String, String)>,
+    docs: Vec<(String, Id, String, String, citations::Parsed)>,
     job: Arc<Job>,
 }
 struct Ready {
@@ -91,10 +92,13 @@ impl Work {
         }
         let mut rows = BTreeMap::new();
         let mut reused = 0;
-        for (path, id, source, digest) in self.docs {
+        for (path, id, source, digest, refs) in self.docs {
             self.job.check()?;
             let row = if let Some(row) = old.remove(&path).filter(|r| {
-                r.id == id && r.digest == digest && r.folded == source.to_ascii_lowercase()
+                r.id == id
+                    && r.digest == digest
+                    && r.references == refs
+                    && r.folded == source.to_ascii_lowercase()
             }) {
                 reused += 1;
                 row
@@ -109,6 +113,7 @@ impl Work {
                         .to_owned(),
                     folded: source.to_ascii_lowercase(),
                     links: attachments::links(&source).collect(),
+                    references: refs,
                 }
             };
             rows.insert(path, row);
@@ -209,6 +214,7 @@ pub async fn sync_index(
                         d.identity.clone(),
                         d.source.clone(),
                         d.digest.clone(),
+                        d.refs.clone(),
                     )
                 })
             })

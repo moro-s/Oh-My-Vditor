@@ -1,6 +1,6 @@
 import {ref,watch,onBeforeUnmount,onMounted,type Ref} from "vue";
 import {useWorkspace,type Note} from "./workspace";
-import {useBooks} from "./books";
+import {useCitations} from "./citations";
 import {invoke} from "./persistence";
 import {setPreviews,renderedLink} from "./images.js";
 import {attachmentDropOffset} from "./markdown.js";
@@ -60,7 +60,7 @@ function atDrop(el:HTMLElement,e:DragEvent){
 }
 
 export function useAttachments(host:Ref<HTMLElement|undefined>,n:Note){
-  const w=useWorkspace(),books=useBooks();
+  const w=useWorkspace(),refs=useCitations();
   const tasks=ref<Task[]>([]),running=ref(false),warnings=ref<string[]>([]),targets=ref<string[]>([]);
   let version=0,disposed=false;
   const events=new AbortController();
@@ -98,7 +98,7 @@ export function useAttachments(host:Ref<HTMLElement|undefined>,n:Note){
         await request("open",{href,expected});
       }else{
         const dest=await request<Destination>("navigate",{href});
-        if(epoch===w.book && w.active===n)await books.open(dest.id,undefined,dest.anchor);
+        if(epoch===w.book && w.active===n)await refs.navigate(dest);
       }
     }catch(e){if(epoch===w.book)w.notice=String(e);}
   }
