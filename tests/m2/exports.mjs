@@ -93,15 +93,17 @@ await runDesktop(async p=>{
     }
   }
   await p.locator("#editor [data-view=sv]").click();
+  // The mocked picker can return before Vditor adds its debounced undo entry.
+  const undo=p.locator("#editor [data-type=undo]:not(.vditor-menu--disabled)");
   await source.fill("前台编辑");await p.locator(".current .dot").waitFor();
   assert.match(await copy("笔记",1),/前台编辑/);
   await p.locator(".current .dot").waitFor();
   assert.deepEqual(manifest(a),initial);
-  await p.locator("#editor [data-type=undo]").click();
+  await undo.click();
   await p.waitForFunction(()=>document.querySelector("#editor textarea.vditor-sv").value.includes("文末标记"));
   console.log("O01/O02/O03 current, background, unopened, three modes, no writes, undo OK");
   await select(p,"后台.md");
-  await p.locator("#editor [data-type=undo]").click();
+  await undo.click();
   await p.waitForFunction(()=>document.querySelector("#editor textarea.vditor-sv").value==="原始");
   await p.locator('#tools [title="全局设置"]').click();
   await click(p,"#tabs","保存与恢复");
