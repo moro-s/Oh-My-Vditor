@@ -18,14 +18,8 @@ await runDesktop(async (p,context)=>{
     const keys=async list=>p.evaluate(list=>{
       for(const key of list){
         const event=new KeyboardEvent("keydown",{key,keyCode:229,isComposing:true,bubbles:true,cancelable:true});
-        // The chooser listens on window in capture. Check before Vditor's own
-        // textarea handler, which calls preventDefault for every Escape.
-        let passed=false;
-        const check=e=>{if(e===event)passed=!e.defaultPrevented;};
-        document.addEventListener("keydown",check,true);
-        document.activeElement.dispatchEvent(event);
-        document.removeEventListener("keydown",check,true);
-        if(!passed)throw Error("选择器拦截了组合键 "+key);
+        // Check the entire dispatch, including Vditor's own key handlers.
+        if(!document.activeElement.dispatchEvent(event))throw Error("组合键被取消 "+key);
       }
     },list);
     await compose("quxiao");
@@ -37,7 +31,7 @@ await runDesktop(async (p,context)=>{
     await compose("zhoubao");
     await p.waitForTimeout(3100);
     await f.verify(true);
-    await keys(["ArrowDown","ArrowUp","Enter"]);
+    await keys(["ArrowDown","ArrowUp","ArrowLeft","ArrowRight"," ","Enter"]);
     await cdp.send("Input.insertText",{text:"周报"});
     await p.waitForFunction(()=>document.querySelector("#linkChooser .find input")?.value==="周报"
       && !document.querySelector("#linkChooser .chosen") && document.querySelector("#linkChooser [aria-selected=true]")?.title.includes("周报"));

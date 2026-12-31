@@ -21,19 +21,20 @@ function bookmark(n:Note){
   const sel=window.getSelection();
   const range=sel?.rangeCount && el.contains(sel.anchorNode)?sel.getRangeAt(0).cloneRange():null;
   const focus=document.activeElement as HTMLElement;
-  const key=focus?.dataset.place;
-  return {id:n.id,revision:n.revision,mode:n.mode,top:n.scroll,source:n.sourceScroll,
+  const place=focus?.dataset.place;
+  const panel=place?{place,count:focus.closest("section")?.querySelectorAll("[data-place]").length??0}:null;
+  return {id:n.id,revision:n.revision,mode:n.mode,top:n.scroll,source:n.sourceScroll,panel,
     restore(){
       if(n.mode==="sv")input.setSelectionRange(start,end);
       else if(range && el.contains(range.startContainer)){sel?.removeAllRanges();sel?.addRange(range);}
-      const dest=key?document.querySelector<HTMLElement>('[data-place="'+CSS.escape(key)+'"]'):focus;
-      dest?.focus({preventScroll:true});
-      if(key)dest?.scrollIntoView({block:"nearest"});
+      if(!panel)focus?.focus({preventScroll:true});
     }};
 }
 export const useCitations=defineStore("citations",()=>{
   const w=useWorkspace(),books=useBooks();
   const visible=ref(false),chooser=shallowRef<Choice>();
+  const returnFocus=shallowRef<{place:string;count:number;from:Element|null}>();
+  watch(()=>[w.current,w.book,visible.value],()=>{returnFocus.value=undefined;},{flush:"sync"});
   const history=shallowRef<ReturnType<typeof bookmark>[]>([]);
   let layout:{focus:boolean;right:boolean;button:HTMLElement|null}|undefined;
   let seq=0;
@@ -125,10 +126,11 @@ export const useCitations=defineStore("citations",()=>{
         if(body)body.scrollTop=step.top;
         if(input)input.scrollTop=step.source;
         step.restore();
+        if(step.panel && visible.value)returnFocus.value={...step.panel,from:document.activeElement};
         w.notice="已返回 · "+n.relative;
       });
     }catch(e){if(token===seq)w.notice=String(e);}
   }
   const canReturn=computed(()=>!!history.value.length);
-  return {visible,chooser,choose,cancel,show,hide,navigate,jump,canReturn,goBack};
+  return {visible,chooser,choose,cancel,show,hide,navigate,jump,canReturn,goBack,returnFocus};
 });

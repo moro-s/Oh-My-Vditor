@@ -139,6 +139,14 @@ export function mountEditor(root: HTMLElement, tools: HTMLElement, text: string,
       selection.collapse(body, 0);
     }
   }, { capture: true, signal });
+  // Vditor 4.0.1 cancels Escape even during composition. Leave the native
+  // default action intact and keep candidate controls out of its key handler.
+  root.addEventListener("keydown", e => {
+    if ((composing || e.isComposing || e.keyCode === 229) &&
+        ["Escape", "Enter", " ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+      e.stopPropagation();
+    }
+  }, { capture: true, signal });
   root.addEventListener("compositionstart", () => { composing = true; }, { signal });
   root.addEventListener("compositionend", () => {
     composing = false;

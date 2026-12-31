@@ -20,6 +20,20 @@ watch(()=>[w.book,node.value,w.savedRevision,retry.value,limit.value],(values,pr
   request<Panel>(w.book,{action:"panel",id:node.value,limit:limit.value})
     .then(p=>{if(live)panel.value=p;}).catch(e=>{if(live)error.value=String(e);});
 },{immediate:true,flush:"sync"});
+// Both the request and the DOM update can finish after the editor returns.
+// Restore a paginated row only while the user hasn't moved focus elsewhere.
+watch(()=>[refs.returnFocus,panel.value,error.value],()=>{
+  const target=refs.returnFocus;
+  if(!target)return;
+  if(!error.value && document.activeElement===target.from){
+    if(!panel.value)return;
+    if(target.count>limit.value){limit.value=target.count;return;}
+    const button=document.querySelector<HTMLElement>('#references [data-place="'+CSS.escape(target.place)+'"]');
+    button?.focus({preventScroll:true});
+    button?.scrollIntoView({block:"nearest"});
+  }
+  refs.returnFocus=undefined;
+},{flush:"post"});
 const groups=computed(()=>{
   const raw=panel.value!;
   const pending=raw.outgoing.filter(r=>r.issue);
