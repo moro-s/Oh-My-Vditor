@@ -8,7 +8,9 @@
 
 M0.5 已通过 Windows 构建复验。M1 已通过 32 项验收，合入 `release/v0.1.0` 后通过 [Windows Build #9](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52734094228) 下载复验。详见 [M1 开发计划](M1-Plan.md)、[验收标准](M1-Acceptance.md)和[实测报告](M1.md)。
 
-[M2.0 技术验证](M2.0.md)、[M2.1 只读工作区验证](M2.1.md)、[M2.2 文件操作验证](M2.2.md)、[M2.3 引用与附件验证](M2.3.md)和 [M2.4 整理与检索验证](M2.4.md)分别记录。M2.5 和 M2.6 已完成，[M2 本机验收](M2.md) 50 项通过。范围见[开发计划](M2-Plan.md)和[验收标准](M2-Acceptance.md)。应用图标保留在 Windows 标题栏，菜单栏从“文件”开始。
+[M2.0 技术验证](M2.0.md)、[M2.1 只读工作区验证](M2.1.md)、[M2.2 文件操作验证](M2.2.md)、[M2.3 引用与附件验证](M2.3.md)和 [M2.4 整理与检索验证](M2.4.md)分别记录。M2.5 和 M2.6 已完成，[M2 验收](M2.md) 50 项通过，合入 `release/v0.1.0` 后通过 [Windows Build #12 下载复验](M2.md#合并后-windows-复验)。范围见[开发计划](M2-Plan.md)和[验收标准](M2-Acceptance.md)。应用图标保留在 Windows 标题栏，菜单栏从“文件”开始。
+
+下一步计划为[文档互引与反向链接](References-Plan.md)，[独立验收标准](References-Acceptance.md)已列出。当前可用已保存的库内 Markdown 相对链接及唯一标题跳转，双链选择器和反向链接面板尚未实现。
 
 ## 想解决的三个问题
 
