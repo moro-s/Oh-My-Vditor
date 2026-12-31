@@ -150,6 +150,7 @@ for(const action of ["create","replace","delete"]){
       if(creating)assert.ok(!readdirSync(ctx.dir("R")).includes("新增"));
     }
     if(!creating){
+      assert.equal(JSON.parse(read(ctx,"PA/progress-R.json")).attempts.at(-1).phase,"aborted");
       backup(ctx,"A",p,F[p]);
       const file=ctx.dir("R/"+p);
       chmodSync(file,0o444);

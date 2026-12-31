@@ -3,6 +3,7 @@ use super::{
     manifest::{Manifest, Paths},
     mock::{self, Counts, Fault, Remote},
     receipt::Receipt,
+    recovery::{self, Journal, Phase},
     scope::{Names, Root},
     Result,
 };
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use std::{
     collections::BTreeMap,
-    io::{BufRead, Read, Write},
+    io::{Read, Write},
     path::Path,
 };
 use uuid::Uuid;
@@ -82,7 +83,7 @@ impl Grant {
             return Err("grant");
         }
         std::fs::File::create_new(grant.with_extension("used")).map_err(|_| "replay")?;
-        let receipt = Receipt::load(&private.path, endpoint, &local, &remote)?;
+        let (journal, receipt) = Journal::open(&private, endpoint, &local, &remote)?;
         Ok(Session {
             home,
             private,
@@ -90,6 +91,7 @@ impl Grant {
             remote: Remote::new(remote),
             parents: self.parents,
             receipt,
+            journal,
             pending: None,
             revoked: false,
         })
@@ -108,6 +110,9 @@ enum Request {
         fault: Fault,
     },
     Cancel {},
+    Rebind {
+        token: Uuid,
+    },
     Fill {
         token: Uuid,
         #[serde(default)]
@@ -142,6 +147,7 @@ struct Frame {
     approved: Paths,
     version: u64,
     plan: Plan,
+    progress: Value,
     review: Option<resolve::Review>,
     writable: bool,
     issued: Instant,
@@ -154,12 +160,16 @@ struct Session {
     remote: Remote,
     parents: BTreeMap<String, storage::Id>,
     receipt: Receipt,
+    journal: Journal,
     pending: Option<Frame>,
     revoked: bool,
 }
 impl Session {
     fn scan(&mut self, approved: Paths, reverse: bool, fault: Fault) -> Result<Frame> {
         self.receipt.current()?;
+        self.journal.current()?;
+        self.journal
+            .check_backups(&mut self.receipt, &self.local, &self.remote.root);
         for path in &approved {
             super::scope::validate(path)?;
         }
@@ -181,10 +191,12 @@ impl Session {
             .remote
             .list(&approved, &self.receipt.tracked, reverse, fault)?;
         mock::compatible(&local, &remote, self.receipt.base())?;
-        let plan = compare::plan(self.receipt.base(), &local, &remote)?;
+        let mut plan = compare::plan(self.receipt.base(), &local, &remote)?;
+        let progress = self.journal.status(&local, &remote, &mut plan);
         self.remote.accept(&remote);
         Ok(Frame {
             plan,
+            progress,
             review: None,
             writable: !matches!(fault, Fault::Unsupported),
             issued: Instant::now(),
@@ -214,7 +226,8 @@ impl Session {
             return Err("stale");
         }
         let now = self.scan(preview.approved.clone(), false, Fault::None)?;
-        if now.local != preview.local
+        if now.progress != preview.progress
+            || now.local != preview.local
             || now.remote != preview.remote
             || preview.version != now.version
             || preview.plan != now.plan
@@ -229,6 +242,14 @@ impl Session {
         }
         let _root = self.home.pin()?;
         let _private = self.private.pin()?;
+        if self.journal.quarantine.is_some()
+            && !matches!(
+                request,
+                Request::Cancel {} | Request::Preview { .. } | Request::Rebind { .. }
+            )
+        {
+            return Err("quarantined");
+        }
         match request {
             Request::CheckNames { paths } => {
                 let mut names = Names::default();
@@ -236,6 +257,12 @@ impl Session {
                     names.register(&path, false)?;
                 }
                 Ok(json!("valid"))
+            }
+            Request::Rebind { token } => {
+                let (_lease, _, _) = self.recheck(token, Fault::None)?;
+                self.journal
+                    .rebind(&mut self.receipt, &self.local, &self.remote.root)?;
+                Ok(json!("rebound"))
             }
             Request::Cancel {} => {
                 self.pending = None;
@@ -249,7 +276,7 @@ impl Session {
                 self.pending = None;
                 let view = self.scan(approve, reverse, fault)?;
                 let out = json!({
-                    "token":view.token, "version":view.version, "writable":view.writable,
+                    "token":view.token, "version":view.version, "writable":view.writable && self.journal.quarantine.is_none(),"progress":view.progress,
                     "items":view.plan.items(), "plan":view.plan,
                     "local":view.local, "remote":view.remote, "baseline":self.receipt.base()
                 });
@@ -279,6 +306,7 @@ impl Session {
                 if !verified.plan.steps.is_empty() {
                     return Err("verify");
                 }
+                self.journal.finish(None)?;
                 Ok(json!({"verified":self.receipt.base()}))
             }
             Request::Restore { token, backup } => {
@@ -311,17 +339,19 @@ impl Session {
                 super::execute::Executor {
                     receipt: &mut self.receipt,
                     local: &self.local,
-                    private: &self.private,
+                    journal: &mut self.journal,
                     endpoint: &mut self.remote,
                     confirmed: &confirm_deletes,
                     updates,
                     fault,
                 }
                 .execute(&preview.plan, &mut now.local, &mut now.remote)?;
+                fault.signal(Phase::Final, preview.plan.steps.len())?;
                 let verified = self.scan(preview.approved, false, Fault::None)?;
                 if !verified.plan.steps.is_empty() {
                     return Err("verify");
                 }
+                self.journal.finish(None)?;
                 Ok(json!({"verified":self.receipt.base()}))
             }
         }
@@ -330,7 +360,7 @@ impl Session {
 fn send(result: Result<Value>, counts: &Counts) {
     let response = match result {
         Ok(value) => json!({"ok":value,"counts":counts}),
-        Err(code) => json!({"error":code,"counts":counts}),
+        Err(code) => json!({"error":code,"next":recovery::suggestion(code),"counts":counts}),
     };
     println!("SYNC {response}");
     std::io::stdout().flush().unwrap();
@@ -344,10 +374,10 @@ fn worker() {
         assert!(serde_json::from_str::<Grant>(r#"{"root":"R"}"#).is_err());
         return;
     }
-    let mut lines = std::io::stdin()
-        .lock()
-        .lines()
-        .map_while(std::result::Result::ok);
+    let mut lines = std::iter::from_fn(|| {
+        let mut line = String::new();
+        (std::io::stdin().read_line(&mut line).ok()? > 0).then_some(line)
+    });
     let grant = lines
         .next()
         .and_then(|s| serde_json::from_str::<Grant>(&s).ok())
@@ -364,7 +394,16 @@ fn worker() {
         let result = serde_json::from_str(&line)
             .map_err(|_| "request")
             .and_then(|r| session.run(r));
+        let result = result.or_else(|code| {
+            let _profile = session.private.pin()?;
+            session.journal.finish(Some(code))?;
+            Err(code)
+        });
         if let Err(code) = result {
+            if code == "private-write" {
+                session.journal.quarantine = Some(code);
+                session.receipt.detach();
+            }
             session.pending = None;
             if matches!(
                 code,

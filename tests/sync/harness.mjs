@@ -55,16 +55,34 @@ export async function openCase(build,id,fn){
     const done=once(child,"exit");
     children.add(child);
     const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
-    async function call(data,want){
+    async function call(data,want,signal){
+      let reached=false;
       const timer=setTimeout(()=>child.kill(),90000);
       try{
         child.stdin.write(JSON.stringify(data)+"\n");
         while(true){
-          const {value,done}=await lines.next();
-          assert.ok(!done,"native worker stopped");
+          const {value,done:ended}=await lines.next();
+          assert.ok(!ended,"native worker stopped");
           if(!value.startsWith("SYNC "))continue;
           const response=JSON.parse(value.slice(5));
           const request=data===grant?{action:"start",side:data.side,endpoint:data.endpoint}:data;
+          if(response.event){
+            assert.ok(signal&&!reached,"unexpected boundary");
+            assert.deepEqual(response,{event:data.fault.barrier.at,index:data.fault.barrier.index});
+            reached=true;
+            record({pid:child.pid,request,response,signal});
+            if(signal==="kill"){
+              assert.ok(child.kill("SIGKILL"));
+              const exit=await done;
+              assert.notEqual(exit[0],0);
+              record({pid:child.pid,request:{action:"terminated"},response:{exit}});
+              children.delete(child);
+              return;
+            }
+            child.stdin.write(signal+"\n");
+            continue;
+          }
+          if(signal)assert.ok(reached,"worker did not reach expected boundary "+JSON.stringify(response).slice(0,240));
           record({pid:child.pid,request,response});
           if(Array.isArray(want))assert.ok(want.includes(response.error),JSON.stringify(response));
           else assert.equal(response.error,want,JSON.stringify(response).slice(0,320));
@@ -97,7 +115,7 @@ export async function openCase(build,id,fn){
     assert.deepEqual(final.outside,initial.outside);
     assert.deepEqual(final.seed,initial.seed);
     assert.deepEqual(final.R2,initial.R2);
-    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(k=>k==="verified-R.json"||/^[a-f0-9-]+\.(backup|intent|copy)$/.test(k)||/^[a-f0-9-]+\.(grant|used)$/.test(k)));
+    for(const profile of ["PA","PB"])assert.ok(Object.keys(final[profile]).every(k=>/^(verified|progress)-R2?\.(json|previous)$/.test(k)||/^[a-f0-9-]+\.(backup|intent|copy|quarantine)$/.test(k)||/^[a-f0-9-]+\.(grant|used)$/.test(k)));
     console.log(id,"OK");
   }finally{
     for(const child of children)if(child.exitCode===null)child.kill();

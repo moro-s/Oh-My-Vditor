@@ -6,5 +6,6 @@ mod lab;
 mod manifest;
 mod mock;
 mod receipt;
+mod recovery;
 mod scope;
 type Result<T> = std::result::Result<T, &'static str>;

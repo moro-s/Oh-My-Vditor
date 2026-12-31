@@ -53,7 +53,7 @@ pub(super) struct Content {
     pub bytes: u64,
     pub sha256: String,
 }
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Entry {
     #[serde(flatten)]
     pub content: Content,

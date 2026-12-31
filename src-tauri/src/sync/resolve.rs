@@ -193,7 +193,13 @@ fn copy_plan(
                 return Err("copy-log");
             }
             for (key, data) in [("local", &f.local), ("remote", &f.remote)] {
-                if saved[key] != json!(data.files.get(&name)) {
+                if saved[key] != json!(data.files.get(&name))
+                    && !(saved[key].is_null()
+                        && data
+                            .files
+                            .get(&name)
+                            .is_some_and(|e| s.journal.proves(&name, key == "local", e)))
+                {
                     return Err("copy-changed");
                 }
             }

@@ -2,6 +2,7 @@
 //! carries no history. An explicit Absent is retained across restarts.
 use super::{
     manifest::{Content, Entry, Paths},
+    recovery::{decode, save, seal, Snapshot},
     scope::{Names, Root},
     Result,
 };
@@ -40,34 +41,47 @@ struct Record {
 }
 pub(super) struct Receipt {
     path: PathBuf,
-    original: Option<(storage::Id, String)>,
+    pub original: Option<Snapshot>,
     record: Record,
     pub tracked: Paths,
 }
 
-fn read(path: &Path) -> Result<Option<(storage::Id, String)>> {
-    match path.symlink_metadata() {
-        Ok(_) => storage::read(path).map(Some).map_err(|_| "receipt"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("receipt"),
-    }
-}
-
 impl Receipt {
-    pub fn load(profile: &Path, endpoint: &str, local: &Root, remote: &Root) -> Result<Self> {
+    pub fn open(profile: &Path, endpoint: &str, local: &Root, remote: &Root) -> Result<Self> {
         let path = profile.join(format!("verified-{endpoint}.json"));
-        let original = read(&path)?;
-        let record: Record = match &original {
-            Some((_, data)) => serde_json::from_str(data).map_err(|_| "receipt")?,
-            None => Record {
+        let original = Snapshot::read(&path)?;
+        Ok(Self {
+            path,
+            original,
+            record: Record {
                 schema: 2,
                 local: local.id.clone(),
                 remote: remote.id.clone(),
                 files: Baseline::new(),
                 identities: BTreeMap::new(),
             },
+            tracked: Paths::new(),
+        })
+    }
+    pub fn detach(&mut self) {
+        self.record.files.clear();
+        self.record.identities.clear();
+        self.tracked.clear();
+    }
+    pub fn reset(&mut self) -> Result<()> {
+        self.detach();
+        self.original = save(&self.path, &self.original, &seal(&self.record)?)?;
+        Ok(())
+    }
+    pub fn load(&mut self) -> Result<()> {
+        let Some(raw) = &self.original else {
+            return Ok(());
         };
-        if record.schema != 2 || record.local != local.id || record.remote != remote.id {
+        let record: Record = decode(raw.text()?)?;
+        if record.schema != 2
+            || record.local != self.record.local
+            || record.remote != self.record.remote
+        {
             return Err("receipt");
         }
         let mut names = Names::default();
@@ -85,12 +99,9 @@ impl Receipt {
         if !tracked.iter().eq(record.identities.keys()) {
             return Err("receipt");
         }
-        Ok(Self {
-            path,
-            original,
-            record,
-            tracked,
-        })
+        self.record = record;
+        self.tracked = tracked;
+        Ok(())
     }
     pub fn identity(&self, path: &str, local: bool) -> Option<&storage::Id> {
         self.record
@@ -102,7 +113,7 @@ impl Receipt {
         &self.record.files
     }
     pub fn current(&self) -> Result<()> {
-        if read(&self.path)? != self.original {
+        if Snapshot::read(&self.path)? != self.original {
             return Err("receipt-changed");
         }
         Ok(())
@@ -136,17 +147,7 @@ impl Receipt {
             files,
             identities,
         };
-        let text = serde_json::to_string(&next).map_err(|_| "receipt")?;
-        if let Some((id, old)) = &self.original {
-            storage::replace(&self.path, id, old, &text, |_, _| Ok(())).map_err(|_| "receipt")?;
-        } else {
-            crate::publish_copy(&self.path, text.as_bytes()).map_err(|_| "receipt")?;
-        }
-        let saved = storage::read(&self.path).map_err(|_| "receipt")?;
-        if saved.1 != text {
-            return Err("receipt");
-        }
-        self.original = Some(saved);
+        self.original = save(&self.path, &self.original, &seal(&next)?)?;
         self.tracked = next.identities.keys().cloned().collect();
         self.record = next;
         Ok(())

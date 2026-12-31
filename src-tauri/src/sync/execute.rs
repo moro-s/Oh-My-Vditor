@@ -4,6 +4,7 @@ use super::{
     manifest::{Content, Entry, Manifest, Paths},
     mock::{Fault, Remote},
     receipt::Receipt,
+    recovery::{Journal, Phase, Source},
     scope::{self, Root},
     Result,
 };
@@ -15,7 +16,6 @@ use std::{
     io::{Read, Seek, Write},
     path::Path,
 };
-use uuid::Uuid;
 
 fn pin_chain(
     root: &Root,
@@ -58,7 +58,7 @@ pub(super) fn verify(file: &mut fs::File, expected: &Content) -> Result<()> {
 pub(super) struct Executor<'a> {
     pub receipt: &'a mut Receipt,
     pub local: &'a Root,
-    pub private: &'a Root,
+    pub journal: &'a mut Journal,
     pub endpoint: &'a mut Remote,
     pub confirmed: &'a Paths,
     pub updates: bool,
@@ -105,6 +105,8 @@ impl Executor<'_> {
         if matches!(self.fault, Fault::Unsupported) {
             return Err("unsupported");
         }
+        self.journal
+            .begin(plan.steps.iter().map(|s| s.path.clone()).collect())?;
         for (index, step) in plan.steps.iter().enumerate() {
             self.receipt.current()?;
             let path = &step.path;
@@ -122,7 +124,7 @@ impl Executor<'_> {
                     transfer(
                         (self.local, local),
                         (&self.endpoint.root, remote),
-                        self.private,
+                        self.journal,
                         step,
                         fault,
                     )?;
@@ -143,7 +145,7 @@ impl Executor<'_> {
                     transfer(
                         (&self.endpoint.root, remote),
                         (self.local, local),
-                        self.private,
+                        self.journal,
                         step,
                         fault,
                     )?;
@@ -161,7 +163,12 @@ impl Executor<'_> {
             let _r = checked(&self.endpoint.root, remote, path)?;
             self.receipt
                 .advance(path, local.files.get(path), remote.files.get(path))?;
+            fault.signal(Phase::Checkpoint, index + 1)?;
+            self.journal.checkpoint(path)?;
             self.endpoint.counts.verified += 1;
+            if index + 1 < plan.steps.len() {
+                fault.signal(Phase::Between, index + 1)?;
+            }
         }
         Ok(())
     }
@@ -228,7 +235,7 @@ fn stage(input: &mut dyn Read, output: &mut fs::File, entry: &Content, fault: Fa
 pub(super) fn transfer(
     (source, src): (&Root, &Manifest),
     (target, dst): (&Root, &mut Manifest),
-    private: &Root,
+    journal: &mut Journal,
     step: &Step,
     fault: Fault,
 ) -> Result<()> {
@@ -239,10 +246,10 @@ pub(super) fn transfer(
         .map(|f| (f as &mut dyn Read, &src.files[path].content));
     write(
         (target, dst),
-        private,
+        journal,
         step,
         fault,
-        &source.id,
+        (&source.id, path, src.files.get(path)),
         payload,
         || {
             let _absent = checked(source, src, path)?;
@@ -255,10 +262,10 @@ pub(super) fn transfer(
 // buffer or a verified private backup. All use the same conditional commit.
 pub(super) fn write(
     (target, dst): (&Root, &mut Manifest),
-    private: &Root,
+    journal: &mut Journal,
     step: &Step,
     fault: Fault,
-    source_id: &storage::Id,
+    source: Source<'_>,
     mut input: Option<(&mut dyn Read, &Content)>,
     check_absent: impl Fn() -> Result<()>,
 ) -> Result<()> {
@@ -267,6 +274,7 @@ pub(super) fn write(
     if delete != input.is_none() {
         return Err("source");
     }
+    let private = journal.private.clone();
     let _profile = private.pin()?;
     let mut pins = pin_chain(target, &dst.dirs, path, !delete)?;
     let missing = path
@@ -284,8 +292,11 @@ pub(super) fn write(
         Fault::Occupied => return Err("occupied"),
         _ => {}
     }
-    let op = Uuid::new_v4();
-    let id = transaction::commit(
+    let index = journal.index(path);
+    let op = journal.start(step, source, prior, input.as_ref().map(|(_, c)| *c))?;
+    fault.signal(Phase::Intent, index)?;
+    let mut requested_commit = false;
+    let result = transaction::commit(
         &dest,
         &missing,
         prior.map(|e| (&e.id, e.revision)),
@@ -295,11 +306,12 @@ pub(super) fn write(
             let mut log = fs::File::create_new(private.path.join(format!("{op}.intent")))
                 .map_err(|_| "intent")?;
             let mut intent = serde_json::to_value(step).map_err(|_| "intent")?;
-            intent["source_root"] = serde_json::json!(source_id);
+            intent["source_root"] = serde_json::json!(source.0);
             intent["target_root"] = serde_json::json!(target.id);
-            log.write_all(&serde_json::to_vec(&intent).map_err(|_| "intent")?)
+            log.write_all(super::recovery::seal(&intent)?.as_bytes())
                 .map_err(|_| "intent")?;
             log.sync_all().map_err(|_| "intent")?;
+            let mut backup = None;
             if let Some(file) = old {
                 let entry = prior.ok_or("target")?;
                 let archive = private.path.join(format!("{op}.backup"));
@@ -314,27 +326,49 @@ pub(super) fn write(
                     if delete { fault } else { Fault::None },
                 )?;
                 tmp.persist_noclobber(&archive).map_err(|_| "backup")?;
-                verify(
-                    &mut storage::binary(&archive).map_err(|_| "backup")?.0,
-                    &entry.content,
-                )?;
+                let (mut file, id) = storage::binary(&archive).map_err(|_| "backup")?;
+                verify(&mut file, &entry.content)?;
+                backup = Some(id);
             }
+            let mut staged = None;
             if let Some(out) = new {
                 let (reader, content) = input.as_mut().ok_or("source")?;
-                stage(*reader, out, content, fault)?;
+                if matches!(fault,Fault::Barrier{at:Phase::Half,index:i} if i==index) {
+                    let half = content.bytes / 2;
+                    if std::io::copy(&mut reader.take(half), out).map_err(|_| "copy")? != half {
+                        return Err("length");
+                    }
+                    fault.signal(Phase::Half, index)?;
+                    std::io::copy(*reader, out).map_err(|_| "copy")?;
+                    out.sync_all().map_err(|_| "flush")?;
+                    out.rewind().map_err(|_| "rewind")?;
+                    verify(out, content)?;
+                } else {
+                    stage(*reader, out, content, fault)?;
+                }
+                staged = Some(transaction::staged_id(out)?);
             }
-            Ok(())
+            journal.stage(staged, backup)
         },
         || {
+            fault.signal(Phase::Staged, index)?;
             if matches!(fault, Fault::BeforeCommit) {
                 return Err("before-commit");
             }
             if delete {
                 check_absent()?;
             }
+            requested_commit = true;
             Ok(())
         },
-    )?;
+    );
+    if !requested_commit && result.is_err() {
+        // The transaction was dropped before CommitTransaction was called.
+        // An actual crash or ambiguous commit must keep its staged proof.
+        journal.aborted(op);
+    }
+    let id = result?;
+    fault.signal(Phase::Committed, index)?;
     if let Some(id) = id {
         for dir in missing {
             pins.push(storage::directory(&dir).map_err(|_| "parent")?);
@@ -362,5 +396,5 @@ pub(super) fn write(
         absent(&dest)?;
         dst.files.remove(path);
     }
-    Ok(())
+    journal.committed()
 }

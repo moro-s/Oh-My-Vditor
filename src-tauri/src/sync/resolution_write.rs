@@ -68,14 +68,16 @@ impl Session {
             }
             _ => fault,
         };
-        let source = file.side.root(self);
+        let source = file.side.root(self).clone();
+        let destination = target.root(self).clone();
+        let origin = file.side.data(f).files.get(&file.from).cloned();
         let mut buffer;
         let mut pinned;
         let input: &mut dyn Read = if let Some(text) = &file.text {
             buffer = Cursor::new(text.as_bytes());
             &mut buffer
         } else {
-            pinned = execute::checked(source, file.side.data(f), &file.from)?;
+            pinned = execute::checked(&source, file.side.data(f), &file.from)?;
             pinned.1.as_mut().ok_or("source")?
         };
         let dst = if target == Local {
@@ -84,11 +86,11 @@ impl Session {
             &mut f.remote
         };
         execute::write(
-            (target.root(self), dst),
-            &self.private,
+            (&destination, dst),
+            &mut self.journal,
             &step,
             fault,
-            &source.id,
+            (&source.id, &file.from, origin.as_ref()),
             Some((input, &file.content)),
             || Err("source"),
         )?;
@@ -120,13 +122,21 @@ impl Session {
         if matches!(fault, Fault::Unsupported) {
             return Err("unsupported");
         }
+        self.journal.begin(review.order.clone())?;
         for (original, copy) in &mut review.copies {
             copy.log(self, f, original)?;
         }
         for path in &review.order {
             self.receipt.current()?;
             if let Some(file) = review.files.get(path) {
-                for target in [Local, Remote] {
+                // Make the cross-endpoint copy first. If its response is
+                // lost, the original still exists and the staged ID proves ownership.
+                let destinations = if path != &file.from {
+                    [file.side.other(), file.side]
+                } else {
+                    [Local, Remote]
+                };
+                for target in destinations {
                     let mut pins = Vec::new();
                     for dep in review.dependencies.get(path).into_iter().flatten() {
                         if target.data(f).files.get(dep).map(|e| &e.content)
@@ -161,14 +171,14 @@ impl Session {
                     Action::DeleteLocal => execute::transfer(
                         (&self.remote.root, &f.remote),
                         (&self.local, &mut f.local),
-                        &self.private,
+                        &mut self.journal,
                         step,
                         fault,
                     )?,
                     Action::DeleteRemote => execute::transfer(
                         (&self.local, &f.local),
                         (&self.remote.root, &mut f.remote),
-                        &self.private,
+                        &mut self.journal,
                         step,
                         fault,
                     )?,
@@ -193,6 +203,7 @@ impl Session {
                 return Err("verify");
             }
             self.receipt.advance(&p, l, f.remote.files.get(&p))?;
+            self.journal.checkpoint(&p)?;
             self.remote.counts.verified += 1;
         }
         Ok(())
@@ -209,11 +220,11 @@ impl Session {
         }
         Ok(())
     }
-    pub(in super::super) fn restore(&self, f: &mut Frame, op: Uuid) -> Result<Value> {
+    pub(in super::super) fn restore(&mut self, f: &mut Frame, op: Uuid) -> Result<Value> {
         let log = storage::read(&self.private.path.join(format!("{op}.intent")))
             .map_err(|_| "backup")?
             .1;
-        let v: Value = serde_json::from_str(&log).map_err(|_| "backup")?;
+        let v: Value = super::super::super::recovery::decode(&log).map_err(|_| "backup")?;
         let p = v["path"].as_str().ok_or("backup")?;
         scope::validate(p)?;
         let (source, target, key) = match v["action"].as_str() {
@@ -239,15 +250,17 @@ impl Session {
         input.rewind().map_err(|_| "backup")?;
         let step = self.step(f, p, Action::Download);
         let _remote = execute::checked(&self.remote.root, &f.remote, p)?;
+        self.journal.begin(vec![p.into()])?;
         execute::write(
             (&self.local, &mut f.local),
-            &self.private,
+            &mut self.journal,
             &step,
             Fault::None,
-            &self.private.id,
+            (&self.private.id, p, None),
             Some((&mut input, &expected)),
             || Err("source"),
         )?;
+        self.journal.finish(Some("restored-local"))?;
         Ok(json!({"restored":p,"content":expected}))
     }
 }

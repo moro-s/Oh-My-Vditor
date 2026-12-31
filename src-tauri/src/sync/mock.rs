@@ -29,6 +29,10 @@ pub(super) enum Fault {
     AfterCopy,
     AttachmentCommit,
     NoteCommit,
+    Barrier {
+        at: super::recovery::Phase,
+        index: usize,
+    },
 }
 
 #[derive(Default, Serialize)]
@@ -104,6 +108,7 @@ impl Remote {
         }
         for (i, page) in entries.chunks(2).enumerate() {
             self.counts.pages += 1;
+            fault.signal(super::recovery::Phase::Listing, i + 1)?;
             if matches!(fault, Fault::Disconnect) && i == 1 {
                 return Err("offline");
             }

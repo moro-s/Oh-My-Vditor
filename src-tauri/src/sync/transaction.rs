@@ -3,6 +3,10 @@
 use super::*;
 type Result<T> = std::result::Result<T, &'static str>;
 
+pub(crate) fn staged_id(file: &File) -> Result<Id> {
+    identify(file).map_err(|_| "target")
+}
+
 pub(crate) fn revision(file: &File) -> Result<i64> {
     let mut info = FILE_BASIC_INFO::default();
     // SAFETY: the buffer is a writable FILE_BASIC_INFO and file is live.
