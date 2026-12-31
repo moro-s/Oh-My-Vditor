@@ -103,10 +103,12 @@ enum Kind {
     Move,
     Delete,
     Restore,
+    Repair,
 }
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
+    selection: Option<citations::Selection>,
     kind: Kind,
     source: String,
     parent: String,
@@ -282,6 +284,9 @@ fn preview(scan: &Scan, c: &Change, token: String) -> Result<Preview> {
         old_parent: None,
         new_parent: None,
     };
+    if c.kind == Kind::Repair {
+        return references::repair(scan, c, p);
+    }
     let create = matches!(c.kind, Kind::Note | Kind::Folder);
     let mut is_file = c.kind == Kind::Note;
     if c.kind == Kind::Restore {
@@ -480,6 +485,10 @@ fn finish(state: &mut StateData, key: &str, hook: &mut impl FnMut(Step)) -> Resu
                 entry.changes.trash.retain(|item| item.id != r.id);
             }
         }
+        if j.kind == Kind::Repair {
+            entry.changes.pending = None;
+            return update(state, entry);
+        }
         let ids = j.items.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
         state
             .vaults
@@ -540,6 +549,9 @@ fn execute(
     if p != plan.preview {
         return Err("预览已过期，内容或目录已变化".into());
     }
+    if only && c.kind == Kind::Repair {
+        return Err("修复需要完整确认".into());
+    }
     let mut to = physical(&entry.path, &p.to);
     if matches!(c.kind, Kind::Folder | Kind::Note) {
         let _guard = pin_parent(&to, p.new_parent.as_ref().unwrap())?;
@@ -585,7 +597,7 @@ fn execute(
             .ok_or("记录已过期")?;
         j.from = r.payload();
         j.record = Some(r.clone());
-    } else if j.from.to_lowercase() == j.to.to_lowercase() {
+    } else if c.kind != Kind::Repair && j.from.to_lowercase() == j.to.to_lowercase() {
         j.temp = Some(join(parent(&j.from), &format!(".omv-{}.tmp", token())))
     }
     let mut from = physical(&entry.path, &j.from);
@@ -604,7 +616,9 @@ fn execute(
             hook(Step::Intermediate);
             from = tmp;
         }
-        storage::move_exact(&from, &to, &j.items[0].id)?;
+        if c.kind != Kind::Repair {
+            storage::move_exact(&from, &to, &j.items[0].id)?;
+        }
         hook(Step::Moved);
         Ok(p.to)
     })();

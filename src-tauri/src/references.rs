@@ -5,7 +5,8 @@ use std::ops::Range;
 
 #[derive(Default, PartialEq, Serialize)]
 pub(super) struct Impact {
-    changes: Vec<(String, String, String)>,
+    pub(super) changes: Vec<(String, String, String)>,
+    uses: usize,
     pub(super) issues: Vec<String>,
     #[serde(skip)]
     baseline: Vec<(String, Id, String)>,
@@ -70,16 +71,14 @@ fn positions(text: &str) -> (Vec<Range<usize>>, Vec<String>) {
                     ..
                 },
             ) => record(range, &dest_url),
-            Event::Html(s) | Event::InlineHtml(s) if !s.trim().is_empty() => {
+            Event::Html(s) | Event::InlineHtml(s) if s.contains('=') || s.contains("url(") => {
                 unknown.push(format!("HTML 需核对 · 字节 {}", range.start + offset))
             }
             _ => {}
         }
     }
     warnings.extend(unknown);
-    if text.contains("[[") {
-        warnings.push("双链需人工核对".into());
-    }
+
     spans.sort_by_key(|r| r.start);
     (spans, warnings)
 }
@@ -148,6 +147,16 @@ pub(super) fn analyze(scan: &Scan, p: &Preview, kind: Kind) -> Result<Impact> {
         targets.insert(path, m.id.clone());
     }
     sources.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut before = citations::Names::default();
+    let mut after = citations::Names::default();
+    for (path, actual, _) in &sources {
+        before.add(path);
+        if !under(path, &p.from) || (restored && path == actual) {
+            after.add(path)
+        } else if kind != Kind::Delete {
+            after.add(&remap(path, &p.from, &p.to))
+        }
+    }
     for (path, actual, id) in sources {
         let file = physical(root, &actual);
         let _guard = storage::directory(file.parent().unwrap())?;
@@ -165,12 +174,72 @@ pub(super) fn analyze(scan: &Scan, p: &Preview, kind: Kind) -> Result<Impact> {
         } else {
             path.clone()
         };
-        let (ranges, warnings) = positions(&raw);
+        let (mut ranges, warnings) = positions(&raw);
+        let parsed = citations::parse(&raw);
+        let mut wiki = HashMap::new();
+        for usage in &parsed.uses {
+            if usage.problem.is_some() || usage.destination.is_none() {
+                result
+                    .issues
+                    .push(format!("{path} · 定义重复或目标字节不明确，需人工核对"));
+                continue;
+            }
+            if !usage.wiki {
+                continue;
+            }
+            let item = usage.destination.clone().unwrap();
+            let old = usage.href.split('#').next().unwrap();
+            if old.is_empty() {
+                continue;
+            }
+            let was = before.find(&path, old, true);
+            let now = after.find(&dest, old, true);
+            let Ok(target) = was else {
+                if now.is_ok() {
+                    result.issues.push(format!(
+                        "{path} · {old} · 移动会让未确定的双链指向另一篇笔记"
+                    ))
+                }
+                continue;
+            };
+            let moved = targets.contains_key(&target);
+            let next = if moved {
+                remap(&target, &p.from, &p.to)
+            } else {
+                target.clone()
+            };
+            if kind == Kind::Delete && moved {
+                result
+                    .issues
+                    .push(format!("{path} · {old} · 删除后此双链将失效"));
+                continue;
+            }
+            if now.as_deref() == Ok(next.as_str()) {
+                continue;
+            }
+            match citations::wiki_path(old, &next, &after) {
+                Ok(new) => {
+                    ranges.push(item.start..item.start + old.len());
+                    wiki.insert(item.start, new);
+                }
+                Err(e) => result.issues.push(format!("{path} · {old} · {e}")),
+            }
+        }
+        ranges.sort_by_key(|r| r.start);
+        if ranges.windows(2).any(|rs| rs[0].end > rs[1].start) {
+            return Err("存在重叠引用，无法安全修改".into());
+        }
         result
             .issues
             .extend(warnings.iter().map(|w| format!("{path} · {w}")));
         for range in ranges.into_iter().rev() {
             let old = &raw[range.clone()];
+            if let Some(new) = wiki.remove(&range.start) {
+                result.uses += 1;
+                result.changes.push((path.clone(), old.into(), new.clone()));
+                patched.replace_range(range, &new);
+                continue;
+            }
             let issue = |reason: &str| format!("{path} · {old} · {reason}");
             let Ok(mut resolved) = crate::names::target(&path, old) else {
                 result.issues.push(issue("无映射或不安全的路径"));
@@ -231,6 +300,16 @@ pub(super) fn analyze(scan: &Scan, p: &Preview, kind: Kind) -> Result<Impact> {
                 result.issues.push(issue("路径无法安全编码"));
                 continue;
             }
+            result.uses += parsed
+                .uses
+                .iter()
+                .filter(|u| {
+                    u.destination
+                        .as_ref()
+                        .is_some_and(|d| d.start == range.start)
+                })
+                .count()
+                .max(1);
             result.changes.push((path.clone(), old.into(), new.clone()));
             patched.replace_range(range, &new);
         }
@@ -365,4 +444,51 @@ pub(super) fn moved(j: &Journal, path: &Path) -> Result<bool> {
         }
     }
     exact(path, &j.items[0].id)
+}
+
+// Single-source repairs use the same opaque preview, durable journal and
+// compare-before-replace protocol as a move. There is no filesystem rename.
+pub(super) fn repair(scan: &Scan, c: &Change, mut preview: Preview) -> Result<Preview> {
+    let choice = c.selection.as_ref().ok_or("请重新选择目标")?;
+    let (source, doc) = scan.verified(&c.source)?;
+    let (target, to) = scan.verified(&choice.target)?;
+    let fresh = Scan::build(scan.entry.clone(), &AtomicBool::new(false))?;
+    let mut current = fresh.nodes.iter().filter(|n| !n.directory).map(|n| &n.path);
+    if !current
+        .by_ref()
+        .eq(scan.nodes.iter().filter(|n| !n.directory).map(|n| &n.path))
+    {
+        return Err("目录已变化，请重新扫描".into());
+    }
+    let (span, href, uses) = citations::replacement(scan, source, doc, choice)?;
+    let path = source.path.clone();
+    let file = physical(&scan.entry.path, &path);
+    let _pin = pin_parent(&file, &doc.parent)?;
+    storage::writable(&file, &doc.identity)?;
+    preview.old_parent = Some(doc.parent.clone());
+    preview.new_parent = preview.old_parent.clone();
+    preview.from = path.clone();
+    preview.to = path.clone();
+    preview.files = 1;
+    preview.items = inventory(&file)?;
+    preview
+        .impact
+        .baseline
+        .push((target.path.clone(), to.identity.clone(), to.digest.clone()));
+    preview.impact.uses = uses;
+    preview
+        .impact
+        .changes
+        .push((path.clone(), doc.raw[span.clone()].into(), href.clone()));
+    let mut after = doc.raw.clone();
+    after.replace_range(span, &href);
+    preview.impact.patches.push(Patch {
+        path,
+        parent: doc.parent.clone(),
+        id: doc.identity.clone(),
+        before: doc.raw.clone(),
+        after,
+        next: None,
+    });
+    Ok(preview)
 }

@@ -41,6 +41,7 @@ fn plan(s: &StateData, kind: Kind, source: &str, folder: &str, name: &str) -> Re
         node(source)
     };
     let change = Change {
+        selection: None,
         kind,
         source,
         parent: node(folder),
@@ -448,4 +449,131 @@ fn prevent_silent_binding_of_missing_links() {
     assert!(apply(&mut state, change, |_| panic!()).is_err());
     assert_eq!(fs::read_to_string(path).unwrap(), text);
     assert!(t.path().join("库/项目/一/Test.md").exists());
+}
+
+#[test]
+fn wiki_and_markdown_move_together() {
+    let t = setup();
+    let root = t.path().join("库");
+    let src = root.join("首页.md");
+    fs::write(
+        &src,
+        "\u{feff}[[项目/一/Test#标题|甲]]\r\n\r\n[甲](项目/一/Test.md) [[Test]] `[[项目/一/Test]]`",
+    )
+    .unwrap();
+    fs::write(root.join("项目/一/Test.md"), "## 标题").unwrap();
+    let mut s = load(t.path());
+    let p = plan(&s, Kind::Move, "项目/一/Test.md", "归档", "Test.md").unwrap();
+    assert_eq!(p.preview.impact.changes.len(), 2);
+    apply(&mut s, p, |_| {}).unwrap();
+    assert_eq!(
+        fs::read_to_string(src).unwrap(),
+        "\u{feff}[[归档/Test#标题|甲]]\r\n\r\n[甲](归档/Test.md) [[Test]] `[[项目/一/Test]]`"
+    );
+}
+#[test]
+fn repair_shared_destination_requires_fresh_snapshot() {
+    let t = setup();
+    let root = t.path().join("库");
+    let src = root.join("首页.md");
+    let original = "\u{feff}[甲][r] [乙][r]\r\n\r\n[r]: old.md \"原题\"";
+    fs::write(&src, original).unwrap();
+    let mut s = load(t.path());
+    let scan = s.active.as_ref().unwrap();
+    let id = |path: &str| {
+        scan.nodes
+            .iter()
+            .find(|n| n.path == path)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let change = Change {
+        kind: Kind::Repair,
+        source: id("首页.md"),
+        parent: String::new(),
+        name: String::new(),
+        selection: Some(citations::Selection {
+            target: id("项目/一/Test.md"),
+            heading: String::new(),
+            ordinal: 1,
+            digest: vault::digest(original),
+        }),
+    };
+    let p = Plan {
+        preview: preview(scan, &change, token()).unwrap(),
+        epoch: scan.epoch.clone(),
+        change: change.clone(),
+    };
+    assert_eq!(p.preview.impact.changes.len(), 1);
+    let valid = Plan {
+        preview: preview(scan, &change, token()).unwrap(),
+        epoch: scan.epoch.clone(),
+        change,
+    };
+    fs::write(&src, "第三方").unwrap();
+    assert!(apply(&mut s, p, |_| {}).is_err());
+    assert_eq!(fs::read_to_string(&src).unwrap(), "第三方");
+    fs::write(&src, original).unwrap();
+    apply(&mut s, valid, |_| {}).unwrap();
+    assert_eq!(
+        fs::read_to_string(&src).unwrap(),
+        "\u{feff}[甲][r] [乙][r]\r\n\r\n[r]: 项目/一/Test.md \"原题\""
+    );
+}
+
+#[test]
+fn wiki_journal_survives_each_interruption_and_repeated_recovery() {
+    for stage in ["logged", "moved", "patched", "committed"] {
+        let t = linked();
+        let root = t.path().join("库");
+        let entry = root.join("互引.md");
+        let original = "\u{feff}[[项目/一/Test#结论|查阅]]\r\n\r\n[[Test]]";
+        fs::write(&entry, original).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "library::operations::tests::worker"])
+            .env("OMV_OPERATION_CHILD", t.path())
+            .env("OMV_OPERATION_KIND", "move")
+            .env("OMV_OPERATION_STEP", stage)
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(73), "{stage} {child:?}");
+        let s = load(t.path());
+        assert!(!s.registry.entries[0].changes.pending());
+        let saved = fs::read_to_string(&entry).unwrap();
+        if stage == "logged" {
+            assert_eq!(saved, original);
+            assert_eq!(fs::read_to_string(root.join("首页.md")).unwrap(), HOME);
+        } else {
+            check_links_after(&root);
+            assert_eq!(saved, original.replace("项目/", "归档/项目/"));
+        }
+        let files = || {
+            ["项目", "归档", "互引.md", "首页.md", "_attachments"]
+                .iter()
+                .map(|name| root.join(name))
+                .filter(|p| p.exists())
+                .map(|p| inventory(&p).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let before = files();
+        drop(s);
+        drop(load(t.path()));
+        assert_eq!(files(), before);
+    }
+}
+#[test]
+fn short_wiki_is_disambiguated_only_when_necessary() {
+    let t = setup();
+    let root = t.path().join("库");
+    fs::write(root.join("首页.md"), "[[Test|访问]] [[Test.md]]").unwrap();
+    fs::write(root.join("归档/第二.md"), "另一份").unwrap();
+    let mut state = load(t.path());
+    let change = plan(&state, Kind::Rename, "归档/第二.md", "归档", "Test.md").unwrap();
+    assert_eq!(change.preview.impact.changes.len(), 2);
+    apply(&mut state, change, |_| {}).unwrap();
+    assert_eq!(
+        fs::read_to_string(root.join("首页.md")).unwrap(),
+        "[[项目/一/Test|访问]] [[项目/一/Test.md]]"
+    );
 }

@@ -1,16 +1,46 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from "vue";
-import { Calendar, Columns2, Ellipsis, Eye, Hash, Pencil, Star } from "@lucide/vue";
+import {useCitations,request,type Panel} from "./citations";
+import { ArrowLeft, FileSymlink, Calendar, Columns2, Ellipsis, Eye, Hash, Pencil, Star } from "@lucide/vue";
 import { useBooks } from "./books";
 import { useAttachments } from "./attachments";
 import { mountEditor } from "./editor";
-import { useWorkspace, shortcuts, tagColor, type Note, type Heading } from "./workspace";
+import { dirty, useWorkspace, shortcuts, tagColor, type Note, type Heading } from "./workspace";
 
 const props = defineProps<{ note: Note; active: boolean }>();
 defineEmits<{ more: [event: MouseEvent] }>();
 const w = useWorkspace();
 const note = props.note;
-const books=useBooks();
+const books=useBooks(),refs=useCitations();
+let promptFrame=0;
+function suggest(e:Event){
+  if(!props.active || !note.node || (e as InputEvent).isComposing)return;
+  const el=e.target as HTMLElement;
+  const sel=window.getSelection();
+  const prefix=el instanceof HTMLTextAreaElement?el.value.slice(Math.max(0,el.selectionStart-124),el.selectionStart)
+    :sel?.anchorNode?.textContent?.slice(Math.max(0,sel.anchorOffset-124),sel.anchorOffset);
+  if(!prefix?.includes("[["))return;
+  cancelAnimationFrame(promptFrame);
+  promptFrame=requestAnimationFrame(()=>{if(props.active && !w.busy)refs.choose(true);});
+}
+async function wiki(e:MouseEvent){
+  if(!note.node || !props.active || (e.target as Element).closest("a,code") || dirty(note))return;
+  const el=e.target;
+  const r=document.caretRangeFromPoint(e.clientX,e.clientY);
+  if(el instanceof HTMLTextAreaElement && !e.ctrlKey)return;
+  const text=el instanceof HTMLTextAreaElement?el.value:r?.startContainer.nodeValue;
+  const at=el instanceof HTMLTextAreaElement?el.selectionStart:r?.startOffset;
+  if(!text || at===undefined || !text.includes("[["))return;
+  const match=[...text.matchAll(/\[\[[^\[\]\n]+\]\]/g)].find(m=>m.index<=at && m.index+m[0].length>=at);
+  if(!match || text[match.index-1]==="!" || text[match.index-1]==="\\")return;
+  const epoch=w.book;
+  try{
+    const panel=await request<Panel>(epoch,{action:"panel",id:note.node,limit:0});
+    if(w.book!==epoch || !props.active)return;
+    const row=panel.outgoing.find(u=>u.wiki && u.text===match[0]);
+    if(row)await refs.jump(row);
+  }catch(error){if(epoch===w.book)w.notice=String(error);}
+}
 const flags=computed(()=>note.node?books.prefs.notes[note.node]:undefined);
 const favorite=computed(()=>note.node?!!flags.value?.star:note.star);
 const labels=computed(()=>note.node?books.prefs.tags.filter(t=>flags.value?.tags.includes(t.id)):
@@ -118,6 +148,7 @@ watch(() => props.active, async active => {
 watch(() => [note.mode,note.locate], schedule);
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
+  cancelAnimationFrame(promptFrame);
   observer?.disconnect();
   preview?.removeEventListener("scroll", track);
   source?.removeEventListener("scroll",trackSource);
@@ -131,6 +162,10 @@ onBeforeUnmount(() => {
   <section :inert="!note.ready" v-show="active" :id="active ? 'editor' : undefined" class="pane" :class="{ splitview: note.mode === 'sv' }">
     <div class="toolbar">
       <div class="format" ref="tools"></div>
+      <div class="refTools">
+        <button v-if="refs.canReturn" class="tool" title="返回引用位置" @mousedown.prevent @click="refs.goBack"><ArrowLeft/></button>
+        <button class="tool" title="插入笔记链接" @mousedown.prevent @click="refs.choose(false,undefined,$event.currentTarget as HTMLElement)"><FileSymlink/></button>
+      </div>
       <div class="mode" role="group" aria-label="编辑模式">
         <button v-for="(icon,id) in modes" :key="id" :data-view="id" :aria-pressed="id === note.mode"
           :aria-label="shortcuts[id][0]" :title="[shortcuts[id][0], w.keys[id]].filter(Boolean).join(' · ')"
@@ -162,7 +197,7 @@ onBeforeUnmount(() => {
             <button v-if="item.retry && !running" @mousedown.prevent @click="retry(item)">{{item.done?'插入链接':'重试'}}</button>
           </div>
         </div>
-        <div ref="host"></div>
+        <div ref="host" @input="suggest" @compositionend="suggest" @click="wiki"></div>
       </article>
     </div>
   </section>
