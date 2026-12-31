@@ -41,9 +41,9 @@ await runDesktop(async page => {
   await page.locator("#compare").click();
   assert.equal(await page.locator("#output").inputValue(), next);
   const assets = await page.evaluate(() => performance.getEntriesByType("resource").map(e => e.name));
-  // Tauri's local IPC listener protects unsaved tabs on window close.
+  // Only allow the exact local IPC commands used at startup, including the native title bar.
   assert.deepEqual(assets.filter(url => !url.startsWith("http://tauri.localhost/") &&
-    !/^http:\/\/ipc\.localhost\/(plugin%3Aevent%7Clisten|recovery|checkpoint|remember_tabs|begin_workspace_session|workspaces)$/.test(url)), []);
+    !/^http:\/\/ipc\.localhost\/(plugin%3Aevent%7Clisten|plugin%3Awindow%7Cset_theme|recovery|checkpoint|remember_tabs|begin_workspace_session|workspaces)$/.test(url)), []);
   assert.ok(assets.some(url => url.endsWith(".woff2")));
   console.log("Local resources:", assets.length, "No external URLs. Formula and graph updates OK.");
   await page.locator("#review button").click();
