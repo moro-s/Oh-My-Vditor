@@ -10,7 +10,7 @@ M0.5 已通过 Windows 构建复验。M1 已通过 32 项验收，合入 `releas
 
 [M2.0 技术验证](M2.0.md)、[M2.1 只读工作区验证](M2.1.md)、[M2.2 文件操作验证](M2.2.md)、[M2.3 引用与附件验证](M2.3.md)和 [M2.4 整理与检索验证](M2.4.md)分别记录。M2.5 和 M2.6 已完成，[M2 验收](M2.md) 50 项通过，合入 `release/v0.1.0` 后通过 [Windows Build #12 下载复验](M2.md#合并后-windows-复验)。范围见[开发计划](M2-Plan.md)和[验收标准](M2-Acceptance.md)。应用图标保留在 Windows 标题栏，菜单栏从“文件”开始。
 
-M2.7 开发分支新增[文档互引与反向链接](References-Plan.md)。[独立验收标准](References-Acceptance.md)包含 30 个子项，验证进度见 [M2.7 报告](M2.7.md)。
+M2.7 开发分支新增[文档互引与反向链接](References-Plan.md)。[独立验收标准](References-Acceptance.md)的 30 个子项已在本机全部通过，详见 [M2.7 报告](M2.7.md)。
 
 ## 想解决的三个问题
 
