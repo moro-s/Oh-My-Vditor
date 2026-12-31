@@ -6,6 +6,8 @@ use super::{
     scope::{Names, Root},
     Result,
 };
+#[path = "resolve.rs"]
+mod resolve;
 use crate::storage;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -115,6 +117,21 @@ enum Request {
         #[serde(default)]
         fault: Fault,
     },
+    Review {
+        token: Uuid,
+        options: resolve::Choices,
+    },
+    Resolve {
+        token: Uuid,
+        edits: Paths,
+        confirm_deletes: Paths,
+        #[serde(default)]
+        fault: Fault,
+    },
+    Restore {
+        token: Uuid,
+        backup: Uuid,
+    },
     CheckNames {
         paths: Vec<String>,
     },
@@ -125,6 +142,7 @@ struct Frame {
     approved: Paths,
     version: u64,
     plan: Plan,
+    review: Option<resolve::Review>,
     writable: bool,
     issued: Instant,
     token: Uuid,
@@ -167,6 +185,7 @@ impl Session {
         self.remote.accept(&remote);
         Ok(Frame {
             plan,
+            review: None,
             writable: !matches!(fault, Fault::Unsupported),
             issued: Instant::now(),
             local,
@@ -175,6 +194,34 @@ impl Session {
             version: self.remote.version,
             token: Uuid::new_v4(),
         })
+    }
+    fn recheck(&mut self, token: Uuid, fault: Fault) -> Result<(std::fs::File, Frame, Frame)> {
+        let preview = self.pending.take().ok_or("stale")?;
+        // Serialize the two worker processes on this one disposable
+        // endpoint. Other labs and unrelated workspaces remain independent.
+        let (lease, _) =
+            storage::binary(&self.home.path.join("writer.lock")).map_err(|_| "lock")?;
+        lease.try_lock().map_err(|_| "busy")?;
+        if !preview.writable {
+            return Err("unsupported");
+        }
+        let age = if matches!(fault, Fault::Expired) {
+            Duration::from_secs(301)
+        } else {
+            preview.issued.elapsed()
+        };
+        if preview.token != token || age >= Duration::from_secs(300) {
+            return Err("stale");
+        }
+        let now = self.scan(preview.approved.clone(), false, Fault::None)?;
+        if now.local != preview.local
+            || now.remote != preview.remote
+            || preview.version != now.version
+            || preview.plan != now.plan
+        {
+            return Err("stale");
+        }
+        Ok((lease, preview, now))
     }
     fn run(&mut self, request: Request) -> Result<Value> {
         if self.revoked {
@@ -209,36 +256,57 @@ impl Session {
                 self.pending = Some(view);
                 Ok(out)
             }
+
+            Request::Review { token, options } => {
+                let (_lease, preview, mut now) = self.recheck(token, Fault::None)?;
+                let review = self.review(&now, options)?;
+                let out = json!({"token":now.token,"review":review});
+                now.issued = preview.issued;
+                now.review = Some(review);
+                self.pending = Some(now);
+                Ok(out)
+            }
+            Request::Resolve {
+                token,
+                edits,
+                confirm_deletes,
+                fault,
+            } => {
+                let (_lease, preview, mut now) = self.recheck(token, fault)?;
+                let review = preview.review.ok_or("review")?;
+                self.resolve(&mut now, review, edits, confirm_deletes, fault)?;
+                let verified = self.scan(now.approved, false, Fault::None)?;
+                if !verified.plan.steps.is_empty() {
+                    return Err("verify");
+                }
+                Ok(json!({"verified":self.receipt.base()}))
+            }
+            Request::Restore { token, backup } => {
+                let (_lease, preview, mut now) = self.recheck(token, Fault::None)?;
+                if preview.review.is_some() {
+                    return Err("stale");
+                }
+                self.restore(&mut now, backup)
+            }
             Request::Fill {
                 token,
                 fault,
                 updates,
                 confirm_deletes,
             } => {
-                let preview = self.pending.take().ok_or("stale")?;
-                // Serialize the two worker processes on this one disposable
-                // endpoint. Other labs and unrelated workspaces remain independent.
-                let (lease, _) =
-                    storage::binary(&self.home.path.join("writer.lock")).map_err(|_| "lock")?;
-                lease.try_lock().map_err(|_| "busy")?;
-                if !preview.writable {
-                    return Err("unsupported");
-                }
-                let age = if matches!(fault, Fault::Expired) {
-                    Duration::from_secs(301)
-                } else {
-                    preview.issued.elapsed()
-                };
-                if preview.token != token || age >= Duration::from_secs(300) {
+                let (_lease, preview, mut now) = self.recheck(token, fault)?;
+                if preview.review.is_some() {
                     return Err("stale");
                 }
-                let mut now = self.scan(preview.approved.clone(), false, Fault::None)?;
-                if now.local != preview.local
-                    || now.remote != preview.remote
-                    || preview.version != now.version
-                    || preview.plan != now.plan
+                // A simple fill may not bypass review of dangling note
+                // references. Keep the existing attachment guard as well.
+                use super::compare::Action::*;
+                if now.plan.steps.iter().any(|s| {
+                    matches!(s.action, DeleteLocal | DeleteRemote) || s.reason == "both_absent"
+                }) && !now.plan.steps.iter().any(|s| s.action == Conflict)
+                    && !self.review(&now, Default::default())?.pending.is_empty()
                 {
-                    return Err("stale");
+                    return Err("referenced");
                 }
                 super::execute::Executor {
                     receipt: &mut self.receipt,

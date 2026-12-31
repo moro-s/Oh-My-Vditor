@@ -92,6 +92,12 @@ impl Receipt {
             tracked,
         })
     }
+    pub fn identity(&self, path: &str, local: bool) -> Option<&storage::Id> {
+        self.record
+            .identities
+            .get(path)
+            .map(|(a, b)| if local { a } else { b })
+    }
     pub fn base(&self) -> &Baseline {
         &self.record.files
     }

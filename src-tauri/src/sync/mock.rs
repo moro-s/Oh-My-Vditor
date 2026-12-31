@@ -26,6 +26,9 @@ pub(super) enum Fault {
     Unsupported,
     Expired,
     Second,
+    AfterCopy,
+    AttachmentCommit,
+    NoteCommit,
 }
 
 #[derive(Default, Serialize)]

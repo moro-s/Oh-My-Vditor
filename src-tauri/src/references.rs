@@ -23,7 +23,7 @@ pub(super) struct Patch {
     next: Option<Id>,
 }
 
-fn positions(text: &str) -> (Vec<Range<usize>>, Vec<String>) {
+pub(in crate::library) fn positions(text: &str) -> (Vec<Range<usize>>, Vec<String>) {
     let mut spans = vec![];
     let mut warnings = vec![];
     let parser = Parser::new_ext(

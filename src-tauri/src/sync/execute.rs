@@ -1,7 +1,7 @@
 //! Conditional execution against the isolated NTFS backend.
 use super::{
     compare::{Action, Plan, Step},
-    manifest::{Entry, Manifest, Paths},
+    manifest::{Content, Entry, Manifest, Paths},
     mock::{Fault, Remote},
     receipt::Receipt,
     scope::{self, Root},
@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Seek, Write},
+    io::{Read, Seek, Write},
     path::Path,
 };
 use uuid::Uuid;
@@ -46,10 +46,10 @@ fn pin_chain(
     }
     Ok(pins)
 }
-fn verify(file: &mut fs::File, expected: &Entry) -> Result<()> {
+pub(super) fn verify(file: &mut fs::File, expected: &Content) -> Result<()> {
     let mut h = Sha256::new();
     let bytes = super::manifest::stream(file, &mut h, false)?;
-    if bytes != expected.content.bytes || super::manifest::digest(h) != expected.content.sha256 {
+    if bytes != expected.bytes || super::manifest::digest(h) != expected.sha256 {
         return Err("digest");
     }
     Ok(())
@@ -176,7 +176,7 @@ fn absent(path: &Path) -> Result<()> {
 
 // Pin existing ancestors even for an expected absence. Never traverse a new
 // intermediate directory just to prove that a leaf does not exist.
-fn checked(
+pub(super) fn checked(
     root: &Root,
     data: &Manifest,
     path: &str,
@@ -188,7 +188,7 @@ fn checked(
         if id != entry.id || transaction::revision(&f)? != entry.revision {
             return Err("stale");
         }
-        verify(&mut f, entry)?;
+        verify(&mut f, &entry.content)?;
         f.rewind().map_err(|_| "rewind")?;
         return Ok((pins, Some(f)));
     }
@@ -209,9 +209,9 @@ fn checked(
     Ok((pins, None))
 }
 
-fn stage(input: &mut fs::File, output: &mut fs::File, entry: &Entry, fault: Fault) -> Result<()> {
+fn stage(input: &mut dyn Read, output: &mut fs::File, entry: &Content, fault: Fault) -> Result<()> {
     let n = std::io::copy(input, output).map_err(|_| "copy")?;
-    if n != entry.content.bytes {
+    if n != entry.bytes {
         return Err("length");
     }
     match fault {
@@ -225,7 +225,7 @@ fn stage(input: &mut fs::File, output: &mut fs::File, entry: &Entry, fault: Faul
     verify(output, entry)
 }
 
-fn transfer(
+pub(super) fn transfer(
     (source, src): (&Root, &Manifest),
     (target, dst): (&Root, &mut Manifest),
     private: &Root,
@@ -234,6 +234,35 @@ fn transfer(
 ) -> Result<()> {
     let path = &step.path;
     let (_pins, mut input) = checked(source, src, path)?;
+    let payload = input
+        .as_mut()
+        .map(|f| (f as &mut dyn Read, &src.files[path].content));
+    write(
+        (target, dst),
+        private,
+        step,
+        fault,
+        &source.id,
+        payload,
+        || {
+            let _absent = checked(source, src, path)?;
+            Ok(())
+        },
+    )
+}
+
+// The input can also be a checked conflict original, a byte-patched Markdown
+// buffer or a verified private backup. All use the same conditional commit.
+pub(super) fn write(
+    (target, dst): (&Root, &mut Manifest),
+    private: &Root,
+    step: &Step,
+    fault: Fault,
+    source_id: &storage::Id,
+    mut input: Option<(&mut dyn Read, &Content)>,
+    check_absent: impl Fn() -> Result<()>,
+) -> Result<()> {
+    let path = &step.path;
     let delete = matches!(step.action, Action::DeleteLocal | Action::DeleteRemote);
     if delete != input.is_none() {
         return Err("source");
@@ -265,7 +294,10 @@ fn transfer(
             // One durable private mapping per attempt, including failed stages.
             let mut log = fs::File::create_new(private.path.join(format!("{op}.intent")))
                 .map_err(|_| "intent")?;
-            log.write_all(&serde_json::to_vec(step).map_err(|_| "intent")?)
+            let mut intent = serde_json::to_value(step).map_err(|_| "intent")?;
+            intent["source_root"] = serde_json::json!(source_id);
+            intent["target_root"] = serde_json::json!(target.id);
+            log.write_all(&serde_json::to_vec(&intent).map_err(|_| "intent")?)
                 .map_err(|_| "intent")?;
             log.sync_all().map_err(|_| "intent")?;
             if let Some(file) = old {
@@ -278,22 +310,18 @@ fn transfer(
                 stage(
                     file,
                     tmp.as_file_mut(),
-                    entry,
+                    &entry.content,
                     if delete { fault } else { Fault::None },
                 )?;
                 tmp.persist_noclobber(&archive).map_err(|_| "backup")?;
                 verify(
                     &mut storage::binary(&archive).map_err(|_| "backup")?.0,
-                    entry,
+                    &entry.content,
                 )?;
             }
             if let Some(out) = new {
-                stage(
-                    input.as_mut().ok_or("source")?,
-                    out,
-                    &src.files[path],
-                    fault,
-                )?;
+                let (reader, content) = input.as_mut().ok_or("source")?;
+                stage(*reader, out, content, fault)?;
             }
             Ok(())
         },
@@ -302,7 +330,7 @@ fn transfer(
                 return Err("before-commit");
             }
             if delete {
-                let _absent = checked(source, src, path)?;
+                check_absent()?;
             }
             Ok(())
         },
@@ -315,7 +343,7 @@ fn transfer(
         if actual != id {
             return Err("verify");
         }
-        let expected = &src.files[path];
+        let expected = input.ok_or("source")?.1;
         verify(&mut file, expected)?;
         for (i, (end, _)) in path.match_indices('/').enumerate() {
             dst.dirs
@@ -327,7 +355,7 @@ fn transfer(
                 id,
                 parent: pins.last().ok_or("parent")?.id.clone(),
                 revision: transaction::revision(&file)?,
-                content: expected.content.clone(),
+                content: expected.clone(),
             },
         );
     } else {

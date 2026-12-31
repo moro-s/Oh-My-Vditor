@@ -3,7 +3,7 @@
 use super::members::physical;
 use super::*;
 #[path = "references.rs"]
-mod references;
+pub(super) mod references;
 use std::io::Write;
 use std::os::windows::fs::MetadataExt;
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;

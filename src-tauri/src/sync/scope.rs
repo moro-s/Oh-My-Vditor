@@ -44,9 +44,17 @@ fn key(part: &str) -> Result<String> {
 }
 
 // Compare every prefix, including empty directories and parents of remote entries.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Names(BTreeMap<String, (String, bool)>);
 impl Names {
+    pub fn occupied(&self, path: &str) -> Result<bool> {
+        let mut prefix = String::new();
+        for seg in path.split('/') {
+            prefix.push('/');
+            prefix.push_str(&key(seg)?);
+        }
+        Ok(self.0.contains_key(&prefix))
+    }
     pub fn register(&mut self, path: &str, dir: bool) -> Result<()> {
         validate(path)?;
         let mut prefix = String::new();

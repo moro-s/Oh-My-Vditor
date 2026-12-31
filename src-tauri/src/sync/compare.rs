@@ -24,9 +24,9 @@ pub(super) enum Action {
 // pins directory/file identities and the endpoint version in the preview.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Expected {
-    base: Option<Checkpoint>,
-    local: Option<Content>,
-    remote: Option<Content>,
+    pub base: Option<Checkpoint>,
+    pub local: Option<Content>,
+    pub remote: Option<Content>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Step {
