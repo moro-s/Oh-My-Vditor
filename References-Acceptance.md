@@ -1,6 +1,6 @@
 # 文档互引与反向链接验收标准
 
-**状态**　待实现、待执行。基线为 [M2 Windows #12](M2.md#合并后-windows-复验)。对应[开发计划](References-Plan.md)，保留 [REF01–REF06](M2-Acceptance.md#文档互引) 六个编号。每组五个子项，共 30 项，独立于 M2 的 50 项。下列数据为预期值。
+**状态**　M2.7 独立验收，实测结果见 [M2.7 报告](M2.7.md)。基线为 [M2 Windows #12](M2.md#合并后-windows-复验)。对应[开发计划](References-Plan.md)，保留 [REF01–REF06](M2-Acceptance.md#文档互引) 六个编号。每组五个子项，共 30 项，独立于 M2 的 50 项。下列数据为预期值。
 
 ## 1. 判定方法
 
@@ -119,7 +119,7 @@ node tests/m2/theme.mjs
 npm run test:m2:performance
 ```
 
-另设 `BASELINE_EXE` 为经核验的 #12，明确 `BASELINE_NAME` 和 `CANDIDATE_NAME` 后运行 `npm run test:performance`。新增关系库测量入口在 R3 落地并记录实际命令。覆盖 M2 的 B、N、L、A、Q、J、O、V 各组和 M1 的保存、保真、恢复。既有脚注、图片、公式、导出、原生切库和真实鼠标移动不能因新面板或解析器退化。REF01.4 与 REF06.2 涉及新增键鼠交互，须在 Windows 实际复验。未变更的旧能力若沿用证据，注明原提交、理由和范围。
+另设 `BASELINE_EXE` 为经核验的 #12，明确 `BASELINE_NAME` 和 `CANDIDATE_NAME` 后运行 `npm run test:performance`。关系库测量使用 `npm run test:references:performance`。真实输入使用 `npm run test:references:windows`。覆盖 M2 的 B、N、L、A、Q、J、O、V 各组和 M1 的保存、保真、恢复。既有脚注、图片、公式、导出、原生切库和真实鼠标移动不能因新面板或解析器退化。REF01.4 与 REF06.2 涉及新增键鼠交互，须在 Windows 实际复验。未变更的旧能力若沿用证据，注明原提交、理由和范围。
 
 ## 5. 记录格式
 

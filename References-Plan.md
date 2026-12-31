@@ -1,6 +1,6 @@
 # 文档互引与反向链接开发计划
 
-**状态**　独立于 M2 的后续迭代，待开发。基线为 [Windows Build #12](M2.md#合并后-windows-复验) 的 `e09824e`。沿用[路线图](RoadMap.md)和[原六项要求](M2-Acceptance.md#文档互引)。本计划不分配发布版本，不涉及 M3 同步。完成条件见[独立验收标准](References-Acceptance.md)。
+**状态**　M2.7 独立迭代，开发与验证记录见 [M2.7](M2.7.md)。基线为 [Windows Build #12](M2.md#合并后-windows-复验) 的 `e09824e`。沿用[路线图](RoadMap.md)和[原六项要求](M2-Acceptance.md#文档互引)。本计划不分配发布版本，不涉及 M3 同步。完成条件见[独立验收标准](References-Acceptance.md)。
 
 ## 1. 从一条链接走完全程
 

@@ -14,6 +14,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - 在根目录运行 `npm ci`，日常使用 `npm run dev`。前端文件改动后重新构建静态副本。
 - 运行 `npm test`（含 `vue-tsc` 类型检查），再运行 `cargo fmt --manifest-path src-tauri/Cargo.toml --check` 和 `cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`。
 - [Windows 工作流](.github/workflows/windows.yml)执行上述检查，再用 `npm run desktop:release` 构建优化版并上传带校验值的测试附件。WebView2 桌面回归在本地运行。
+- M2.7 的自动化用例随 `npm run test:webview` 执行。指定 `M0_TEST_EXE` 为 Windows 优化版后，用 `npm run test:references:performance` 单独测量大库。真实输入需另运行 `npm run test:references:windows` 并按窗口提示操作，自动演练不算人工通过。
 - 桌面回归前关闭自己启动的调试程序，运行 `npm run test:desktop`。测试使用独立的 WebView2 和恢复目录，目录权限与联接用例只操作临时副本。对照 [M1 验收标准](M1-Acceptance.md) 区分 WebView 组合事件与系统拼音选词。
 - 使用 Node.js 26 运行直接加载 TypeScript 的调度测试。运行 `npm run desktop:installer` 生成需要预装 WebView2 的当前用户 NSIS 测试包。性能测试设置 `BASELINE_EXE` 和 `M0_TEST_EXE` 为两个优化版的绝对路径，用 `BASELINE_NAME` 和 `CANDIDATE_NAME` 明确名称后运行 `npm run test:performance`。
 - [M2.0 技术验证](M2.0.md)使用 Node.js 26、Windows NTFS 和可创建文件符号链接与目录联接的测试环境。用 `npm run test:m2:fixtures` 创建合成库，`npm run test:m2:search` 单独测量检索。真实剪贴板和资源管理器拖放需另跑 `npm run test:m2:windows`，仅在操作人同意替换剪贴板时点击开始。不要将自动事件计为系统操作。
