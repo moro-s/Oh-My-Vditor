@@ -16,7 +16,7 @@ M3 按[开发计划](docs/M3-Plan.md)和[验收标准](docs/M3-Acceptance.md)分
 
 M4 的 [WebDAV 手动同步计划](docs/M4-Plan.md)和[验收标准](docs/M4-Acceptance.md)中的 [M4.0 架构与隔离](docs/M4.0.md)已通过 6 项专项。[M4.1 绑定与凭据](docs/M4.1.md)已通过 6 项专项。[M4.2 远端读取](docs/M4.2.md)通过 6 项专项。[M4.3 传输与竞争](docs/M4.3.md)已在隔离环境通过 6 项专项。[M4.4 冲突与恢复](docs/M4.4.md)通过 6 项专项。[M4.5 工作区与同步](docs/M4.5.md)的三个自动项目和两项人工补验通过，[M4.6 综合验收](docs/M4.md)已完成 [#15 下载复验](docs/M4.md#合并后-windows-复验)。专项累计 40/42，真实服务复验 41/42。Windows 系统缩放延至项目完成后统一验收。普通构建未指定获准写入的服务。
 
-M5 已建立 [Git 手动同步开发计划](docs/M5-Plan.md)和[验收标准](docs/M5-Acceptance.md)。目前还不能在应用内使用 Git 同步。
+M5 开发分支已完成 [Git 方案验证](docs/M5.0.md)。打开笔记库后可在“全局设置 → 同步 → 检查本机 Git”查看系统级 Git for Windows 版本，最低验证版本为 `2.54.0.windows.1`。检查不连接远端。无需安装 Git 即可本地保存。仓库绑定和推送尚未开放，见[开发计划](docs/M5-Plan.md)和[验收标准](docs/M5-Acceptance.md)。
 
 ## 想解决的三个问题
 

@@ -38,6 +38,8 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - M4.5 按[工作区验证](M4.5.md)运行 `npm run test:webdav:workspace`。用 `OMV_DAV06` 选择待补场景。先构建静态资源，使用隔离的 WebView2、凭据和 HTTPS 服务。模拟组合事件与视口不能代替人工输入和真实 Windows 缩放。普通构建不设置服务准入摘要。
 - M4.6 按[综合验收记录](M4.md)准备 #14 和隔离服务。新增入口为 `npm run test:webdav:delivery`、`npm run test:webdav:handoff`、`npm run test:webdav:throughput`、`npm run test:webdav:regression` 和 `npm run test:webdav:audit`。先核对本地证据，再补未过项。正式计时独占机器，原始记录留在临时库，提交前只保留脱敏清单。
 
+- M5.0 按 [Git 方案验证](M5.0.md#复现步骤)准备系统 Git 与测试专用 Python 环境。新增 Rust 检查用 `npm run test:git:runtime`，优化版检查用 `npm run test:git:desktop`，隔离服务比较与竞争用 `npm run test:git:lab`。只测试脚本新建的仓库和回环服务，不传入外部路径、账号或地址，不改变系统信任。
+
 ## 实现边界
 
 以下约定用于首个原型。若原型证明某项不可行，在路线图中写明复现步骤、受影响数据和备选方案。
