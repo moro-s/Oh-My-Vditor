@@ -1090,5 +1090,17 @@
       "ok": true,
       "sha256": "4d7b3a55f600b536d710f382c9a73a09c0b67cfd95f164e1fdfb6e453dc6d8c7"
     }
-  ]
+  ],
+  "manual": {
+    "commit": "83aaa1afe5ac527d1551863c2d13f57f25cf838807cd79fe443905a31a3a9100",
+    "worker": "4f180e75ffff2de2b463efa3e8f727457f0f18b493aeb2cae9250337b382103b",
+    "entry": {
+      "run": "23086486-60c2-4daa-bfb9-ebda61e0c2b1",
+      "sha256": "41b6d93587f31df1c948bd0b5b7f44cf35698f2329eee79aee75ceeab4b2ad3d"
+    },
+    "ime": {
+      "run": "e22dd332-ba5b-4e5e-aaa0-1b234099d17e",
+      "sha256": "dcd905aa1713f7e19ead324f5cbc5e02c48524b7e771fffe81d879cddf6d478c"
+    }
+  }
 }
