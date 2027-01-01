@@ -15,8 +15,7 @@ type Transport = {
   open(epoch:string,id:string):Promise<FileData>;
 };
 
-// No transport in the ordinary application. The isolated driver binds one
-// instance to one authorized workspace. No Markdown or draft crosses the pipe.
+// One session per authorized workspace. Only saved content is eligible.
 export function syncSession(w:Workspace,b:Books,io:Transport) {
   const key=b.key;
   let pending:{epoch:string; revisions:string; preview:Preview}|undefined;
@@ -203,11 +202,19 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
       return result.verified;
     });
   }
+  function repair(operation:()=>Promise<{refresh?:boolean}>){
+    return exclusive(async()=>{
+      await invalidate();
+      await drain(false);
+      const result=await operation();
+      if(result.refresh)await rescan();
+    });
+  }
   function retryScan(){
     return exclusive(async()=>{
       if(!needsScan)throw Error("no-rescan");
       await rescan();
     });
   }
-  return {preview,review,confirm,cancel:()=>exclusive(invalidate),retryScan};
+  return {preview,review,confirm,repair,cancel:()=>exclusive(invalidate),retryScan};
 }

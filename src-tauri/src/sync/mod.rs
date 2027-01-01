@@ -1,4 +1,5 @@
-//! Only scope and inventory are shared with the read-only WebDAV preview.
+//! Shared production primitives. The simulated peer and driver remain test-only.
+pub(super) mod local;
 use oh_my_vditor::compare;
 #[cfg(test)]
 mod dav_boundary;
@@ -16,7 +17,6 @@ mod recovery;
 pub(super) mod scope;
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[cfg(test)]
 pub(super) fn merge_text(original: &str, body: &str) -> Result<String> {
     let body = body
         .strip_prefix('\u{feff}')

@@ -1,4 +1,4 @@
-//! Test-only NTFS backend. A dropped uncommitted transaction rolls back the
+//! Conditional NTFS backend. A dropped uncommitted transaction rolls back the
 //! name change, including a successfully staged replacement or deletion.
 use super::*;
 type Result<T> = std::result::Result<T, &'static str>;

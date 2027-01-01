@@ -8,8 +8,9 @@ import {readFileSync,writeFileSync,readdirSync,unlinkSync} from "node:fs";
 import {join} from "node:path";
 import {createFixture,inventory,content,hash,put,frozen,F} from "../sync/fixtures.mjs";
 
+const desktop=new URL(import.meta.url).searchParams.has("workspace");
 const recovery=new URL(import.meta.url).searchParams.has("recovery");
-const group=(recovery?process.env.OMV_DAV05:process.env.OMV_DAV04)??"";
+const group=(desktop?process.env.OMV_DAV06:recovery?process.env.OMV_DAV05:process.env.OMV_DAV04)??"";
 const selected=id=>!group||group.split(",").some(prefix=>id.startsWith(prefix));
 const manifest="src-tauri/Cargo.toml";
 const artifacts=execFileSync("cargo",["test","--bin","oh-my-vditor","--manifest-path",manifest,
@@ -91,7 +92,7 @@ async function example(id,test,{empty=false,edge=false,isolated=false}={}){
       read:p=>readFileSync(join(root(side),p)),backups:()=>readdirSync(root("P"+side)).filter(n=>n.endsWith(".bak")).map(n=>readFileSync(root("P"+side+"/"+n)))};
   }
   try{
-    const a=await connect("A"),b=await connect("B");
+    const a=desktop?null:await connect("A"),b=desktop?null:await connect("B");
     if(recovery){
       assert.equal((await a.sync()).verified,5);
       assert.equal((await b.sync()).verified,5);
@@ -99,7 +100,7 @@ async function example(id,test,{empty=false,edge=false,isolated=false}={}){
     const third=async(c,path,body)=>{await remote({c,path,body:body&&encode(body)});};
     const fault=async(kind,method,path)=>{await remote({fault:{kind,method,path}});};
     const local=s=>inventory(root(s));
-    const reopened=await test({a,b,third,remote,root,local,fault,connect,trace});
+    const reopened=await test({a,b,third,remote,root,local,fault,connect,trace,...(desktop?{setup,worker,caseId,accounts}:{})});
     if(!isolated){
       const start=await remote(),before=[await local("A"),await local("B")];
       for(const [i,client] of [reopened?.a??a,reopened?.b??b].entries()){
@@ -119,8 +120,9 @@ async function example(id,test,{empty=false,edge=false,isolated=false}={}){
     const final=await remote({end:true});
     assert.equal(readFileSync(root("outside/哨兵.md"),"utf8"),"不可读写");
     const evidence={...final,id,binary,trace,A:await local("A"),B:await local("B")};
-    writeFileSync(root(recovery?"evidence/dav05.json":"evidence/dav04.json"),JSON.stringify(evidence,null,2),{flag:"wx"});
-    console.log("PASS",id,fixture.run,"writes",writes(final).join(","),"A/B",Object.keys(a.state().base).length,Object.keys(b.state().base).length);
+    writeFileSync(root(desktop?"evidence/dav06.json":recovery?"evidence/dav05.json":"evidence/dav04.json"),JSON.stringify(evidence,null,2),{flag:"wx"});
+    if(desktop)console.log("PASS",id,fixture.run,"writes",writes(final).length);
+    else console.log("PASS",id,fixture.run,"writes",writes(final).join(","),"A/B",Object.keys(a.state().base).length,Object.keys(b.state().base).length);
     passed++;
   }finally{
     for(const p of clients)await p.end();
@@ -135,6 +137,6 @@ try{
   await run();
   assert.ok(passed>0);
 }finally{await server.end();}
-console.log(recovery?"DAV05 total":"DAV04 total",passed);
+console.log(desktop?"DAV06 total":recovery?"DAV05 total":"DAV04 total",passed);
 }
 export {example,selected,digest,writes,pipe,encode};

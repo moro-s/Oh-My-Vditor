@@ -29,7 +29,7 @@ enum Decision {
 }
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-pub(in crate::library::dav) struct Choices {
+pub(crate) struct Choices {
     decisions: BTreeMap<String, Decision>,
     picks: BTreeMap<String, Side>,
 }
@@ -57,6 +57,7 @@ pub(super) struct Review {
     copies: BTreeMap<String, (Side, String)>,
     pending: Paths,
     edits: BTreeMap<String, String>,
+    changes: BTreeMap<String, Value>,
     conflicts: BTreeMap<String, Value>,
 }
 
@@ -88,7 +89,7 @@ fn copy_name(f: &Frame, p: &str, side: Side, names: &mut Names) -> Result<String
 }
 
 impl Session {
-    fn local_bytes(&self, f: &Frame, p: &str) -> Result<Vec<u8>> {
+    pub(super) fn local_bytes(&self, f: &Frame, p: &str) -> Result<Vec<u8>> {
         let (_pins, file) = checked(&self.local, &f.local, p)?;
         let mut bytes = Vec::new();
         file.ok_or("source")?
@@ -260,6 +261,10 @@ impl Session {
                         if names::target(&p, &new).as_ref() != Ok(copy) {
                             return Err("link");
                         }
+                        r.changes.insert(
+                            key.clone(),
+                            json!({"note":p,"old":&text[range.clone()],"new":new}),
+                        );
                         text.replace_range(range, &new);
                         changed = true;
                         r.edits.insert(key, new);
@@ -276,7 +281,7 @@ impl Session {
         let ready = r.pending.is_empty();
         ticket.id = Uuid::new_v4();
         let answer = json!({"token":ticket.id,"conflicts":r.conflicts,"copies":r.copies,
-            "edits":r.edits,"pending":r.pending,"writable":ready,"items":f.view.plan.items()});
+            "edits":r.edits,"changes":r.changes,"order":r.files.keys().collect::<Vec<_>>(),"pending":r.pending,"writable":ready,"items":f.view.plan.items()});
         ticket.review = if ready { Some(r) } else { None };
         self.ticket = Some(ticket);
         Ok(answer)
@@ -397,9 +402,10 @@ impl Session {
             f.state.batch = (!batch.targets.is_empty()).then_some(batch);
             self.save(&f.state)?;
             out.verified += 1;
+            guard.check("progress", p)?;
             guard.check("between", p)?;
             f = self.snapshot().await?;
         }
-        self.finish().await
+        self.finish(out).await
     }
 }

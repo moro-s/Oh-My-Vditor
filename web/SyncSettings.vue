@@ -36,7 +36,7 @@ async function save(){
         <button :disabled="sync.working" @click="change">{{target?"确认切换":"断开绑定"}}</button>
       </template>
     </template>
-    <template v-if="sync.endpoints.length">
+    <template v-if="sync.endpoints.length||sync.info.endpoint">
     <div>最近成功<span>{{sync.info.last?new Date(sync.info.last).toLocaleString():"暂无"}}</span></div>
     <div>待处理<span>{{sync.info.pending===null?"未检查":sync.info.pending+" 项"}}</span></div>
     <div>上次错误<span>{{sync.info.error||"无"}}</span></div>

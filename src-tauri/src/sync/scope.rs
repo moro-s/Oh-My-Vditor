@@ -47,7 +47,6 @@ fn key(part: &str) -> Result<String> {
 #[derive(Default, Clone)]
 pub(in crate::library) struct Names(BTreeMap<String, (String, bool)>);
 impl Names {
-    #[cfg(test)]
     pub fn occupied(&self, path: &str) -> Result<bool> {
         let mut prefix = String::new();
         for seg in path.split('/') {

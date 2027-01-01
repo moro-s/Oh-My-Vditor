@@ -159,9 +159,10 @@ impl Session {
             .map_err(|_| "read")?;
         Ok(json!({"text":text,"sha256":entry.content.sha256}))
     }
-    pub(super) async fn finish(&self) -> Result<()> {
+    pub(super) async fn finish(&self, out: &mut Outcome) -> Result<()> {
         let mut f = self.snapshot().await?;
         if !f.view.plan.steps.is_empty() || f.state.batch.is_some() {
+            out.remaining = Some(f.view.plan.steps.len());
             return Err("remaining");
         }
         f.state.success = Some(

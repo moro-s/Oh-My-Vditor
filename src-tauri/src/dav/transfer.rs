@@ -1,5 +1,4 @@
-//! Conditional business transfers. Only the isolated runner constructs this backend
-//! until recovery, conflict resolution and service qualification are wired into the app.
+//! Conditional transfers for a qualified WebDAV deployment.
 #[path = "conflicts.rs"]
 mod conflicts;
 #[path = "reconcile.rs"]
@@ -14,7 +13,7 @@ use crate::{
     library::{
         attachments,
         sync::{
-            execute::{checked, verify},
+            local::{checked, verify},
             manifest::{self, Content, Kind, Manifest, Paths},
             scope::Root,
         },
@@ -37,14 +36,16 @@ use uuid::Uuid;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(super) struct Approval {
+pub(crate) struct Approval {
     pub updates: bool,
+    pub selected: Option<Vec<usize>>,
     pub confirm_deletes: Paths,
 }
 
 #[derive(Default, Serialize)]
 pub(super) struct Outcome {
     pub verified: usize,
+    pub remaining: Option<usize>,
     pub downloads: BTreeMap<String, String>,
     pub refresh: bool,
     pub error: Option<&'static str>,
@@ -83,7 +84,7 @@ struct Frame {
     view: Preview,
     state: State,
 }
-struct Ticket {
+pub(super) struct Ticket {
     id: Uuid,
     issued: Instant,
     frame: Frame,
@@ -95,7 +96,7 @@ pub(super) struct Session {
     private: Root,
     remote: Remote,
     binding: String,
-    ticket: Option<Ticket>,
+    pub(super) ticket: Option<Ticket>,
 }
 
 // The observer cannot choose a destination, version or body. Production callers
@@ -293,6 +294,7 @@ impl Session {
 
     // An explicit capability recheck invalidates every unconsumed approval.
     // Losing a condition on a disposable object disqualifies this binding.
+    #[cfg(test)]
     pub(super) async fn requalify(&mut self) -> Result<super::probe::Report> {
         self.cancel();
         let _pin = self.private.pin()?;
@@ -321,6 +323,7 @@ impl Session {
         let resume = frame.state.batch.as_ref();
         let result = serde_json::json!({"token":id,"items":plan.items(),"plan":plan,
             "resume":resume,"last_success":frame.state.success,
+            "local":{"skipped":frame.view.local_skipped},"remote":{"skipped":frame.view.skipped},
             "writable":resume.is_some()||!plan.steps.iter().any(|s|s.action==Action::Conflict)});
         self.ticket = Some(Ticket {
             id,
@@ -330,6 +333,30 @@ impl Session {
         });
         Ok(result)
     }
+    pub(super) fn status(&self) -> Result<(Option<u128>, bool)> {
+        let _pin = self.private.pin()?;
+        let state = self.load()?;
+        Ok((state.success, state.pending.is_some()))
+    }
+    pub(super) async fn readonly(&self) -> Result<serde_json::Value> {
+        let _pin = self.private.pin()?;
+        let _lock = self.lock()?;
+        let state = self.load()?;
+        if state.pending.is_some() {
+            return Err("pending");
+        }
+        let local = self.scan(&state)?;
+        let view = self
+            .remote
+            .preview(&local, &state.base, &mut String::new())
+            .await?;
+        Ok(
+            serde_json::json!({"token":"","items":view.plan.items(),"plan":view.plan,
+            "local":{"skipped":view.local_skipped},"remote":{"skipped":view.skipped},
+            "last_success":state.success,"writable":false}),
+        )
+    }
+    #[cfg(test)]
     pub(super) async fn confirm(
         &mut self,
         id: Uuid,
@@ -341,7 +368,7 @@ impl Session {
         outcome
     }
 
-    async fn run(
+    pub(super) async fn run(
         &mut self,
         id: Uuid,
         approval: Approval,
@@ -355,13 +382,29 @@ impl Session {
             .ok_or("stale")?;
         let _pin = self.private.pin()?;
         let _lock = self.lock()?;
-        if ticket.review.is_some() || ticket.frame.state.batch.is_some() {
+        let mut steps = ticket.frame.view.plan.steps.clone();
+        if let Some(indices) = approval.selected {
+            let chosen: std::collections::BTreeSet<_> = indices.iter().copied().collect();
+            if chosen.len() != indices.len()
+                || chosen.is_empty()
+                || chosen.last().is_some_and(|i| *i >= steps.len())
+                || ticket.frame.state.batch.is_some()
+            {
+                return Err("selection");
+            }
+            steps = chosen.into_iter().map(|i| steps[i].clone()).collect();
+            if steps
+                .iter()
+                .any(|s| !matches!(s.action, Action::Upload | Action::Download | Action::Align))
+            {
+                return Err("selection");
+            }
+        } else if ticket.review.is_some() || ticket.frame.state.batch.is_some() {
             if !approval.updates || !approval.confirm_deletes.is_empty() {
                 return Err("updates");
             }
             return self.publish(ticket, guard, out).await;
         }
-        let mut steps = ticket.frame.view.plan.steps.clone();
         let mut deletes = Paths::new();
         for s in &steps {
             match s.action {
@@ -391,6 +434,33 @@ impl Session {
         if ticket.frame != current || ticket.issued.elapsed() >= TTL {
             return Err("stale");
         }
+        // Reject an omitted attachment before writing any independent sibling.
+        if steps.len() != current.view.plan.steps.len() {
+            for step in &steps {
+                let p = &step.path;
+                if manifest::attachment(p) || step.action == Action::Align {
+                    continue;
+                }
+                let data = if step.action == Action::Upload {
+                    self.local_bytes(&current, p)?
+                } else {
+                    self.remote
+                        .bytes(p, &current.view.versions[p], &current.view.contents[p])
+                        .await?
+                };
+                for target in links(p, &data)? {
+                    if !steps
+                        .iter()
+                        .any(|x| x.path == target && x.action == step.action)
+                        && (!current.view.contents.contains_key(&target)
+                            || current.view.contents.get(&target)
+                                != current.local.files.get(&target).map(|e| &e.content))
+                    {
+                        return Err("dependency");
+                    }
+                }
+            }
+        }
         for (index, step) in steps.into_iter().enumerate() {
             if index > 0 {
                 guard.check("between", &step.path)?;
@@ -406,10 +476,11 @@ impl Session {
             guard.check("verified", p)?;
             self.apply(&mut current, &step, guard, out).await?;
             out.verified += 1;
+            guard.check("progress", p)?;
         }
         if out.verified != 0 {
             guard.check("final", "")?;
-            self.finish().await?;
+            self.finish(out).await?;
         }
         Ok(())
     }

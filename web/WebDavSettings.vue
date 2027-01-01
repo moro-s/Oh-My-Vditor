@@ -67,10 +67,11 @@ async function inspect(probe:boolean){
       failed.value=true;
       message.value="比较已停止。"+(messages[code]??"无法安全读取文件。")+(path?" · "+path:"");
     }else{
+      await sync.connect(epoch,state.value.revision);
       const {failure,directory,possible_file}=result.probe;
       failed.value=!!failure&&failure!=="cancelled";
       message.value=failure==="cancelled"?"已取消，未发送探测请求。":failure?
-        (messages[failure]??"未完成写入检查。")+"仍只允许比较。":"本次条件读写检查通过。笔记仍只允许比较。";
+        (messages[failure]??"未完成写入检查。")+"仍只允许比较。":sync.davWritable?"检查通过。请从同步入口预览，确认后才会写入。":"条件读写检查通过，部署尚未核验，仍只允许比较。";
       if(directory)residue.value=possible_file?"请核对可能残留的测试文件及目录 · "+possible_file:
         (failure?"请核对测试目录 · ":"已保留空测试目录 · ")+directory;
     }
@@ -85,7 +86,7 @@ async function inspect(probe:boolean){
 const call=(action:string,args:object={})=>invoke<State>("webdav_settings",{epoch,command:{action,...args}});
 function apply(data:State){
   state.value=data;
-  sync.davBound=!!data.revision;
+  void sync.connect(epoch,data.revision);
   Object.assign(draft,data.draft??empty());
 }
 function discard(){
@@ -146,7 +147,7 @@ onBeforeUnmount(()=>{alive=false;discard();});
     <div class="line">同步方式<strong>{{edit?"WebDAV":state ? state.draft ? "WebDAV · 已绑定" : "仅本地" : "未读取"}}</strong></div>
     <template v-if="state">
       <p v-if="!state.draft||edit">请指定已有的独立目录。绑定后可只读比较，不上传笔记。</p>
-      <p v-else-if="!confirming">仅比较已保存的文件。检查写入能力需单独确认，会在远端留下空测试目录。</p>
+      <p v-else-if="!confirming">{{sync.davWritable?"可同步已保存的文件，确认前不会写入笔记。":"当前只读。仅已核验部署可在检查通过后同步。"}}检查写入能力需单独确认，会留下空测试目录。</p>
       <fieldset :disabled="busy">
         <template v-if="edit">
           <label>服务地址<input v-model="draft.service" :disabled="!!ticket" placeholder="https://dav.example.com" autocomplete="off" spellcheck="false"/></label>

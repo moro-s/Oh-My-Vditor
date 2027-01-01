@@ -1,4 +1,4 @@
-//! Explicit account checks and previews. Only a confirmed probe writes disposable data. Configuration is local to the pinned root.
+//! Explicit account checks and previews. The separate workspace module handles confirmed transfers. Configuration is local to the pinned root.
 //! No command accepts a password, credential key, request headers or file path.
 mod credentials;
 mod http;
@@ -9,11 +9,10 @@ mod reading_tests;
 mod remote;
 #[cfg(test)]
 mod tests;
-// M4.3: no business write command until recovery and conflict handling land.
-#[cfg(test)]
 mod transfer;
 #[cfg(test)]
 mod transfer_lab;
+pub mod workspace;
 use super::{vault, Books, Id};
 use credentials::{Store, Windows};
 use serde::{Deserialize, Serialize};
@@ -86,6 +85,7 @@ struct Session {
 #[derive(Default)]
 pub(super) struct Gate {
     state: Arc<Mutex<Session>>,
+    workspace: workspace::Bridge,
     running: tokio::sync::Mutex<()>,
 }
 #[derive(Deserialize)]
@@ -266,6 +266,7 @@ impl Gate {
             .running
             .try_lock()
             .map_err(|_| "正在检查 WebDAV 连接，请稍后切换工作区".to_string())?;
+        self.workspace.discard();
         *self.state.lock().map_err(|_| "凭据服务不可用")? = Session::default();
         Ok(lock)
     }
@@ -333,6 +334,7 @@ pub async fn webdav_settings(
             (binding, request, Some((revision, secret)))
         }
         Command::Save { ticket } => {
+            gate.workspace.reset();
             let p = gate
                 .state
                 .lock()
@@ -346,6 +348,7 @@ pub async fn webdav_settings(
             });
         }
         Command::Disconnect { revision, remove } => {
+            gate.workspace.reset();
             *gate.state.lock().map_err(|_| "busy")? = Session::default();
             return with_profile(&books, &epoch, |profile, cfg| {
                 if cfg.status().revision != Some(revision) {
@@ -445,11 +448,14 @@ pub async fn webdav_inspect(
             .set_title("WebDAV · 检查写入能力")
             .set_description(format!("将在 {} 下新建随机测试目录，创建、替换并删除一个虚构文件。保留空目录，异常时可能留下测试文件。不会上传笔记。继续吗？",peer.root))
             .set_buttons(MessageButtons::YesNo).show().await;
-        return Ok(Inspection::Probe(
-            peer.probe(choice == MessageDialogResult::Yes).await,
-        ));
+        books.1.workspace.reset();
+        let report = peer.probe(choice == MessageDialogResult::Yes).await;
+        if report.failure.is_none() {
+            books.1.workspace.authorize(&peer, &revision)?;
+        }
+        return Ok(Inspection::Probe(report));
     }
-    // A binding has no business checkpoint before the first verified sync.
+    // Settings compares the two current inventories without using or advancing a checkpoint.
     let local = tauri::async_runtime::spawn_blocking(move || {
         Manifest::scan(&root, &Paths::new(), &Paths::new())
     })

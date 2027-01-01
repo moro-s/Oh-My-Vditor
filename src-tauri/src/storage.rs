@@ -26,7 +26,6 @@ mod m2_links;
 #[cfg(test)]
 #[path = "m2/paths.rs"]
 mod m2_paths;
-#[cfg(test)]
 #[path = "sync/transaction.rs"]
 pub(crate) mod transaction;
 

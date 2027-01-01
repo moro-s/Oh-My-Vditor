@@ -30,10 +30,8 @@ pub(super) struct Remote {
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Preview {
-    #[cfg(test)]
     #[serde(skip)]
     pub(super) versions: BTreeMap<String, Item>,
-    #[cfg(test)]
     #[serde(skip)]
     pub(super) contents: BTreeMap<String, Content>,
     pub plan: Plan,
@@ -337,7 +335,6 @@ impl Remote {
         }
         let mut remote = BTreeMap::new();
         let mut weak = Paths::new();
-        #[cfg(test)]
         let versions = files.clone();
         for (path, item) in files {
             at.clone_from(&path);
@@ -353,12 +350,10 @@ impl Remote {
         let inventory = Inventory::complete(remote.iter().map(|(p, c)| Ok((p.as_str(), c))));
         let plan = compare::plan(base, local.inventory(), inventory)?;
         Ok(Preview {
-            #[cfg(test)]
             versions,
             plan,
             local: local.files.len(),
             remote: remote.len(),
-            #[cfg(test)]
             contents: remote,
             weak,
             skipped,

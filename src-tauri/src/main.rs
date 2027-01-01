@@ -190,6 +190,8 @@ fn main() {
             library::workspaces,
             library::dav::webdav_settings,
             library::dav::webdav_inspect,
+            library::dav::workspace::webdav_sync,
+            library::dav::workspace::webdav_signal,
             library::choose_library,
             library::manage_library,
             library::scan_library,

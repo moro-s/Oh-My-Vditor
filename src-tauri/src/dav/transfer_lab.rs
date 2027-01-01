@@ -1,4 +1,4 @@
-//! Test-only single-use grants. The desktop has neither a write command nor a
+//! Test-only single-use grants. The desktop has no
 //! way to supply a root, CA, fault, endpoint or guard to the transfer engine.
 use super::{
     http,

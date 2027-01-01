@@ -83,7 +83,7 @@ def serve(home, port, users):
             assert self.headers["Authorization"] in (auth("A"), auth("B"))
             method = self.command
             prefix = f"/R/{active}/"
-            assert self.path.startswith(prefix)
+            assert self.path.startswith(prefix) or (self.path == prefix[:-1] and method == "PROPFIND")
             path = unquote(self.path[len(prefix):]).rstrip("/")
             assert ".." not in path.split("/")
             length = int(self.headers.get("Content-Length", 0))
@@ -115,6 +115,8 @@ def serve(home, port, users):
                 action = "ignore"
             if action:
                 fault = {}
+            if action == "slow":
+                time.sleep(2.5)
             if action in ("drop-before", "offline", "timeout"):
                 events.append([method, condition, 0, len(data), 0, action])
                 if action == "timeout":
