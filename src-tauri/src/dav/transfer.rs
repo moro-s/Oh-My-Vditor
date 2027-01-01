@@ -1,0 +1,663 @@
+//! Conditional business transfers. Only the isolated runner constructs this backend
+//! until recovery, conflict resolution and service qualification are wired into the app.
+use super::{
+    hash, http,
+    listing::{self, Item},
+    remote::{self, Preview, Remote},
+    Result, TTL,
+};
+use crate::{
+    library::{
+        attachments,
+        sync::{
+            execute::{checked, verify},
+            manifest::{self, Content, Kind, Manifest, Paths},
+            scope::Root,
+        },
+    },
+    names, storage, vault,
+};
+use oh_my_vditor::compare::{Action, Baseline, Checkpoint, Step};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{Read, Seek, Write},
+    time::{Duration, Instant},
+};
+use uuid::Uuid;
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Approval {
+    pub updates: bool,
+    pub confirm_deletes: Paths,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Outcome {
+    pub verified: usize,
+    pub downloads: BTreeMap<String, String>,
+    pub refresh: bool,
+    pub error: Option<&'static str>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[serde(deny_unknown_fields)]
+struct Intent {
+    id: Uuid,
+    path: String,
+    to_server: bool,
+    prior: Option<Content>,
+    expected: Option<Content>,
+    version: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+#[serde(deny_unknown_fields)]
+struct State {
+    schema: u8,
+    binding: String,
+    base: Baseline,
+    versions: BTreeMap<String, String>,
+    pending: Option<Intent>,
+    blocked: bool,
+}
+
+#[derive(PartialEq)]
+struct Frame {
+    local: Manifest,
+    view: Preview,
+    state: State,
+}
+struct Ticket {
+    id: Uuid,
+    issued: Instant,
+    frame: Frame,
+}
+
+pub(super) struct Session {
+    local: Root,
+    private: Root,
+    remote: Remote,
+    binding: String,
+    ticket: Option<Ticket>,
+}
+
+// The observer cannot choose a destination, version or body. Production callers
+// must also invalidate a transfer if the workspace/save generation has changed.
+pub(super) trait Guard {
+    fn check(&mut self, stage: &str, path: &str) -> Result<()>;
+}
+
+fn strong(item: &Item) -> Result<&str> {
+    item.tag
+        .as_deref()
+        .filter(|s| listing::strong(s))
+        .ok_or("weak")
+}
+fn links(path: &str, bytes: &[u8]) -> Result<Paths> {
+    if manifest::attachment(path) {
+        return Ok(Paths::new());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "utf8")?;
+    Ok(attachments::links(text)
+        .filter_map(|(_, href)| names::target(path, &href).ok())
+        .filter(|p| manifest::attachment(p) && manifest::managed(p))
+        .collect())
+}
+
+impl Remote {
+    async fn file_version(&self, path: &str) -> Result<Item> {
+        let mut rows = self.props(path, false, false).await?;
+        let item = rows.remove(path).ok_or("missing")?;
+        strong(&item)?;
+        Ok(item)
+    }
+
+    async fn bytes(&self, path: &str, item: &Item, expected: &Content) -> Result<Vec<u8>> {
+        let version = strong(item)?;
+        if item.bytes != Some(expected.bytes) {
+            return Err("changed");
+        }
+        let mut response = self
+            .request("GET", path, false)?
+            .header("If-Match", version)
+            .send()
+            .await
+            .map_err(http::transport)?;
+        remote::status(&response, &[200])?;
+        remote::original(&response)?;
+        if remote::tag(&response)? != Some(version) {
+            return Err("changed");
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(http::transport)? {
+            if (body.len() + chunk.len()) as u64 > expected.bytes {
+                return Err("mismatch");
+            }
+            body.extend_from_slice(&chunk);
+        }
+        if body.len() as u64 != expected.bytes || hash(&body) != expected.sha256 {
+            return Err("mismatch");
+        }
+        Ok(body)
+    }
+
+    async fn parents(&self, path: &str, guard: &mut impl Guard) -> Result<()> {
+        self.props("", true, false).await?;
+        for (i, _) in path.match_indices('/') {
+            let dir = &path[..i];
+            match self.props(dir, true, false).await {
+                Ok(_) => continue,
+                Err("missing") => (),
+                Err(e) => return Err(e),
+            }
+            guard.check("parent", dir)?;
+            let response = self
+                .request("MKCOL", dir, true)?
+                .header("If-None-Match", "*")
+                .send()
+                .await
+                .map_err(http::transport)?;
+            remote::status(&response, &[201, 405, 412])?;
+            // Never infer collection type from the MKCOL response alone.
+            self.props(dir, true, false).await?;
+        }
+        Ok(())
+    }
+
+    async fn unchanged(&self, path: &str, version: Option<&Item>) -> Result<()> {
+        match version {
+            Some(old) if &self.file_version(path).await? == old => Ok(()),
+            Some(_) => Err("changed"),
+            None => self.missing(path).await,
+        }
+    }
+
+    async fn written(&self, path: &str, prior: Option<&Item>, expected: &Content) -> Result<Item> {
+        let item = match self.file_version(path).await {
+            Err("weak") => {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                self.file_version(path).await?
+            }
+            other => other?,
+        };
+        if prior.is_some_and(|old| old.tag == item.tag) || item.bytes != Some(expected.bytes) {
+            return Err("mismatch");
+        }
+        self.bytes(path, &item, expected).await?;
+        Ok(item)
+    }
+}
+
+impl Session {
+    // generation is a private binding id, never a credential.
+    pub(super) fn qualified(
+        local: Root,
+        private: Root,
+        remote: Remote,
+        generation: Uuid,
+    ) -> Result<Self> {
+        let binding = hash(
+            serde_json::to_vec(&(
+                &local.id,
+                &local.path,
+                remote.root.as_str(),
+                &remote.account,
+                generation,
+            ))
+            .map_err(|_| "binding")?,
+        );
+        let _pin = private.pin()?;
+        let instance = Self {
+            local,
+            private,
+            remote,
+            binding,
+            ticket: None,
+        };
+        instance.load()?;
+        Ok(instance)
+    }
+    fn load(&self) -> Result<State> {
+        let path = self.private.path.join("dav-transfer.json");
+        if !path.try_exists().map_err(|_| "state")? {
+            return Ok(State {
+                schema: 1,
+                binding: self.binding.clone(),
+                base: Baseline::new(),
+                versions: BTreeMap::new(),
+                pending: None,
+                blocked: false,
+            });
+        }
+        let (state, sum): (State, String) = vault::load(&path).map_err(|_| "state")?;
+        if state.schema != 1
+            || state.binding != self.binding
+            || hash(serde_json::to_vec(&state).map_err(|_| "state")?) != sum
+        {
+            return Err("state");
+        }
+        Ok(state)
+    }
+    fn save(&self, state: &State) -> Result<()> {
+        let sum = hash(serde_json::to_vec(state).map_err(|_| "state")?);
+        vault::store(&self.private.path.join("dav-transfer.json"), &(state, sum))
+            .map_err(|_| "state")
+    }
+    fn lock(&self) -> Result<File> {
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.private.path.join("transfer.lock"))
+            .map_err(|_| "lock")?;
+        file.try_lock().map_err(|_| "busy")?;
+        Ok(file)
+    }
+    fn scan(&self, state: &State) -> Result<Manifest> {
+        Manifest::scan(
+            &self.local,
+            &Paths::new(),
+            &state.base.keys().cloned().collect(),
+        )
+    }
+    async fn snapshot(&self) -> Result<Frame> {
+        let state = self.load()?;
+        if state.blocked {
+            return Err("unsafe");
+        }
+        if state.pending.is_some() {
+            return Err("pending");
+        }
+        let local = self.scan(&state)?;
+        let view = self
+            .remote
+            .preview(&local, &state.base, &mut String::new())
+            .await?;
+        if !view.weak.is_empty() {
+            return Err("weak");
+        }
+        Ok(Frame { local, view, state })
+    }
+
+    // An explicit capability recheck invalidates every unconsumed approval.
+    // Losing a condition on a disposable object disqualifies this binding.
+    pub(super) async fn requalify(&mut self) -> Result<super::probe::Report> {
+        self.cancel();
+        let _pin = self.private.pin()?;
+        let _lock = self.lock()?;
+        let mut state = self.load()?;
+        if state.blocked || state.pending.is_some() {
+            return Err("unsafe");
+        }
+        let report = self.remote.probe(true).await;
+        if report.failure.is_some() {
+            state.blocked = true;
+            self.save(&state)?;
+        }
+        Ok(report)
+    }
+    pub(super) fn cancel(&mut self) {
+        self.ticket = None
+    }
+    pub(super) async fn preview(&mut self) -> Result<serde_json::Value> {
+        self.cancel();
+        let _pin = self.private.pin()?;
+        let _lock = self.lock()?;
+        let frame = self.snapshot().await?;
+        let id = Uuid::new_v4();
+        let plan = &frame.view.plan;
+        let result = serde_json::json!({"token":id,"items":plan.items(),"plan":plan,
+            "writable":!plan.steps.iter().any(|s|s.action==Action::Conflict)});
+        self.ticket = Some(Ticket {
+            id,
+            issued: Instant::now(),
+            frame,
+        });
+        Ok(result)
+    }
+    pub(super) async fn confirm(
+        &mut self,
+        id: Uuid,
+        approval: Approval,
+        guard: &mut impl Guard,
+    ) -> Outcome {
+        let mut outcome = Outcome::default();
+        outcome.error = self.run(id, approval, guard, &mut outcome).await.err();
+        outcome
+    }
+
+    async fn run(
+        &mut self,
+        id: Uuid,
+        approval: Approval,
+        guard: &mut impl Guard,
+        out: &mut Outcome,
+    ) -> Result<()> {
+        let ticket = self
+            .ticket
+            .take()
+            .filter(|t| t.id == id && t.issued.elapsed() < TTL)
+            .ok_or("stale")?;
+        let _pin = self.private.pin()?;
+        let _lock = self.lock()?;
+        let mut steps = ticket.frame.view.plan.steps.clone();
+        let mut deletes = Paths::new();
+        for s in &steps {
+            match s.action {
+                Action::Conflict => return Err("conflict"),
+                Action::DeleteLocal | Action::DeleteRemote => {
+                    deletes.insert(s.path.clone());
+                }
+                Action::Upload | Action::Download
+                    if s.expected.local.is_some()
+                        && s.expected.remote.is_some()
+                        && !approval.updates =>
+                {
+                    return Err("updates")
+                }
+                _ => (),
+            }
+        }
+        if approval.confirm_deletes != deletes {
+            return Err("delete-confirmation");
+        }
+        // Remove referring notes before dropping their now-unreferenced resources.
+        steps.sort_by_key(|s| {
+            matches!(s.action, Action::DeleteLocal | Action::DeleteRemote)
+                && manifest::attachment(&s.path)
+        });
+        let mut current = self.snapshot().await?;
+        if ticket.frame != current || ticket.issued.elapsed() >= TTL {
+            return Err("stale");
+        }
+        for (index, step) in steps.into_iter().enumerate() {
+            if index > 0 {
+                current = self.snapshot().await?;
+            }
+            let p = &step.path;
+            if !current.view.plan.steps.contains(&step)
+                || current.local.files.get(p) != ticket.frame.local.files.get(p)
+                || current.view.versions.get(p) != ticket.frame.view.versions.get(p)
+            {
+                return Err("stale");
+            }
+            guard.check("verified", p)?;
+            self.apply(&mut current, &step, guard, out).await?;
+            out.verified += 1;
+        }
+        if out.verified != 0 && !self.snapshot().await?.view.plan.steps.is_empty() {
+            return Err("remaining");
+        }
+        Ok(())
+    }
+}
+
+// Backups live under the pinned private root, never inside the synchronized tree.
+fn backup(private: &Root, id: Uuid, bytes: &[u8]) -> Result<()> {
+    let mut file =
+        File::create_new(private.path.join(format!("{id}.bak"))).map_err(|_| "backup")?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|_| "backup")
+}
+
+fn local_commit(
+    root: &Root,
+    local: &Manifest,
+    p: &str,
+    body: Option<&[u8]>,
+    expected: Option<&Content>,
+    guard: &mut impl Guard,
+) -> Result<Option<storage::Id>> {
+    let (pins, file) = checked(root, local, p)?;
+    drop(file);
+    let missing = p
+        .match_indices('/')
+        .skip(pins.len() - 1)
+        .map(|(i, _)| root.path.join(&p[..i]))
+        .collect::<Vec<_>>();
+    let old = local.files.get(p);
+    storage::transaction::commit(
+        &root.path.join(p),
+        &missing,
+        old.map(|e| (&e.id, e.revision)),
+        body.is_none(),
+        |target, output| {
+            if let Some(file) = target {
+                verify(file, &old.ok_or("stale")?.content)?;
+            }
+            if let Some(file) = output {
+                file.write_all(body.ok_or("source")?).map_err(|_| "copy")?;
+                guard.check("stage", p)?;
+                file.sync_all()
+                    .and_then(|_| file.rewind())
+                    .map_err(|_| "flush")?;
+                verify(file, expected.ok_or("source")?)?;
+            }
+            Ok(())
+        },
+        || Ok(()),
+    )
+}
+
+impl Session {
+    async fn protect_delete(&self, frame: &Frame, path: &str) -> Result<()> {
+        if frame.local.links.contains(path) {
+            return Err("dependency");
+        }
+        if !manifest::attachment(path) {
+            return Ok(());
+        }
+        for (p, content) in &frame.view.contents {
+            if content.kind != Kind::Note {
+                continue;
+            }
+            let bytes = self
+                .remote
+                .bytes(p, &frame.view.versions[p], content)
+                .await?;
+            if links(p, &bytes)?.contains(path) {
+                return Err("dependency");
+            }
+        }
+        Ok(())
+    }
+    async fn dependencies(&self, frame: &Frame, path: &str, body: &[u8]) -> Result<()> {
+        for target in links(path, body)? {
+            let expected = frame.local.files.get(&target).ok_or("dependency")?;
+            if frame.view.contents.get(&target) != Some(&expected.content) {
+                return Err("dependency");
+            }
+            let _pin = checked(&self.local, &frame.local, &target)?;
+            self.remote
+                .unchanged(&target, frame.view.versions.get(&target))
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn apply(
+        &self,
+        frame: &mut Frame,
+        step: &Step,
+        guard: &mut impl Guard,
+        out: &mut Outcome,
+    ) -> Result<()> {
+        use Action::*;
+        let path = &step.path;
+        let peer = &self.remote;
+        let version = frame.view.versions.get(path);
+        let to_server = matches!(step.action, Upload | DeleteRemote);
+        let deletion = matches!(step.action, DeleteLocal | DeleteRemote);
+        let (prior, expected) = if to_server {
+            (&step.expected.remote, &step.expected.local)
+        } else {
+            (&step.expected.local, &step.expected.remote)
+        };
+        let (pins, mut file) = checked(&self.local, &frame.local, path)?;
+        let mut local = Vec::new();
+        if let Some(f) = &mut file {
+            f.read_to_end(&mut local).map_err(|_| "read")?;
+        }
+        if deletion {
+            self.protect_delete(frame, path).await?;
+        }
+        let remote = if let Some(item) = version {
+            Some(
+                peer.bytes(path, item, step.expected.remote.as_ref().ok_or("stale")?)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        if let Some(data) = expected {
+            let bytes = if to_server {
+                &local
+            } else {
+                remote.as_ref().ok_or("source")?
+            };
+            if hash(bytes) != data.sha256 {
+                return Err("stale");
+            }
+            if step.action != Align {
+                self.dependencies(frame, path, bytes).await?;
+            }
+        }
+        let id = Uuid::new_v4();
+        if step.action != Align {
+            if prior.is_some() {
+                backup(
+                    &self.private,
+                    id,
+                    if to_server {
+                        remote.as_ref().ok_or("backup")?
+                    } else {
+                        &local
+                    },
+                )?;
+            }
+            frame.state.pending = Some(Intent {
+                id,
+                path: path.clone(),
+                to_server,
+                prior: prior.clone(),
+                expected: expected.clone(),
+                version: version.and_then(|item| item.tag.clone()),
+            });
+            self.save(&frame.state)?;
+        }
+        let mut ambiguous = false;
+        let result = async {
+            if to_server && !deletion && version.is_none() {
+                peer.parents(path, guard).await?;
+            }
+            peer.unchanged(path, version).await?;
+            // Keep the source and ancestor handles pinned until the remote result is known.
+            if !to_server {
+                drop(file);
+            }
+            guard.check("submit", path)?;
+            if step.action == Align {
+                return Ok(version.cloned());
+            }
+            if !to_server {
+                let next = local_commit(
+                    &self.local,
+                    &frame.local,
+                    path,
+                    remote.as_deref(),
+                    expected.as_ref(),
+                    guard,
+                )?;
+                ambiguous = true;
+                out.refresh = true;
+                let after = self.scan(&frame.state)?;
+                let actual = after.files.get(path);
+                if actual.map(|e| &e.content) != expected.as_ref()
+                    || actual.map(|e| &e.id) != next.as_ref()
+                {
+                    return Err("mismatch");
+                }
+                peer.unchanged(path, version).await?;
+                if let Some(data) = expected {
+                    out.downloads.insert(path.clone(), data.sha256.clone());
+                }
+                return Ok(version.cloned());
+            }
+            let mut req = peer.request(if deletion { "DELETE" } else { "PUT" }, path, false)?;
+            req = match version {
+                Some(item) => req.header("If-Match", strong(item)?),
+                None if !deletion => req.header("If-None-Match", "*"),
+                None => return Err("missing"),
+            };
+            if !deletion {
+                req = req.body(local);
+            }
+            ambiguous = true;
+            let response = req.send().await.map_err(http::transport)?;
+            if matches!(
+                response.status().as_u16(),
+                401 | 403 | 409 | 412 | 423 | 429
+            ) {
+                ambiguous = false;
+            }
+            let success: &[u16] = if deletion || version.is_some() {
+                &[200, 204]
+            } else {
+                &[201]
+            };
+            remote::status(&response, success)?;
+            guard.check("readback", path)?;
+            if deletion {
+                peer.missing(path).await?;
+                Ok(None)
+            } else {
+                let updated = peer
+                    .written(path, version, expected.as_ref().ok_or("source")?)
+                    .await?;
+                if let Some(tag) = remote::tag(&response)?.filter(|tag| listing::strong(tag)) {
+                    if tag != strong(&updated)? {
+                        return Err("changed");
+                    }
+                }
+                Ok(Some(updated))
+            }
+        }
+        .await;
+        drop(pins);
+        match result {
+            Err(code) => {
+                if !ambiguous {
+                    frame.state.pending = None;
+                }
+                if ambiguous && matches!(code, "mismatch" | "unsafe" | "weak" | "response") {
+                    frame.state.blocked = true;
+                }
+                self.save(&frame.state)?;
+                Err(code)
+            }
+            Ok(new) => {
+                frame.state.pending = None;
+                if let Some(item) = new {
+                    frame
+                        .state
+                        .versions
+                        .insert(path.clone(), strong(&item)?.to_owned());
+                } else {
+                    frame.state.versions.remove(path);
+                }
+                frame.state.base.insert(
+                    path.clone(),
+                    expected
+                        .clone()
+                        .map_or(Checkpoint::Absent, Checkpoint::Present),
+                );
+                self.save(&frame.state)
+            }
+        }
+    }
+}

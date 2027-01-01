@@ -28,8 +28,14 @@ pub(super) struct Remote {
     pub password: Secret,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct Preview {
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(super) versions: BTreeMap<String, Item>,
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(super) contents: BTreeMap<String, Content>,
     pub plan: Plan,
     pub local: usize,
     pub remote: usize,
@@ -222,7 +228,7 @@ impl Remote {
     }
 
     // A reported absence alone is insufficient, even for a known path.
-    async fn missing(&self, path: &str) -> Result<()> {
+    pub(super) async fn missing(&self, path: &str) -> Result<()> {
         match self.props(path, false, false).await {
             Err("missing") => (),
             Err(e) => return Err(e),
@@ -331,6 +337,8 @@ impl Remote {
         }
         let mut remote = BTreeMap::new();
         let mut weak = Paths::new();
+        #[cfg(test)]
+        let versions = files.clone();
         for (path, item) in files {
             at.clone_from(&path);
             let content = self.fetch(&path, &item).await?;
@@ -345,9 +353,13 @@ impl Remote {
         let inventory = Inventory::complete(remote.iter().map(|(p, c)| Ok((p.as_str(), c))));
         let plan = compare::plan(base, local.inventory(), inventory)?;
         Ok(Preview {
+            #[cfg(test)]
+            versions,
             plan,
             local: local.files.len(),
             remote: remote.len(),
+            #[cfg(test)]
+            contents: remote,
             weak,
             skipped,
             local_skipped: local.skipped.clone(),

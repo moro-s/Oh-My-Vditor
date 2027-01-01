@@ -9,7 +9,7 @@ type Outcome = {refresh?:boolean;error?:string; verified:number; downloads:Recor
 type Transport = {
   preview():Promise<Preview>;
   cancel():Promise<void>;
-  confirm(token:string,choice:Choice):Promise<Outcome>;
+  confirm(token:string,choice:Choice,stillCurrent:()=>Promise<boolean>):Promise<Outcome>;
   open(epoch:string,id:string):Promise<FileData>;
 };
 
@@ -166,7 +166,15 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
         if(!plan.preview.writable)throw Error("unsupported");
       }catch(e){await invalidate();throw e;}
       pending=undefined;
-      const result=await io.confirm(plan.preview.token,choice);
+      // A download can outlive the original drain. Recheck the same tabs,
+      // workspace and save channels immediately before replacing local bytes.
+      const stillCurrent=async()=>{
+        try{
+          await drain(false);
+          return plan.epoch===w.book && revisions()===plan.revisions;
+        }catch{return false;}
+      };
+      const result=await io.confirm(plan.preview.token,choice,stillCurrent);
       for(const node of b.nodes){
         const sha256=result.downloads[node.path], flags=b.prefs.notes[node.id];
         if(sha256 && flags)remap.set(node.path,{sha256,star:flags.star,tags:flags.tags.slice()});

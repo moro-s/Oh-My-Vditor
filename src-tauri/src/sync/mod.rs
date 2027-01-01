@@ -3,7 +3,7 @@ use oh_my_vditor::compare;
 #[cfg(test)]
 mod dav_boundary;
 #[cfg(test)]
-mod execute;
+pub(super) mod execute;
 #[cfg(test)]
 mod lab;
 pub(super) mod manifest;

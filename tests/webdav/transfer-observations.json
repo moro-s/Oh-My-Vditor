@@ -1,0 +1,444 @@
+{
+  "stage": "M4.3",
+  "date": "2027-01-01",
+  "columns": [
+    "case",
+    "workerPrefix",
+    "apacheRequests",
+    "apacheWriteResponses",
+    "baseRows",
+    "blocked",
+    "pending",
+    "A",
+    "B",
+    "R"
+  ],
+  "cases": [
+    [
+      "1-seed",
+      "f451212d7484",
+      298,
+      [
+        "MKCOL 201",
+        "PUT 201",
+        "MKCOL 201",
+        "PUT 201",
+        "MKCOL 201",
+        "PUT 201",
+        "PUT 201",
+        "MKCOL 201",
+        "PUT 201"
+      ],
+      5,
+      false,
+      false,
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f"
+    ],
+    [
+      "1-parent",
+      "f451212d7484",
+      409,
+      [
+        "MKCOL 201",
+        "MKCOL 405",
+        "MKCOL 201",
+        "PUT 201"
+      ],
+      6,
+      false,
+      false,
+      "fff356da506f399913c782b5e29f18ccacff5a6b1881894f187d82c8b1fc0737",
+      "fff356da506f399913c782b5e29f18ccacff5a6b1881894f187d82c8b1fc0737",
+      "fff356da506f399913c782b5e29f18ccacff5a6b1881894f187d82c8b1fc0737"
+    ],
+    [
+      "1-collision",
+      "f451212d7484",
+      404,
+      [
+        "PUT 201",
+        "PUT 412"
+      ],
+      6,
+      false,
+      false,
+      "ffe6380b9951efd64eaaf2fc87817c9b364e6f57226d9626d64867d2df64da46",
+      "ffe6380b9951efd64eaaf2fc87817c9b364e6f57226d9626d64867d2df64da46",
+      "ffe6380b9951efd64eaaf2fc87817c9b364e6f57226d9626d64867d2df64da46"
+    ],
+    [
+      "2-preview-replace",
+      "f451212d7484",
+      389,
+      [
+        "PUT 204"
+      ],
+      5,
+      false,
+      false,
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04"
+    ],
+    [
+      "2-preview-delete",
+      "f451212d7484",
+      383,
+      [
+        "DELETE 204"
+      ],
+      5,
+      false,
+      false,
+      "9a8cd2f099541e0ea1156abe54cdfa2dd50824f3ec3076068930a43d75c45110",
+      "9a8cd2f099541e0ea1156abe54cdfa2dd50824f3ec3076068930a43d75c45110",
+      "9a8cd2f099541e0ea1156abe54cdfa2dd50824f3ec3076068930a43d75c45110"
+    ],
+    [
+      "2-preview-recreate",
+      "f451212d7484",
+      390,
+      [
+        "DELETE 204",
+        "PUT 201"
+      ],
+      5,
+      false,
+      false,
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04"
+    ],
+    [
+      "2-submit-replace",
+      "f451212d7484",
+      394,
+      [
+        "PUT 204",
+        "PUT 412"
+      ],
+      5,
+      false,
+      false,
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04"
+    ],
+    [
+      "2-submit-delete",
+      "f451212d7484",
+      387,
+      [
+        "DELETE 204",
+        "PUT 412"
+      ],
+      5,
+      false,
+      false,
+      "9a8cd2f099541e0ea1156abe54cdfa2dd50824f3ec3076068930a43d75c45110",
+      "9a8cd2f099541e0ea1156abe54cdfa2dd50824f3ec3076068930a43d75c45110",
+      "9a8cd2f099541e0ea1156abe54cdfa2dd50824f3ec3076068930a43d75c45110"
+    ],
+    [
+      "2-submit-recreate",
+      "f451212d7484",
+      395,
+      [
+        "DELETE 204",
+        "PUT 201",
+        "PUT 412"
+      ],
+      5,
+      false,
+      false,
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04"
+    ],
+    [
+      "3-replace",
+      "f451212d7484",
+      397,
+      [
+        "PUT 204"
+      ],
+      5,
+      false,
+      false,
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04"
+    ],
+    [
+      "3-locked",
+      "a60baa76ec5e",
+      397,
+      [
+        "PUT 204"
+      ],
+      5,
+      false,
+      false,
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04"
+    ],
+    [
+      "3-stage",
+      "a60baa76ec5e",
+      397,
+      [
+        "PUT 204"
+      ],
+      5,
+      false,
+      false,
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04",
+      "881bceb9cfd119def172b5a576ea719a3dff300661295a7de07aee61b6467e04"
+    ],
+    [
+      "4-confirm",
+      "a60baa76ec5e",
+      393,
+      [
+        "DELETE 204"
+      ],
+      5,
+      false,
+      false,
+      "70963f327cfd79efc657fae20594847c74c3b98211e6149694511c61c014715f",
+      "70963f327cfd79efc657fae20594847c74c3b98211e6149694511c61c014715f",
+      "70963f327cfd79efc657fae20594847c74c3b98211e6149694511c61c014715f"
+    ],
+    [
+      "4-changed",
+      "a60baa76ec5e",
+      390,
+      [
+        "PUT 204",
+        "DELETE 412"
+      ],
+      5,
+      false,
+      false,
+      "74943fdfea91d252492172ac548163025b581701f28359e8b55e59a66f9c70b1",
+      "74943fdfea91d252492172ac548163025b581701f28359e8b55e59a66f9c70b1",
+      "74943fdfea91d252492172ac548163025b581701f28359e8b55e59a66f9c70b1"
+    ],
+    [
+      "4-linked",
+      "a60baa76ec5e",
+      320,
+      [],
+      5,
+      false,
+      false,
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f"
+    ],
+    [
+      "4-both",
+      "a60baa76ec5e",
+      356,
+      [
+        "DELETE 204"
+      ],
+      5,
+      false,
+      false,
+      "70963f327cfd79efc657fae20594847c74c3b98211e6149694511c61c014715f",
+      "70963f327cfd79efc657fae20594847c74c3b98211e6149694511c61c014715f",
+      "70963f327cfd79efc657fae20594847c74c3b98211e6149694511c61c014715f"
+    ],
+    [
+      "3-editor",
+      "a60baa76ec5e",
+      391,
+      [
+        "PUT 204"
+      ],
+      5,
+      false,
+      false,
+      "74943fdfea91d252492172ac548163025b581701f28359e8b55e59a66f9c70b1",
+      "74943fdfea91d252492172ac548163025b581701f28359e8b55e59a66f9c70b1",
+      "74943fdfea91d252492172ac548163025b581701f28359e8b55e59a66f9c70b1"
+    ],
+    [
+      "5-index",
+      "a60baa76ec5e",
+      453,
+      [
+        "PUT 201",
+        "PUT 204",
+        "DELETE 204"
+      ],
+      6,
+      false,
+      false,
+      "a46383b39635747ca5a368b841a0c7d46071257ed239c636d4853ed1571db1a2",
+      "a46383b39635747ca5a368b841a0c7d46071257ed239c636d4853ed1571db1a2",
+      "a46383b39635747ca5a368b841a0c7d46071257ed239c636d4853ed1571db1a2"
+    ],
+    [
+      "5-image",
+      "a60baa76ec5e",
+      652,
+      [
+        "PUT 201",
+        "PUT 201",
+        "PUT 201",
+        "PUT 204",
+        "DELETE 204"
+      ],
+      8,
+      false,
+      false,
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c",
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c",
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c"
+    ],
+    [
+      "5-note",
+      "a60baa76ec5e",
+      653,
+      [
+        "PUT 201",
+        "PUT 201",
+        "PUT 201",
+        "PUT 204",
+        "DELETE 204"
+      ],
+      8,
+      false,
+      false,
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c",
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c",
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c"
+    ],
+    [
+      "5-delete",
+      "a60baa76ec5e",
+      656,
+      [
+        "PUT 201",
+        "PUT 201",
+        "PUT 201",
+        "PUT 204",
+        "DELETE 204"
+      ],
+      8,
+      false,
+      false,
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c",
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c",
+      "b63e1c753a5d0341916d378716b70cc6db2fc2549ebf2639eb17aa137df0ad8c"
+    ],
+    [
+      "6-interrupt",
+      "a60baa76ec5e",
+      217,
+      [
+        "PUT 400"
+      ],
+      5,
+      true,
+      true,
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f"
+    ],
+    [
+      "6-half",
+      "a60baa76ec5e",
+      219,
+      [
+        "PUT 204"
+      ],
+      5,
+      true,
+      true,
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "b34f9396d7e540946446e831be3d642009ddf1c3b5eafbce708b29285b39599a"
+    ],
+    [
+      "6-transform",
+      "a60baa76ec5e",
+      220,
+      [
+        "PUT 204"
+      ],
+      5,
+      true,
+      true,
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "fe84ff6c8e7d4a6d12f06d7d1b8274bf803fa160ebb7e8984915e00ed0a5c7ec"
+    ],
+    [
+      "6-unverified",
+      "a60baa76ec5e",
+      219,
+      [
+        "PUT 204"
+      ],
+      5,
+      false,
+      true,
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6"
+    ],
+    [
+      "6-weak",
+      "a60baa76ec5e",
+      219,
+      [
+        "PUT 204"
+      ],
+      5,
+      true,
+      true,
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6"
+    ],
+    [
+      "6-conditions",
+      "065ad333fe12",
+      217,
+      [
+        "MKCOL 201",
+        "PUT 201",
+        "PUT 412",
+        "PUT 204",
+        "PUT 204"
+      ],
+      5,
+      true,
+      false,
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6",
+      "df28a2d72d12f87ed9e5ecf35ba735e1ac58d26efc093668e0901fa32f42d39f",
+      "d5d420e98514dd4a3665f3eae02cef7f9c5941a436b2d24714d5526556829754"
+    ],
+    [
+      "6-safe",
+      "065ad333fe12",
+      381,
+      [
+        "PUT 204"
+      ],
+      5,
+      false,
+      false,
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6",
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6",
+      "73c2e229a686be86c5c4d9032ccc060ae9b40e366c6c9175e3c24aac50fc31b6"
+    ]
+  ]
+}

@@ -9,6 +9,11 @@ mod reading_tests;
 mod remote;
 #[cfg(test)]
 mod tests;
+// M4.3: no business write command until recovery and conflict handling land.
+#[cfg(test)]
+mod transfer;
+#[cfg(test)]
+mod transfer_lab;
 use super::{vault, Books, Id};
 use credentials::{Store, Windows};
 use serde::{Deserialize, Serialize};

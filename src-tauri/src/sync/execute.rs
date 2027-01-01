@@ -46,7 +46,7 @@ fn pin_chain(
     }
     Ok(pins)
 }
-pub(super) fn verify(file: &mut fs::File, expected: &Content) -> Result<()> {
+pub(in crate::library) fn verify(file: &mut fs::File, expected: &Content) -> Result<()> {
     let mut h = Sha256::new();
     let bytes = super::manifest::stream(file, &mut h, false)?;
     if bytes != expected.bytes || super::manifest::digest(h) != expected.sha256 {
@@ -183,7 +183,7 @@ fn absent(path: &Path) -> Result<()> {
 
 // Pin existing ancestors even for an expected absence. Never traverse a new
 // intermediate directory just to prove that a leaf does not exist.
-pub(super) fn checked(
+pub(in crate::library) fn checked(
     root: &Root,
     data: &Manifest,
     path: &str,
