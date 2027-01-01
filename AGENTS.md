@@ -31,6 +31,8 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 
 - M4.0 先构建普通优化版。按 [M4.0 报告](M4.0.md)准备 #14、非 root 的 Ubuntu 24.04 WSL 和固定摘要的离线包。比较器用 `npm run test:webdav:compare`，普通版隔离和升级用 `npm run test:webdav:desktop`，Windows 原生能力用 `npm run test:webdav:windows`，真实服务探测和固定清单分别用 `npm run test:webdav:probe`、`npm run test:webdav:fixture`。桌面测试需空闲交互桌面，凭据框自动取消，不输入内容。不得传入个人账号、现用服务或笔记目录。
 
+- M4.1 按 [绑定验证](M4.1.md)准备隔离环境。运行 `npm run test:webdav:binding`，单独运行 `npm run test:webdav:manual` 人工输入虚构值。普通优化构建后用 `npm run test:webdav:settings` 检查设置与重启。交互测试串行运行。测试 CA 仅在隔离的 Rust 测试程序中使用，不能导入系统信任库。
+
 ## 实现边界
 
 以下约定用于首个原型。若原型证明某项不可行，在路线图中写明复现步骤、受影响数据和备选方案。

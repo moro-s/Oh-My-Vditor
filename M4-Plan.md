@@ -1,6 +1,6 @@
 # M4 开发计划 · WebDAV 手动同步
 
-**状态　[M4.0 架构与隔离](M4.0.md)通过，M4.1 尚未开始。** 2027-01-01，从 [Windows Build #14 对应提交 d43198c](M3.md#合并后-windows-复验) 创建本地分支 `feature/m4-webdav`。普通包仍仅本地。[路线图](RoadMap.md)中的 `v0.3.0` 是目标，未分配发布标签。交付需同时满足 [M4 验收标准](M4-Acceptance.md)和 [M3 的 42 项场景及变体](M3-Acceptance.md)。
+**状态　[M4.0](M4.0.md) 和 [M4.1 绑定与凭据](M4.1.md)通过，M4.2 尚未开始。** 2027-01-01，从 [Windows Build #14 对应提交 d43198c](M3.md#合并后-windows-复验) 创建本地分支 `feature/m4-webdav`。普通包支持按库保存配置和显式只读检查，尚未传输笔记。[路线图](RoadMap.md)中的 `v0.3.0` 是目标，未分配发布标签。交付需同时满足 [M4 验收标准](M4-Acceptance.md)和 [M3 的 42 项场景及变体](M3-Acceptance.md)。
 
 ## 1. 用户流程与范围
 
@@ -42,6 +42,12 @@
 - 绑定按当前工作区持久化，对同一库串行执行。地址、用户名等配置留在应用私有目录，凭据只经系统受信界面和 Rust 处理。使用当前用户的 Windows 凭据管理器，按库与绑定生成独立键，参考 [CredWriteW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credwritew)、[CredReadW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-credreadw) 与 [CredDeleteW](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-creddeletew)。只向界面返回状态，禁止通过网页脚本回读凭据。凭据服务失败时保留原绑定，禁止明文回落。
 - 限 HTTPS 和有效证书，证书链与主机名均须验证。拒绝 URL 内嵌认证信息、查询串、片段及自动重定向。测试私有 CA 只对隔离测试生效，不关闭校验，不修改用户系统信任库。请求限已确认的来源、端口和目录段边界。拒绝从笔记内容、链接或服务端返回值派生新的授权。
 - 测试连接和保存配置分开。仅在用户确认后变更绑定。切换服务、账号、库根或专用目录先停止旧会话，隔离旧队列与成功时间，重新探测和无基线比较。只更换同一账号密码须核实绑定身份并作废预览。旧凭据清除失败应可重试，不能把旧记录绑定给新账户。
+
+### M4.1 落地决定
+
+[传输实现](src-tauri/src/dav/http.rs)使用 reqwest、rustls 和 rustls-platform-verifier，生产信任由 Windows 验证。M4.0 的 WinHTTP 实验保留为平台对照。为了在同一请求实现中隔离临时证书链，测试程序单独构造受信根，普通程序不接受证书路径、替换根或关闭校验的指令。M4.0 的 WinHTTP 取消时限不能移用于当前实现，M4.4 和 M4.6 必须在当前传输栈验证业务取消和应答不明。
+
+[设置命令](src-tauri/src/dav/mod.rs)仅支持读取本机状态、显式目录检查、保存或丢弃单次结果、重查、断开和清理旧凭据。检查后两分钟内可确认。后续远端状态以工作区身份和绑定 ID 隔离，预览还需匹配凭据代次。当前仅识别单个集合，不把连接检查结果用作完整枚举或写入授权。
 
 ### 首个可验证的开发切片
 
