@@ -49,7 +49,18 @@ function empty(endpoint=""){
 }
 export const useSyncPanel=defineStore("syncPanel",()=>{
   const w=useWorkspace(),b=useBooks();
-  // No backend registration or filesystem bridge in the ordinary build.
+  // The desktop account panel has no transfer port. Only read local binding status.
+  const davBound=ref(false);
+  watch(()=>w.book,async(epoch,_,cleanup)=>{
+    davBound.value=false;
+    if(!epoch)return;
+    let current=true;
+    cleanup(()=>{current=false;});
+    try{
+      const data=await invoke<{revision:string|null}>("webdav_settings",{epoch,command:{action:"status"}});
+      if(current)davBound.value=!!data.revision;
+    }catch{ /* The settings pane shows any local configuration error. */ }
+  });
   // A provider owns its grant and maps the opaque workspace key to its transport.
   const ports=reactive(new Map<string,Port>());
   const states=reactive(new Map<string,ReturnType<typeof empty>>());
@@ -60,7 +71,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
   const editable=ref<number>();
   const count=ref(0),total=ref(0),error=ref(""),view=shallowRef<View>(),review=shallowRef<Review>();
   const choices=ref<Choices>({decisions:{},picks:{}});
-  const status=computed(()=>!info.value.endpoint?"仅本地":visible.value&&working.value?"同步中":
+  const status=computed(()=>!info.value.endpoint?(davBound.value&&!endpoints.value.length?"已绑定 · 仅本地":"仅本地"):visible.value&&working.value?"同步中":
     info.value.error?"待处理":info.value.pending===null?"未检查":info.value.pending?info.value.pending+" 项待处理":"已核对");
   let session:ReturnType<typeof syncSession>|undefined;
   let generation=0;
@@ -207,6 +218,6 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     await guarded(async()=>{await session?.retryScan();error.value="";});
     if(!error.value)await compare();
   }
-  return {register,bind,editable,origin,visible,info,status,endpoints,working,stage,count,total,stopping,view,review,choices,
+  return {davBound,register,bind,editable,origin,visible,info,status,endpoints,working,stage,count,total,stopping,view,review,choices,
     compare,confirm,dismiss,revise,retryScan,error,reason:computed(()=>error.value?messages[code(error.value)]:"")};
 });

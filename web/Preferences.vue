@@ -94,7 +94,7 @@ function record(e: KeyboardEvent) {
           <div class="actions">
             <button v-if="page === '外观与编辑'" @click="Object.assign(w.prefs, defaults)">恢复默认布局</button>
             <button v-if="page === '快捷键'" @click="Object.assign(w.keys, defaultKeys); hint = ''">恢复默认快捷键</button>
-            <button class="primary" @click="dialog?.close()">完成</button>
+            <button class="primary" @click="dialog?.close()">{{page==="同步"?"关闭":"完成"}}</button>
           </div>
         </div>
       </div>

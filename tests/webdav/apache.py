@@ -70,7 +70,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def launch(home, packages):
+def launch(home, packages, prepare=None):
     for name, digest in PACKAGES.items():
         package = packages / name
         if sha(package.read_bytes()) != digest:
@@ -82,15 +82,18 @@ def launch(home, packages):
     (home / "outside").chmod(0o400)
     (home / "root/R2/read.txt").write_bytes(b"read")
     passwords = {name: secrets.token_hex(24) for name in "ABCD"}
+    if prepare:
+        prepare(home, passwords)
     with (home / "users").open("x") as users:
         for user, password in passwords.items():
             hashed = subprocess.check_output(["openssl", "passwd", "-apr1", "-stdin"],
                                              input=password.encode()).decode()
             users.write(user + ":" + hashed)
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
-                    "-keyout", home / "key", "-out", home / "cert"],
-                   check=True, stderr=subprocess.DEVNULL)
+    if not prepare:
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-keyout", home / "key", "-out", home / "cert"],
+                       check=True, stderr=subprocess.DEVNULL)
     with socket.socket() as slot:
         slot.bind((HOST, 0))
         port = slot.getsockname()[1]
@@ -217,14 +220,14 @@ def test(home, port, passwords):
     print("DAV01.3 DAV01.4 OK")
 
 
-def main(scenario=test):
+def main(scenario=test, prepare=None):
     if not __debug__ or os.getuid() == 0:
         raise RuntimeError("Use a non-root account and enable assertions")
     os.umask(0o077)
     packages=Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="omv-dav-",dir="/tmp") as tmp:
         home=Path(tmp)
-        proc,port,passwords=launch(home,packages)
+        proc,port,passwords=launch(home,packages,prepare)
         try:
             for _ in range(100):
                 if proc.poll() is not None:

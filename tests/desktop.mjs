@@ -10,18 +10,18 @@ import { tmpdir } from "node:os";
 
 // Run only the prototype with an isolated profile. The proxy blocks external HTTP(S)
 // from the first navigation, without changing the system network configuration.
-export async function runDesktop(test, { replacedImage, afterRestart, beforeRestart, prepare, benchmark, blockedImage, cwd, privateData=false } = {}) {
+export async function runDesktop(test, { replacedImage, afterRestart, beforeRestart, prepare, benchmark, blockedImage, cwd, privateData=false, args=[] } = {}) {
   await mkdir(".m0-test", { recursive: true });
   const profile = await mkdtemp(resolve(".m0-test/profile-"));
   const id=randomUUID();
   try {
     if (prepare) await prepare(resolve(tmpdir(),"omv-test-"+id));
-    await runInstance(profile, test, replacedImage,id,benchmark,blockedImage,cwd,privateData);
+    await runInstance(profile, test, replacedImage,id,benchmark,blockedImage,cwd,privateData,args);
     if (afterRestart) {
       if(beforeRestart)await beforeRestart();
       // Give WebView2 time to release the previous process's profile and CDP port.
       await delay(1000);
-      await runInstance(profile, afterRestart, replacedImage,id,false,blockedImage,cwd,privateData);
+      await runInstance(profile, afterRestart, replacedImage,id,false,blockedImage,cwd,privateData,args);
     }
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
@@ -29,7 +29,7 @@ export async function runDesktop(test, { replacedImage, afterRestart, beforeRest
   }
 }
 
-async function runInstance(profile, test, replacedImage,id,benchmark,blockedImage,cwd,privateData) {
+async function runInstance(profile, test, replacedImage,id,benchmark,blockedImage,cwd,privateData,args) {
   const server = createServer();
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -38,7 +38,7 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
   const executable = resolve(process.env.M0_TEST_EXE || "src-tauri/target/debug/oh-my-vditor.exe");
   console.log("Testing", executable);
   const started=performance.now();
-  const child = spawn(executable, [], {
+  const child = spawn(executable, args, {
     cwd, stdio: "inherit", env: { ...process.env, OMV_TEST_PROFILE:id, WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --proxy-server=http://127.0.0.1:9 --disable-background-networking` },
   });

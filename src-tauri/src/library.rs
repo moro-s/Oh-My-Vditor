@@ -21,6 +21,8 @@ use uuid::Uuid;
 pub mod attachments;
 #[path = "citations.rs"]
 pub mod citations;
+#[path = "dav/mod.rs"]
+pub mod dav;
 #[path = "index.rs"]
 pub mod index;
 #[path = "joplin.rs"]
@@ -222,10 +224,10 @@ impl StateData {
     }
 }
 
-pub struct Books(Mutex<StateData>);
+pub struct Books(Mutex<StateData>, dav::Gate);
 impl Books {
     pub fn new(dir: PathBuf) -> Self {
-        Self(Mutex::new(StateData::new(dir)))
+        Self(Mutex::new(StateData::new(dir)), dav::Gate::default())
     }
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, StateData>> {
         self.0.lock().map_err(|_| "工作区服务不可用".into())
@@ -527,6 +529,7 @@ pub fn manage_library(
     key: String,
     name: Option<String>,
 ) -> Result<List> {
+    let _guard = books.1.workspace_change()?;
     let mut state = books.lock()?;
     let mut data = state.registry.clone();
     let index = data
@@ -564,6 +567,7 @@ pub async fn scan_library(
 ) -> Result<Tree> {
     let cancel = Arc::new(AtomicBool::new(false));
     let entry = {
+        let _guard = books.1.workspace_change()?;
         let mut state = books.lock()?;
         if state.active.as_ref().map(|s| &s.epoch) != previous.as_ref() {
             return Err("旧工作区请求已失效".into());
@@ -683,6 +687,7 @@ pub fn remember_library(
 }
 #[tauri::command]
 pub fn close_library(books: tauri::State<'_, Books>, epoch: String) -> Result<()> {
+    let _guard = books.1.workspace_change()?;
     let mut state = books.lock()?;
     state.current(&epoch)?;
     let mut data = state.registry.clone();

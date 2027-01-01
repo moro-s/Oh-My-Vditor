@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import {ref} from "vue";
+import WebDavSettings from "./WebDavSettings.vue";
+import {useWorkspace} from "./workspace";
 import {useBooks} from "./books";
 import {useSyncPanel} from "./syncPanel";
 import {invoke} from "./persistence";
 defineEmits<{workspace:[]}>();
-const b=useBooks(),sync=useSyncPanel();
+const b=useBooks(),sync=useSyncPanel(),w=useWorkspace();
 const target=ref(sync.info.endpoint),message=ref("");
 async function change(){
   const success=await sync.bind(target.value);
@@ -19,12 +21,12 @@ async function save(){
 <template>
   <section class="savePrefs" id="syncPrefs">
     <div>当前工作区<strong>{{ b.current?.name || "单文件会话" }}</strong></div>
-    <div>同步方式<strong>{{ sync.info.endpoint || "仅本地" }}</strong></div>
+    <div v-if="!b.key||sync.endpoints.length">同步方式<strong>{{ sync.info.endpoint || "仅本地" }}</strong></div>
     <template v-if="!b.key">
       <p>同步尚未启用。请先打开笔记库，单独打开的文件不会参与同步。</p>
       <button @click="$emit('workspace')">打开工作区设置</button>
     </template>
-    <p v-else-if="!sync.endpoints.length">同步尚未启用。笔记只保存在本机，当前版本不连接远端。</p>
+    <WebDavSettings v-else-if="!sync.endpoints.length" :key="w.book" :epoch="w.book!"/>
     <template v-else>
       <label>选择后端<select v-model="target" :disabled="sync.working" @change="message=''">
         <option value="">仅本地</option><option v-for="name in sync.endpoints" :key="name">{{ name }}</option>
@@ -34,6 +36,7 @@ async function save(){
         <button :disabled="sync.working" @click="change">{{target?"确认切换":"断开绑定"}}</button>
       </template>
     </template>
+    <template v-if="sync.endpoints.length">
     <div>最近成功<span>{{sync.info.last?new Date(sync.info.last).toLocaleString():"暂无"}}</span></div>
     <div>待处理<span>{{sync.info.pending===null?"未检查":sync.info.pending+" 项"}}</span></div>
     <div>上次错误<span>{{sync.info.error||"无"}}</span></div>
@@ -42,6 +45,7 @@ async function save(){
       <small>仅含阶段、数量与错误代码，不包含文件名和正文。</small>
     </template>
     <p role="status">{{message}}</p>
+    </template>
   </section>
 </template>
 <style scoped>
