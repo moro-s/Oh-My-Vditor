@@ -35,6 +35,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - M4.2 按 [远端读取验证](M4.2.md)使用同一套固定包。`npm run test:webdav:reading` 只运行 DAV03。先构建普通优化版，再单独运行 `npm run test:webdav:preview`。仅在测试进程和临时服务确认随机探测，禁止指定日常远端或导入测试 CA。
 - M4.3 按 [传输与竞争验证](M4.3.md)准备普通优化版和隔离环境后运行 `npm run test:webdav:transfer`。每个新服务实例先验证并发条件和中断行为，失败即停。`OMV_DAV04` 可按场景名前缀筛选，仅用于补测。禁止把单请求工作线程之外的配置视为已通过，不允许用真实端点替换测试目标。
 - M4.4 按[冲突与恢复验证](M4.4.md)准备普通优化版、非 root WSL 与隔离服务，运行 `npm run test:webdav:recovery`。仅补测时按场景名前缀设置 `OMV_DAV05`，结束后移除。故障代理、进程强退、目录禁写和索引只读仅作用于自动创建的测试副本。
+- M4.5 按[工作区验证](M4.5.md)运行 `npm run test:webdav:workspace`。用 `OMV_DAV06` 选择待补场景。先构建静态资源，使用隔离的 WebView2、凭据和 HTTPS 服务。模拟组合事件与视口不能代替人工输入和真实 Windows 缩放。普通构建不设置服务准入摘要。
 
 ## 实现边界
 
