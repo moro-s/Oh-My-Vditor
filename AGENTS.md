@@ -29,6 +29,8 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - 先运行 `npm run build`，再运行 `node tests/picker-flow.mjs`，在临时源码副本中只替换选址结果，复测桌面保存与导出。原生对话框验证用 `node tests/native.mjs`，需要操作人员在各窗口按提示选址。
 - 复验 Actions 附件时，核对来源和 SHA-256 后，在临时 PowerShell 会话中将 `$env:M0_TEST_EXE` 设为下载的程序绝对路径，执行 `npm run test:webview`。检查日志中的程序路径。
 
+- M4.0 先构建普通优化版。按 [M4.0 报告](M4.0.md)准备 #14、非 root 的 Ubuntu 24.04 WSL 和固定摘要的离线包。比较器用 `npm run test:webdav:compare`，普通版隔离和升级用 `npm run test:webdav:desktop`，Windows 原生能力用 `npm run test:webdav:windows`，真实服务探测和固定清单分别用 `npm run test:webdav:probe`、`npm run test:webdav:fixture`。桌面测试需空闲交互桌面，凭据框自动取消，不输入内容。不得传入个人账号、现用服务或笔记目录。
+
 ## 实现边界
 
 以下约定用于首个原型。若原型证明某项不可行，在路线图中写明复现步骤、受影响数据和备选方案。
