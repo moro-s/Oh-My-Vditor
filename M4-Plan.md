@@ -1,6 +1,6 @@
 # M4 开发计划 · WebDAV 手动同步
 
-**状态　[M4.0](M4.0.md) 和 [M4.1 绑定与凭据](M4.1.md)通过，M4.2 尚未开始。** 2027-01-01，从 [Windows Build #14 对应提交 d43198c](M3.md#合并后-windows-复验) 创建本地分支 `feature/m4-webdav`。普通包支持按库保存配置和显式只读检查，尚未传输笔记。[路线图](RoadMap.md)中的 `v0.3.0` 是目标，未分配发布标签。交付需同时满足 [M4 验收标准](M4-Acceptance.md)和 [M3 的 42 项场景及变体](M3-Acceptance.md)。
+**状态　[M4.0](M4.0.md)、[M4.1 绑定与凭据](M4.1.md)和 [M4.2 远端读取](M4.2.md)通过，M4.3 尚未开始。** 2027-01-01，从 [Windows Build #14 对应提交 d43198c](M3.md#合并后-windows-复验) 创建本地分支 `feature/m4-webdav`。普通包支持按库保存配置、只读比较和独立写入能力检查，尚未开放笔记双向同步。[路线图](RoadMap.md)中的 `v0.3.0` 是目标，未分配发布标签。交付需同时满足 [M4 验收标准](M4-Acceptance.md)和 [M3 的 42 项场景及变体](M3-Acceptance.md)。
 
 ## 1. 用户流程与范围
 
@@ -30,7 +30,7 @@
 
 | 现有位置 | M4 变更 |
 | --- | --- |
-| [库授权](src-tauri/src/library.rs)、[同步模块](src-tauri/src/sync/mod.rs) | 当前模块整体受 `cfg(test)` 限制。分离可编译进普通版的清单、比较、冲突、执行与恢复逻辑。把 [lab](src-tauri/src/sync/lab.rs)、[mock](src-tauri/src/sync/mock.rs)、管道、信号、任意测试根和故障控制保留在测试构建。不能直接移除整个条件编译保护 |
+| [库授权](src-tauri/src/library.rs)、[同步模块](src-tauri/src/sync/mod.rs) | M4.2 已共享清单、路径规则和纯比较器。分离可编译进普通版的清单、比较、冲突、执行与恢复逻辑。把 [lab](src-tauri/src/sync/lab.rs)、[mock](src-tauri/src/sync/mock.rs)、管道、信号、任意测试根和故障控制保留在测试构建。不能直接移除整个条件编译保护 |
 | [清单](src-tauri/src/sync/manifest.rs)、[比较器](src-tauri/src/sync/compare.rs)、[执行器](src-tauri/src/sync/execute.rs) | 引入后端接口，覆盖能力、列举、按版本读取、条件创建、替换、删除与核验。抽离 NTFS 文件身份和远端不透明版本，跨端相等按原始字节与摘要判断。比较器不接收 URL、密码或 HTTP 状态 |
 | [回执](src-tauri/src/sync/receipt.rs)、[恢复](src-tauri/src/sync/recovery.rs)、[本地存储](src-tauri/src/storage.rs) | 以库身份、规范化服务与目录、账号身份及绑定代次分隔私有记录。新增远端版本、操作标识、旧值、目标摘要和阶段。版本不识别时隔离记录，禁止用模拟端基线推断真实删除 |
 | [Rust 入口](src-tauri/src/main.rs)、[依赖清单](src-tauri/Cargo.toml) | 拟在 Rust 侧封装 WebDAV 传输、XML、系统凭据、超时与取消。先验证库的证书链、重定向控制、流式请求、取消和许可，再锁定依赖。检查普通包和测试包依赖差异及 Windows CI 工具链。受限 IPC 只接受当前库、配置草案、计划标识、操作选择及合并稿，无通用网络代理或任意路径读写 |
@@ -47,7 +47,13 @@
 
 [传输实现](src-tauri/src/dav/http.rs)使用 reqwest、rustls 和 rustls-platform-verifier，生产信任由 Windows 验证。M4.0 的 WinHTTP 实验保留为平台对照。为了在同一请求实现中隔离临时证书链，测试程序单独构造受信根，普通程序不接受证书路径、替换根或关闭校验的指令。M4.0 的 WinHTTP 取消时限不能移用于当前实现，M4.4 和 M4.6 必须在当前传输栈验证业务取消和应答不明。
 
-[设置命令](src-tauri/src/dav/mod.rs)仅支持读取本机状态、显式目录检查、保存或丢弃单次结果、重查、断开和清理旧凭据。检查后两分钟内可确认。后续远端状态以工作区身份和绑定 ID 隔离，预览还需匹配凭据代次。当前仅识别单个集合，不把连接检查结果用作完整枚举或写入授权。
+[设置命令](src-tauri/src/dav/mod.rs)仅支持读取本机状态、显式目录检查、保存或丢弃单次结果、重查、断开和清理旧凭据。检查后两分钟内可确认。后续远端状态以工作区身份和绑定 ID 隔离，预览还需匹配凭据代次。连接检查仅识别单个集合，不把连接检查结果用作完整枚举或写入授权。
+
+### M4.2 落地决定
+
+[只读比较](src-tauri/src/dav/remote.rs)使用当前工作区和已保存凭据的代次。逐级检查目录后，按原始字节比较已保存的文件。普通程序没有业务基线和执行入口。只有隔离专项向比较器传入已有基线验证漏报。M4.3 接入已核验基线后，仍需在执行前重新确认双方状态，不能从只读结果直接签发执行授权。
+
+[能力检查](src-tauri/src/dav/probe.rs)单独由 Windows 对话框确认，使用随机子目录和随机文件。只允许带条件地删除自己的测试文件，保留空目录。结果不缓存为写权限。文件读取预算、失败与残留处理见 [M4.2 记录](M4.2.md)。
 
 ### 首个可验证的开发切片
 

@@ -155,6 +155,8 @@ def serve(home, port, passwords):
             if case == "rootgone":
                 return self.respond(404)
             tag = {"weak": 'W/"item"', "none": None}.get(case, '"other"')
+            if case == "rotate":
+                tag = f'"version-{hits["rotate OPTIONS "]}"'
             if method == "PROPFIND":
                 assert depth in ("0", "1")
                 if path.endswith(".md"):

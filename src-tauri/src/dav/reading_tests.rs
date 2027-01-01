@@ -403,3 +403,23 @@ fn dav03_limit() {
         );
     });
 }
+
+#[test]
+#[ignore = "isolated TLS"]
+fn dav03_rotating_strong_version() {
+    let report = scenario(async |peer, _| {
+        let (_temp, root, local) = notes();
+        let remote = peer("rotate");
+        let mut path = String::new();
+        let base = Baseline::new();
+        let first = remote.preview(&local, &base, &mut path).await.unwrap();
+        let second = remote.preview(&local, &base, &mut path).await.unwrap();
+        assert!(first.weak.is_empty() && second.weak.is_empty());
+        assert_eq!(first.plan.steps.len(), 5);
+        assert!(first.plan.steps.iter().all(|s| s.action == Action::Align));
+        assert_eq!(first.plan, second.plan);
+        assert_eq!(scan(&root), local);
+    });
+    assert_eq!(report["hits"]["rotate OPTIONS "], 2);
+    assert_eq!(report["hits"]["rotate GET "], 10);
+}
