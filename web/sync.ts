@@ -5,10 +5,12 @@ type Workspace = ReturnType<typeof useWorkspace>;
 type Books = ReturnType<typeof useBooks>;
 type Preview = {token:string; writable:boolean; items:Record<string,string>};
 type Choice = {selected?:number[]; edits?:string[]; updates?:boolean; confirm_deletes?:string[]};
+type Review = {decisions:Record<string,string|{merge:string}>;picks?:Record<string,"local"|"remote">};
 type Outcome = {refresh?:boolean;error?:string; verified:number; downloads:Record<string,string>};
 type Transport = {
   preview():Promise<Preview>;
   cancel():Promise<void>;
+  review?(token:string,choices:Review):Promise<Preview>;
   confirm(token:string,choice:Choice,stillCurrent:()=>Promise<boolean>):Promise<Outcome>;
   open(epoch:string,id:string):Promise<FileData>;
 };
@@ -90,6 +92,22 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
       const plan=await io.preview();
       pending={preview:plan,epoch,revisions:snapshot};
       return plan;
+    });
+  }
+
+  function review(choices:Review){
+    return exclusive(async()=>{
+      const plan=pending;
+      if(!plan || !io.review)throw Error("stale");
+      try{
+        await drain(false);
+        if(plan.epoch!==w.book || revisions()!==plan.revisions)throw Error("stale");
+        const result=await io.review(plan.preview.token,choices);
+        check();
+        if(plan.epoch!==w.book || revisions()!==plan.revisions)throw Error("stale");
+        plan.preview=result;
+        return result;
+      }catch(e){await invalidate();throw e;}
     });
   }
 
@@ -191,5 +209,5 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
       await rescan();
     });
   }
-  return {preview,confirm,cancel:()=>exclusive(invalidate),retryScan};
+  return {preview,review,confirm,cancel:()=>exclusive(invalidate),retryScan};
 }

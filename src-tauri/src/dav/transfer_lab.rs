@@ -3,7 +3,7 @@
 use super::{
     http,
     remote::Remote,
-    transfer::{Approval, Guard, Session},
+    transfer::{advice, Approval, Choices, Guard, Session},
     Result, Secret,
 };
 use crate::{library::sync::scope::Root, storage};
@@ -112,6 +112,7 @@ impl Guard for Option<Pause> {
             send(json!({"pause":stage}));
             match receive::<String>().as_deref() {
                 Some("continue") => (),
+                Some("cancel") => return Err("cancelled"),
                 Some("stage-error") => return Err("no-space"),
                 _ => return Err("dirty"),
             }
@@ -123,6 +124,18 @@ impl Guard for Option<Pause> {
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Request {
     Preview,
+    Interruptible {
+        token: Option<Uuid>,
+    },
+    Review {
+        token: Uuid,
+        choices: Choices,
+    },
+    Recover,
+    Rebuild,
+    ExportLocal {
+        path: String,
+    },
     Requalify,
     Cancel,
     Confirm {
@@ -141,6 +154,39 @@ fn dav04_worker() {
         while let Some(req) = receive::<Request>() {
             let result = match req {
                 Request::Preview => session.preview().await,
+                Request::Interruptible { token } => {
+                    let (tx, rx) = tokio::sync::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = receive::<String>();
+                        let _ = tx.send(());
+                    });
+                    super::transfer::cancellable(
+                        async {
+                            if let Some(id) = token {
+                                Ok(json!(
+                                    session
+                                        .confirm(
+                                            id,
+                                            Approval {
+                                                updates: true,
+                                                ..Default::default()
+                                            },
+                                            &mut None
+                                        )
+                                        .await
+                                ))
+                            } else {
+                                session.preview().await
+                            }
+                        },
+                        rx,
+                    )
+                    .await
+                }
+                Request::Recover => session.recover().await,
+                Request::Review { token, choices } => session.review(token, choices).await,
+                Request::Rebuild => session.rebuild(),
+                Request::ExportLocal { path } => session.export_local(&path),
                 Request::Requalify => session.requalify().await.map(|r| json!(r)),
                 Request::Cancel => {
                     session.cancel();
@@ -152,7 +198,11 @@ fn dav04_worker() {
                     mut pause,
                 } => Ok(json!(session.confirm(token, approval, &mut pause).await)),
             };
-            send(result.unwrap_or_else(|code| json!({"error":code})));
+            let mut response = result.unwrap_or_else(|code| json!({"error":code}));
+            if let Some(code) = response["error"].as_str() {
+                response["next"] = json!(advice(code));
+            }
+            send(response);
         }
     });
 }

@@ -71,6 +71,8 @@ def serve(home, port, users):
     active = None
     fault = {}
     events = []
+    release = threading.Event()
+    paused = threading.Event()
 
     class Edge(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -84,7 +86,16 @@ def serve(home, port, users):
             assert self.path.startswith(prefix)
             path = unquote(self.path[len(prefix):]).rstrip("/")
             assert ".." not in path.split("/")
-            data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            length = int(self.headers.get("Content-Length", 0))
+            if fault == dict(kind="hold", method=method, path=path):
+                fault = {}
+                partial = self.rfile.read(length//2)
+                events.append([method, "held", 0, len(partial), 0, "hold"])
+                paused.set()
+                assert release.wait(30)
+                self.close_connection = True
+                return
+            data = self.rfile.read(length)
             headers = {name: self.headers[name] for name in ("Authorization", "If-Match", "If-None-Match",
                        "Content-Type", "Depth", "Accept-Encoding") if name in self.headers}
             condition = "none"
@@ -104,7 +115,15 @@ def serve(home, port, users):
                 action = "ignore"
             if action:
                 fault = {}
-            if action == "reject":
+            if action in ("drop-before", "offline", "timeout"):
+                events.append([method, condition, 0, len(data), 0, action])
+                if action == "timeout":
+                    time.sleep(5.6)
+                self.close_connection = True
+                return
+            if action and action.startswith("status-"):
+                status, response, body = int(action[7:]), {}, b""
+            elif action == "reject":
                 status, response, body = 403, {}, b""
             elif action == "interrupt":
                 interrupt(self.path, headers)
@@ -126,6 +145,9 @@ def serve(home, port, users):
                     body = re.sub(rb'(<[^<]*:?getetag>)(?:W/)?"',rb'\1W/"',body)
                     fault = dict(kind="weak-props",method="PROPFIND",path=path)
             events.append([method,condition,status,len(data),len(body),action])
+            if action == "drop-after":
+                self.close_connection = True
+                return
             self.send_response(status)
             for name,value in response.items():
                 if name.lower() in ("etag","content-type","content-encoding"):
@@ -168,6 +190,13 @@ def serve(home, port, users):
                         os.utime(target,(1700000000,)*2)
                 if "fault" in op:
                     fault = op["fault"]
+                    if fault["kind"] == "hold":
+                        paused.clear()
+                        release.clear()
+                    else:
+                        release.set()
+                if op.get("wait"):
+                    assert paused.wait(30)
                 if "c" in op:
                     path = op["path"]
                     assert all(p not in ("", ".", "..") for p in path.split("/"))
@@ -197,6 +226,7 @@ def serve(home, port, users):
                 if op.get("end"):
                     reports.append(len(rows))
         finally:
+            release.set()
             edge.shutdown()
     assert not errors and inventory(home/"root/R2") == outside
     assert (home/"outside").read_bytes() == b"unchanged" and (home/"outside").stat().st_ino == sentinel.st_ino

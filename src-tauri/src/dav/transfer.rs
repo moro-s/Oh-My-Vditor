@@ -1,5 +1,9 @@
 //! Conditional business transfers. Only the isolated runner constructs this backend
 //! until recovery, conflict resolution and service qualification are wired into the app.
+#[path = "conflicts.rs"]
+mod conflicts;
+#[path = "reconcile.rs"]
+mod reconcile;
 use super::{
     hash, http,
     listing::{self, Item},
@@ -17,7 +21,11 @@ use crate::{
     },
     names, storage, vault,
 };
+pub(super) use conflicts::Choices;
+use conflicts::{Batch, Review};
 use oh_my_vditor::compare::{Action, Baseline, Checkpoint, Step};
+pub(super) use reconcile::advice;
+use reconcile::Backup;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -51,6 +59,7 @@ struct Intent {
     prior: Option<Content>,
     expected: Option<Content>,
     version: Option<String>,
+    local: Option<manifest::Entry>,
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
@@ -62,6 +71,10 @@ struct State {
     versions: BTreeMap<String, String>,
     pending: Option<Intent>,
     blocked: bool,
+    backups: BTreeMap<Uuid, Backup>,
+    disputed: Paths,
+    batch: Option<Batch>,
+    success: Option<u128>,
 }
 
 #[derive(PartialEq)]
@@ -74,6 +87,7 @@ struct Ticket {
     id: Uuid,
     issued: Instant,
     frame: Frame,
+    review: Option<Review>,
 }
 
 pub(super) struct Session {
@@ -217,34 +231,19 @@ impl Session {
             binding,
             ticket: None,
         };
-        instance.load()?;
+        // Opening must still permit local export when the receipt is corrupt.
         Ok(instance)
-    }
-    fn load(&self) -> Result<State> {
-        let path = self.private.path.join("dav-transfer.json");
-        if !path.try_exists().map_err(|_| "state")? {
-            return Ok(State {
-                schema: 1,
-                binding: self.binding.clone(),
-                base: Baseline::new(),
-                versions: BTreeMap::new(),
-                pending: None,
-                blocked: false,
-            });
-        }
-        let (state, sum): (State, String) = vault::load(&path).map_err(|_| "state")?;
-        if state.schema != 1
-            || state.binding != self.binding
-            || hash(serde_json::to_vec(&state).map_err(|_| "state")?) != sum
-        {
-            return Err("state");
-        }
-        Ok(state)
     }
     fn save(&self, state: &State) -> Result<()> {
         let sum = hash(serde_json::to_vec(state).map_err(|_| "state")?);
         vault::store(&self.private.path.join("dav-transfer.json"), &(state, sum))
-            .map_err(|_| "state")
+            .map_err(|_| "state")?;
+        File::options()
+            .create(true)
+            .append(true)
+            .open(self.private.path.join("dav-initialized"))
+            .map_err(|_| "state")?;
+        Ok(())
     }
     fn lock(&self) -> Result<File> {
         let file = File::options()
@@ -272,13 +271,22 @@ impl Session {
         if state.pending.is_some() {
             return Err("pending");
         }
+        self.observe(state).await
+    }
+    async fn observe(&self, state: State) -> Result<Frame> {
         let local = self.scan(&state)?;
-        let view = self
+        let mut view = self
             .remote
             .preview(&local, &state.base, &mut String::new())
             .await?;
         if !view.weak.is_empty() {
             return Err("weak");
+        }
+        for step in &mut view.plan.steps {
+            if state.disputed.contains(&step.path) && step.action != Action::Align {
+                step.action = Action::Conflict;
+                step.reason = "uncertain_change";
+            }
         }
         Ok(Frame { local, view, state })
     }
@@ -310,12 +318,15 @@ impl Session {
         let frame = self.snapshot().await?;
         let id = Uuid::new_v4();
         let plan = &frame.view.plan;
+        let resume = frame.state.batch.as_ref();
         let result = serde_json::json!({"token":id,"items":plan.items(),"plan":plan,
-            "writable":!plan.steps.iter().any(|s|s.action==Action::Conflict)});
+            "resume":resume,"last_success":frame.state.success,
+            "writable":resume.is_some()||!plan.steps.iter().any(|s|s.action==Action::Conflict)});
         self.ticket = Some(Ticket {
             id,
             issued: Instant::now(),
             frame,
+            review: None,
         });
         Ok(result)
     }
@@ -344,6 +355,12 @@ impl Session {
             .ok_or("stale")?;
         let _pin = self.private.pin()?;
         let _lock = self.lock()?;
+        if ticket.review.is_some() || ticket.frame.state.batch.is_some() {
+            if !approval.updates || !approval.confirm_deletes.is_empty() {
+                return Err("updates");
+            }
+            return self.publish(ticket, guard, out).await;
+        }
         let mut steps = ticket.frame.view.plan.steps.clone();
         let mut deletes = Paths::new();
         for s in &steps {
@@ -376,6 +393,7 @@ impl Session {
         }
         for (index, step) in steps.into_iter().enumerate() {
             if index > 0 {
+                guard.check("between", &step.path)?;
                 current = self.snapshot().await?;
             }
             let p = &step.path;
@@ -389,20 +407,12 @@ impl Session {
             self.apply(&mut current, &step, guard, out).await?;
             out.verified += 1;
         }
-        if out.verified != 0 && !self.snapshot().await?.view.plan.steps.is_empty() {
-            return Err("remaining");
+        if out.verified != 0 {
+            guard.check("final", "")?;
+            self.finish().await?;
         }
         Ok(())
     }
-}
-
-// Backups live under the pinned private root, never inside the synchronized tree.
-fn backup(private: &Root, id: Uuid, bytes: &[u8]) -> Result<()> {
-    let mut file =
-        File::create_new(private.path.join(format!("{id}.bak"))).map_err(|_| "backup")?;
-    file.write_all(bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(|_| "backup")
 }
 
 fn local_commit(
@@ -431,11 +441,12 @@ fn local_commit(
                 verify(file, &old.ok_or("stale")?.content)?;
             }
             if let Some(file) = output {
-                file.write_all(body.ok_or("source")?).map_err(|_| "copy")?;
+                file.write_all(body.ok_or("source")?)
+                    .map_err(reconcile::io_error)?;
                 guard.check("stage", p)?;
                 file.sync_all()
                     .and_then(|_| file.rewind())
-                    .map_err(|_| "flush")?;
+                    .map_err(reconcile::io_error)?;
                 verify(file, expected.ok_or("source")?)?;
             }
             Ok(())
@@ -529,10 +540,13 @@ impl Session {
         }
         let id = Uuid::new_v4();
         if step.action != Align {
-            if prior.is_some() {
-                backup(
-                    &self.private,
+            if let Some(old) = prior {
+                guard.check("backup", path)?;
+                self.retain(
+                    &mut frame.state,
                     id,
+                    path,
+                    old,
                     if to_server {
                         remote.as_ref().ok_or("backup")?
                     } else {
@@ -547,6 +561,7 @@ impl Session {
                 prior: prior.clone(),
                 expected: expected.clone(),
                 version: version.and_then(|item| item.tag.clone()),
+                local: frame.local.files.get(path).cloned(),
             });
             self.save(&frame.state)?;
         }
@@ -575,6 +590,7 @@ impl Session {
                 )?;
                 ambiguous = true;
                 out.refresh = true;
+                guard.check("readback", path)?;
                 let after = self.scan(&frame.state)?;
                 let actual = after.files.get(path);
                 if actual.map(|e| &e.content) != expected.as_ref()
@@ -642,6 +658,7 @@ impl Session {
             }
             Ok(new) => {
                 frame.state.pending = None;
+                frame.state.disputed.remove(path);
                 if let Some(item) = new {
                     frame
                         .state
@@ -660,4 +677,25 @@ impl Session {
             }
         }
     }
+}
+
+// Drop the in-flight future on cancellation. The pre-request intent is already
+// durable; no later request can be issued by a detached background task.
+pub(super) async fn cancellable<T>(
+    operation: impl std::future::Future<Output = Result<T>>,
+    cancel: tokio::sync::oneshot::Receiver<()>,
+) -> Result<T> {
+    use std::{
+        future::{poll_fn, Future},
+        task::Poll,
+    };
+    let mut operation = std::pin::pin!(operation);
+    let mut cancel = std::pin::pin!(cancel);
+    poll_fn(|cx| {
+        if cancel.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err("cancelled"));
+        }
+        operation.as_mut().poll(cx)
+    })
+    .await
 }
