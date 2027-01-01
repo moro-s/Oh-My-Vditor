@@ -1,6 +1,6 @@
 # M5 开发计划 · Git 手动同步
 
-**状态　[M5.0 技术验证](M5.0.md)通过 6/6。下一阶段为 M5.1 绑定与认证。** 2027-01-01，从 [Windows #15 对应提交 43dc6f7](M4.md#合并后-windows-复验) 建立本地分支 `feature/m5-git-sync`。[路线图](RoadMap.md)中的 `v0.4.0` 是目标版本，未创建标签。配套[验收标准](M5-Acceptance.md)。普通版仅提供版本检查，尚未接入 Git 仓库。
+**状态　[M5.0 技术验证](M5.0.md)通过 6/6。[M5.1 绑定与认证](M5.1.md)完成开发与自动化验证，GT02.3 人工观察待补。** 2027-01-01，从 [Windows #15 对应提交 43dc6f7](M4.md#合并后-windows-复验) 建立本地分支 `feature/m5-git-sync`。[路线图](RoadMap.md)中的 `v0.4.0` 是目标版本，未创建标签。配套[验收标准](M5-Acceptance.md)。普通版支持绑定、只读测试与断开，尚不传输笔记。
 
 ## 1. 用户流程
 
@@ -28,16 +28,16 @@
 
 ## 3. 技术验证和代码分工
 
-[M5.0 对比结果](M5.0.md#两个候选的实测对比)支持采用系统 Git for Windows，最低验证版本为 2.54.0.windows.1。普通版先读取系统级安装的文件版本，M5.1 仍须验证可执行程序来源、授权助手与实际远端。嵌入式库仅供对照，未作为生产依赖。当前工程自身使用 SHA-256 对象格式，夹具同时覆盖 SHA-1 和 SHA-256。未实现的格式明确拒绝，不能截断对象 ID。先验专用 HTTPS 远端，隔离测试可用本地裸库。SSH 另列能力，未验证主机身份、代理及取消前不宣称支持。
+[M5.0 对比结果](M5.0.md#两个候选的实测对比)支持采用系统 Git for Windows，最低验证版本为 2.54.0.windows.1。普通版先读取系统级安装的文件版本，M5.1 从系统安装位置运行独立的分支名检查，通过 Windows 凭据框和只读 HTTPS 引用查询完成授权测试。嵌入式库仅供对照，未作为生产依赖。当前工程自身使用 SHA-256 对象格式，夹具同时覆盖 SHA-1 和 SHA-256。未实现的格式明确拒绝，不能截断对象 ID。先验专用 HTTPS 远端，隔离测试可用本地裸库。SSH 另列能力，未验证主机身份、代理及取消前不宣称支持。
 
 | 位置 | 改动边界 |
 | --- | --- |
-| [Rust 库入口](../src-tauri/src/library.rs)、拟新增的 Git 模块 | Rust 持有库授权、仓库身份、传输进程、凭据助手、计划、备份和恢复。仅提供状态、测试、绑定、预览、裁决、执行、取消、核验和断开等有限命令，不接收任意 Git 命令 |
+| [Rust 库入口](../src-tauri/src/library.rs)、[Git 绑定](../src-tauri/src/git/settings.rs) | Rust 持有库授权、仓库身份、传输进程、凭据助手、计划、备份和恢复。仅提供状态、测试、绑定、预览、裁决、执行、取消、核验和断开等有限命令，不接收任意 Git 命令 |
 | [比较器](../src-tauri/src/sync/compare.rs)、[清单](../src-tauri/src/sync/manifest.rs)、[本机处理](../src-tauri/src/sync/local.rs) | 复用 M3 比较语义、类型校验与路径边界。先辨明测试专用模块，不将模拟授权或测试端点编入普通包 |
 | [保存](../src-tauri/src/storage.rs)、[恢复](../src-tauri/src/vault.rs)、[引用](../src-tauri/src/references.rs) | 共用保存前身份复核、同目录暂存、安全替换、独立备份、引用定位及重扫机制。Git 对象缓存不能替代未提交正文备份 |
 | [同步设置](../web/SyncSettings.vue)、[同步状态](../web/syncPanel.ts)、[差异窗口](../web/SyncDialog.vue) | 按后端展示配置，复用工作区及键盘导航，增加分支、提交身份、丢失应答和恢复状态。分离 Git 调用层，保留 WebDAV 行为 |
 | [保存队列](../web/saving.ts)、[工作区](../web/workspace.ts) | 按工作区代次隔离异步回调。传入变更与未保存笔记互斥，保存完成后重新扫描，变更应用后刷新标签、树、图片、搜索和入链 |
-| [测试夹具](../tests/sync/fixtures.mjs)、[Windows 工作流](../.github/workflows/windows.yml) | 拟在 `tests/git/` 建临时服务与独立检查器。普通构建与测试构建分开，记录实际运行路径、摘要和服务版本 |
+| [测试夹具](../tests/sync/fixtures.mjs)、[Windows 工作流](../.github/workflows/windows.yml) | [临时服务](../tests/git/binding.py)与[桌面检查](../tests/git/binding.mjs)使用隔离仓库。普通构建与测试构建分开，记录实际运行路径、摘要和服务版本 |
 
 ## 4. 绑定与数据模型
 

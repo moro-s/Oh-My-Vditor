@@ -39,6 +39,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - M4.6 按[综合验收记录](M4.md)准备 #14 和隔离服务。新增入口为 `npm run test:webdav:delivery`、`npm run test:webdav:handoff`、`npm run test:webdav:throughput`、`npm run test:webdav:regression` 和 `npm run test:webdav:audit`。先核对本地证据，再补未过项。正式计时独占机器，原始记录留在临时库，提交前只保留脱敏清单。
 
 - M5.0 按 [Git 方案验证](M5.0.md#复现步骤)准备系统 Git 与测试专用 Python 环境。新增 Rust 检查用 `npm run test:git:runtime`，优化版检查用 `npm run test:git:desktop`，隔离服务比较与竞争用 `npm run test:git:lab`。只测试脚本新建的仓库和回环服务，不传入外部路径、账号或地址，不改变系统信任。
+- M5.1 见[绑定与认证验收](M5.1.md#复现步骤)。仅运行新增 Rust 检查用 `npm run test:git:binding`。构建本机优化版后，用 `npm run test:git:settings` 检查临时克隆、Windows 授权、绑定和后端互斥。只允许向测试进程自己的凭据窗口输入脚本生成的虚构值。
 
 ## 实现边界
 
