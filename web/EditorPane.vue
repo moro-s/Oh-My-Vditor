@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section :inert="!note.ready" v-show="active" :id="active ? 'editor' : undefined" class="pane" :class="{ splitview: note.mode === 'sv' }">
-    <div class="toolbar">
+    <div class="toolbar" :inert="w.busy">
       <div class="format" ref="tools"></div>
       <div class="refTools">
         <button v-if="refs.canReturn" class="tool" title="返回引用位置" @mousedown.prevent @click="refs.goBack"><ArrowLeft/></button>
@@ -174,18 +174,18 @@ onBeforeUnmount(() => {
     </div>
     <div class="paper scroller" ref="paper" @scroll="track">
       <article :class="{ compact: sameTitle }">
-        <div class="heading">
+        <div class="heading" :inert="w.busy">
           <span v-if="!sameTitle" class="title truncate" :title="note.name">{{ name }}</span>
           <button class="tool favorite" :class="{on:favorite}" :title="favorite?'取消收藏':'收藏笔记'" :aria-pressed="favorite"
             @click="note.node?books.organize('star',{node:note.node}):note.star=!note.star"><Star class="star"/></button>
           <button class="tool" title="更多操作" @click="$emit('more', $event)"><Ellipsis/></button>
         </div>
-        <div class="meta"><span v-if="note.node" class="bookPath truncate" :title="note.relative">{{ note.relative }}</span><Calendar class="date"/><span title="本次打开时间">{{ note.opened }}</span>
+        <div class="meta" :inert="w.busy"><span v-if="note.node" class="bookPath truncate" :title="note.relative">{{ note.relative }}</span><Calendar class="date"/><span title="本次打开时间">{{ note.opened }}</span>
           <span v-if="labels.length" class="sep"></span>
           <button v-for="tag in labels" :key="tag.id" class="chip" :style="{'--tag':tag.color}"
             @click="filterTag(tag.id)"><Hash class="hash"/>{{tag.name}}</button>
         </div>
-        <details v-if="targets.length || warnings.length" class="noteLinks">
+        <details v-if="targets.length || warnings.length" class="noteLinks" :inert="w.busy">
           <summary>链接 {{targets.length}}<span v-if="warnings.length"> · {{warnings.length}} 处资源提示</span></summary>
           <button v-for="href in targets" :key="href" @click="follow(href)">{{href}}</button>
           <p v-for="(warning,i) in warnings" :key="i">{{warning}}</p>

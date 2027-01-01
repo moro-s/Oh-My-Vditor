@@ -35,10 +35,10 @@ export async function bind(p,name="模拟端 R"){
   await p.keyboard.press("Escape");
   await p.locator(".preferences").waitFor({state:"detached"});
 }
-export function drive(build,id,prepare,test,{privateData=false}={}){
+export function drive(build,id,prepare,test,{privateData=false,initial=true,finish=true,approve=[]}={}){
   process.env.M0_TEST_EXE=build.regular;
   return openCase(build,id,async ctx=>{
-    await settle(ctx);
+    if(initial)await settle(ctx);
     const b=await ctx.connect("B");
     await prepare(ctx,b);
     let a,seen=false,view,review,actionToken,serial=0;
@@ -59,7 +59,7 @@ export function drive(build,id,prepare,test,{privateData=false}={}){
           assert.notEqual(endpoint,undefined);
           if(a){await a.close();a=null;}
           view=review=actionToken=undefined;
-          if(endpoint){a=await ctx.connect("A",endpoint,seen);seen=true;}
+          if(endpoint){a=await ctx.connect("A",endpoint,seen);c.worker=a.pid;seen=true;}
           return {};
         }
         assert.ok(a);
@@ -79,10 +79,11 @@ export function drive(build,id,prepare,test,{privateData=false}={}){
           return {};
         }
         if(method==="preview"){
-          const r=await request({action:"preview",fault:"interactive"});
+          const r=await request({action:"preview",fault:"interactive",approve});
           if(r.error)return {error:c.faultText||r.error};
           view=r;review=undefined;actionToken=r.ok.token;
           const {items,plan,writable,progress,local,remote}=r.ok;
+          c.preview=r;
           return {token:String(++serial),items,plan,writable,progress,local:{skipped:local.skipped},remote:{skipped:remote.skipped}};
         }
         assert.ok(view&&actionToken);
@@ -95,8 +96,9 @@ export function drive(build,id,prepare,test,{privateData=false}={}){
         assert.equal(String(serial),args.token);
         const {confirm_deletes,selected,edits}=args.selection;
         const result=await request(edits?{action:"resolve",token:actionToken,edits,confirm_deletes,fault:"interactive"}:
-          {action:"fill",token:actionToken,updates:true,selected,confirm_deletes,fault:"interactive"});
+          {action:"fill",token:actionToken,updates:true,selected,confirm_deletes,fault:c.transferFault??"interactive"});
         actionToken=undefined;
+        c.result=result;
         const verified=result.counts.verified-view.counts.verified;
         const downloads={};
         if(edits){
@@ -139,7 +141,7 @@ export function drive(build,id,prepare,test,{privateData=false}={}){
       replacedImage:/^http:\/\/tauri\.localhost\/_attachments\/[^/]+\.png$/});
     if(a)await a.close();
     await b.close();
-    await settle(ctx);
+    if(finish)await settle(ctx);
     const counts=readFileSync(ctx.dir("evidence/requests.jsonl"),"utf8");
     assert.ok(!counts.includes(ctx.dir("A")));
   });

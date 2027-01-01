@@ -5,6 +5,18 @@ import {useBooks} from "./books";
 import {useSyncPanel,type Step,type Decision} from "./syncPanel";
 const b=useBooks(),s=useSyncPanel();
 const box=ref<HTMLDialogElement>(),discard=ref(false),editing=ref(false),draft=ref(""),composing=ref(false);
+const docked=ref(false);
+function editDuringUpload(){
+  if(!s.editable||!box.value||!s.working)return;
+  box.value.close();
+  docked.value=true;
+  box.value.show();
+  nextTick(()=>document.querySelector<HTMLElement>("#editor textarea.vditor-sv, #editor [contenteditable=true]")?.focus());
+}
+function restore(){
+  docked.value=false;
+  box.value?.close();box.value?.showModal();
+}
 const current=ref<Step>(),chosen=ref<number[]>([]),deletes=ref<string[]>([]),approved=ref(false);
 const labels={upload:"上传",download:"下载",align:"对齐",delete_local:"删除本机",delete_remote:"删除远端",conflict:"冲突"};
 const titles={checking:"检查变更",running:"正在同步",preview:"同步预览",failed:"同步暂停",complete:"同步完成",partial:"部分完成"};
@@ -42,6 +54,7 @@ watch(()=>s.view,()=>{
 });
 watch(()=>s.stage,stage=>{
   if(stage!=="preview"){current.value=undefined;discard.value=false;}
+  if(docked.value)return;
   if(stage==="preview")focus(".inspect, .step input, .foot button:enabled");
   else focus(".foot button:enabled");
 });
@@ -66,7 +79,7 @@ function cancel(){
   void s.dismiss();
 }
 function escape(e:KeyboardEvent){
-  if(e.key!=="Escape")return;
+  if(e.key!=="Escape"||docked.value&&!box.value?.contains(e.target as Node))return;
   if(composing.value||e.isComposing||e.keyCode===229)return;
   e.preventDefault();e.stopPropagation();cancel();
 }
@@ -88,12 +101,19 @@ function bytes(st:Step){
 </script>
 
 <template>
-  <dialog ref="box" id="syncDialog" :aria-label="current?'查看差异':titles[s.stage]" @cancel.prevent>
+  <dialog ref="box" id="syncDialog" :class="{docked}" :aria-label="current?'查看差异':titles[s.stage]" @cancel.prevent>
     <div class="caption"><Columns2 v-if="current"/><RefreshCw v-else/>{{current?"查看差异":titles[s.stage]}}
       <span class="truncate">{{b.current?.name}} · {{s.info.endpoint}}</span>
       <span class="spacer"/><button v-if="!s.working" title="关闭" @click="cancel"><X/></button>
     </div>
-    <template v-if="discard">
+    <template v-if="docked">
+      <div class="actions foot">
+        <span role="status">{{s.stopping?"正在安全停止…":s.working?"已核验 "+s.count+" / "+s.total+" 项":titles[s.stage]}}</span>
+        <button v-if="s.working" :disabled="s.stopping" @click="cancel">取消</button>
+        <button @click="restore">{{s.working?"查看进度":"查看结果"}}</button>
+      </div>
+    </template>
+    <template v-else-if="discard">
       <section class="message">合并稿尚未写入文件。放弃本次编辑？</section>
       <div class="actions foot"><button @click="current?back():s.dismiss()">放弃修改</button><button class="primary" id="continueEdit" @click="cancel">继续编辑</button></div>
     </template>
@@ -173,6 +193,7 @@ function bytes(st:Step){
         <small v-if="s.stage==='partial'">　待处理 {{s.info.pending}} 项</small>
       </section>
       <div class="actions foot">
+        <button v-if="s.editable&&s.working&&!s.stopping" @click="editDuringUpload">继续编辑当前笔记</button>
         <button :disabled="s.stopping" @click="cancel">{{s.working?"取消":"关闭"}}</button>
         <button class="primary" v-if="s.stage==='failed'||s.stage==='partial'" :disabled="s.working"
           @click="s.error==='rescan'?s.retryScan():s.compare(s.error==='unsaved')">{{s.error==="rescan"?"重新扫描":s.error==="unsaved"?"保存并比较":"重新比较"}}</button>
@@ -182,6 +203,9 @@ function bytes(st:Step){
 </template>
 <style scoped>
 #syncDialog{width:min(810px,94vw);max-height:90vh;overflow:hidden}
+#syncDialog.docked[open]{position:fixed;inset:auto 18px 38px auto;margin:0;width:auto;max-width:min(420px,90vw);z-index:20}
+.docked .foot{padding:8px 12px;gap:10px}
+.docked .caption{display:none}
 #syncDialog[open]{display:flex;flex-direction:column}
 .caption .truncate,.foot>span,small,p{font-size:13px;color:var(--muted);font-weight:400}
 .summary,.step,.linkChoice,.direction,label{display:flex;align-items:center;gap:7px}

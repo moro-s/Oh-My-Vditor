@@ -57,6 +57,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
   const endpoints=computed(()=>ports.get(b.key)?.endpoints??[]);
   const origin=shallowRef<HTMLElement>();
   const stage=ref<Stage>("checking"),visible=ref(false),working=ref(false),stopping=ref(false);
+  const editable=ref<number>();
   const count=ref(0),total=ref(0),error=ref(""),view=shallowRef<View>(),review=shallowRef<Review>();
   const choices=ref<Choices>({decisions:{},picks:{}});
   const status=computed(()=>!info.value.endpoint?"仅本地":visible.value&&working.value?"同步中":
@@ -75,6 +76,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
   function clear(){
     view.value=review.value=undefined;
     choices.value={decisions:{},picks:{}};
+    editable.value=undefined;
     count.value=total.value=0;
   }
   async function bind(endpoint:string){
@@ -131,7 +133,17 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
         preview:()=>port.preview(progress()),cancel:()=>port.cancel(),
         confirm:async(token,selection)=>{
           const commit=generation;
+          // The save queue and preview revisions have already been checked.
+          // Only a pure upload can leave the active, unrelated editor live.
+          const note=w.active, steps=view.value?.plan.steps;
+          const canEdit=note?.relative && steps?.length && steps.every(step=>
+            step.action==="upload" && step.path!==note.relative);
+          if(canEdit)editable.value=note.id;
+          const revision=note?.revision;
           const result=await port.confirm(token,selection,progress());
+          if(canEdit && note.revision!==revision && !result.error && !result.remaining){
+            result.error="stale";
+          }
           if(commit===generation){
             count.value=result.verified;
             info.value.pending=result.remaining??(result.error?null:0);
@@ -195,6 +207,6 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     await guarded(async()=>{await session?.retryScan();error.value="";});
     if(!error.value)await compare();
   }
-  return {register,bind,origin,visible,info,status,endpoints,working,stage,count,total,stopping,view,review,choices,
+  return {register,bind,editable,origin,visible,info,status,endpoints,working,stage,count,total,stopping,view,review,choices,
     compare,confirm,dismiss,revise,retryScan,error,reason:computed(()=>error.value?messages[code(error.value)]:"")};
 });

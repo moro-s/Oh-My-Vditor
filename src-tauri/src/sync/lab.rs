@@ -369,7 +369,8 @@ impl Session {
                 fault.signal(Phase::Final, plan.steps.len())?;
                 let verified = self.scan(preview.approved, false, Fault::None)?;
                 if !verified.plan.steps.is_empty() {
-                    if plan.steps.len() < now.plan.steps.len()
+                    if (plan.steps.len() < now.plan.steps.len()
+                        || matches!(fault, Fault::Interactive))
                         && !verified
                             .plan
                             .steps

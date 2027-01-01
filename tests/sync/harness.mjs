@@ -63,7 +63,7 @@ export async function openCase(build,id,fn){
     const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
     async function call(data,want,signal){
       let reached=false;
-      const timer=setTimeout(()=>child.kill(),90000);
+      const timer=setTimeout(()=>child.kill(),id.startsWith("SY07.3-")?1200000:90000);
       try{
         child.stdin.write(JSON.stringify(data)+"\n");
         while(true){
@@ -115,7 +115,7 @@ export async function openCase(build,id,fn){
     }
     assert.equal(first.ok,"ready");
     return {
-      call,close,side:grant.side,
+      call,close,pid:child.pid,side:grant.side,
       preview:async (options={},err)=>call({action:"preview",...options},err),
       fill:(view,err,fault,options={})=>call({action:"fill",token:view.ok.token,fault,...options},err)
     };

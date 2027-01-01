@@ -77,9 +77,8 @@ aside{min-height:0;min-width:0;background:var(--panel);position:relative;display
 #syncStatus{color:var(--muted);font-size:12px;padding:4px}
 #syncStatus:before{content:'';width:6px;height:6px;border-radius:50%;background:var(--dim)}
 .count{font-size:12px;font-weight:400;color:var(--muted)}
-.scroller{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:transparent transparent}
-.scroller:hover{scrollbar-color:var(--line) transparent}
-#outline{padding:0 10px 30px;scrollbar-width:none}
+.scroller{overflow:auto;overscroll-behavior:contain}
+#outline{padding:0 10px 30px}
 .row{--indent:calc(var(--level) * 17px);display:flex;align-items:center;padding-left:calc(25px + var(--indent));height:34px;position:relative;border-radius:6px;margin-bottom:2px;color:var(--text)}
 .row.child{color:var(--muted);font-size:13px}
 .row.child:before{content:'';position:absolute;left:18px;width:1px;background:var(--line);top:-1px;bottom:-1px}
@@ -106,7 +105,7 @@ aside{min-height:0;min-width:0;background:var(--panel);position:relative;display
 kbd{font:11px "Segoe UI",sans-serif;border:1px solid color-mix(in srgb,var(--muted) 20%,transparent);border-radius:4px;padding:1px 5px;white-space:nowrap}
 #finder:not(.filled) #clear,#finder.filled kbd{display:none}#clear button{width:20px;height:22px}
 #filter button{margin:0 16px 8px;background:var(--on);color:var(--accent);padding:5px 9px;font-size:12px}
-#list,#tags{flex:1;padding:0 10px 12px;min-height:0;scrollbar-width:none}
+#list,#tags{flex:1;padding:0 10px 12px;min-height:0}
 .entry{justify-content:flex-start;gap:10px;padding:0 12px;width:100%;height:35px;font-size:13.5px;color:var(--text);margin-bottom:2px;text-align:left}
 .entry .file{width:16px;height:16px;color:var(--dim)}
 .entry.active .file{color:var(--accent)}
@@ -151,7 +150,7 @@ kbd{font:11px "Segoe UI",sans-serif;border:1px solid color-mix(in srgb,var(--mut
 .mode button:hover{background:transparent;color:var(--fg)}
 .mode button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
 .mode svg{width:16px;height:16px}
-.paper{flex:1;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.paper{flex:1;min-height:0}
 article{max-width:var(--width);width:calc(100% - clamp(54px,7.5vw,126px));margin:0 auto;padding:28px 0 0}
 .heading{gap:6px;margin:0 0 12px}
 .title{flex:1;font-weight:670;color:var(--fg);font-size:clamp(22px,2.15vw,33px);letter-spacing:-.7px;line-height:1.35}
@@ -239,13 +238,13 @@ dialog.preferences{width:min(676px,96vw)}
 #tabs .lucide{width:16px;color:var(--muted)}
 #tabs .active{color:var(--fg);font-weight:600;background:var(--selection);border-radius:3px}
 #tabs .active .lucide{color:inherit}
-#settingsPane{min-height:0;background:var(--back);padding:20px 26px;display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin}
+#settingsPane{min-height:0;background:var(--back);padding:20px 26px;display:flex;flex-direction:column;overflow:auto}
 #settingsTitle{margin:0 0 12px;font-size:17px;color:var(--fg)}
 #options{display:flex;flex:1;flex-direction:column;min-height:0}
 #options .actions{margin-top:auto;padding-top:16px;flex:none}
 #options .field{margin:6px 0}
 #options .context{margin:0 0 6px}
-#keyRows{overflow:auto;scrollbar-width:thin;min-height:100px}
+#keyRows{overflow:auto;min-height:100px}
 .keyRow{display:flex;align-items:center;justify-content:space-between;min-height:35px;font-size:13px;border-bottom:1px solid var(--line)}
 .keyCap{background:var(--soft);border:1px solid var(--line);padding:2px 10px;font-size:12px;min-width:92px}
 .keyCap.recording,.keyCap:hover{border-color:var(--accent);color:var(--accent);background:var(--on)}

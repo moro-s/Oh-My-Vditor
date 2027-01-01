@@ -196,6 +196,9 @@ impl Manifest {
         let mut data = Self::default();
         let mut candidates = BTreeMap::new();
         data.walk(root, "", &mut Names::default(), &mut candidates)?;
+        // Sorted siblings share one pinned parent. Keep validating each
+        // entry against the identity collected during enumeration.
+        let mut pin = None;
         for (path, parent_id) in candidates {
             let linked = data.links.contains(&path);
             if !managed(&path) && !tracked.contains(&path) && !(approved.contains(&path) && linked)
@@ -208,9 +211,12 @@ impl Manifest {
                 data.unreferenced.insert(path.clone());
             }
             let physical = root.path.join(&path);
-            let parent = storage::directory(physical.parent().ok_or("directory")?)
-                .map_err(|_| "directory")?;
-            if parent.id != parent_id {
+            let dir = physical.parent().ok_or("directory")?;
+            if !matches!(&pin, Some((p, _)) if p == dir) {
+                let parent = storage::directory(dir).map_err(|_| "directory")?;
+                pin = Some((dir.to_owned(), parent));
+            }
+            if pin.as_ref().ok_or("directory")?.1.id != parent_id {
                 return Err("directory");
             }
             let info = inspect(&physical, &path, &parent_id, &mut data.links)?;
