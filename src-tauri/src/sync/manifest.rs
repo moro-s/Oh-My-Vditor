@@ -39,20 +39,7 @@ pub(super) fn digest(hash: Sha256) -> String {
         })
 }
 pub(super) const LIMIT: u64 = 128 * 1024 * 1024;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Kind {
-    Note,
-    Attachment,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Content {
-    pub kind: Kind,
-    pub bytes: u64,
-    pub sha256: String,
-}
+pub(super) use super::compare::{Content, Kind};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Entry {
     #[serde(flatten)]
@@ -146,6 +133,14 @@ fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths)
 }
 
 impl Manifest {
+    pub fn inventory(&self) -> Result<super::compare::Inventory<'_>> {
+        super::compare::Inventory::complete(
+            self.files
+                .iter()
+                .map(|(p, entry)| Ok((p.as_str(), &entry.content))),
+        )
+    }
+
     fn walk(
         &mut self,
         root: &Root,

@@ -1,7 +1,7 @@
 //! Private state of one isolated client / endpoint binding. A missing key
 //! carries no history. An explicit Absent is retained across restarts.
 use super::{
-    manifest::{Content, Entry, Paths},
+    manifest::{Entry, Paths},
     recovery::{decode, save, seal, Snapshot},
     scope::{Names, Root},
     Result,
@@ -13,21 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Checkpoint {
-    Absent,
-    Present(Content),
-}
-impl Checkpoint {
-    pub fn content(&self) -> Option<&Content> {
-        match self {
-            Self::Absent => None,
-            Self::Present(content) => Some(content),
-        }
-    }
-}
-pub(super) type Baseline = BTreeMap<String, Checkpoint>;
+pub(super) use super::compare::{Baseline, Checkpoint};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {

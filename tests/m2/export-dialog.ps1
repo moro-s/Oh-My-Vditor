@@ -1,5 +1,6 @@
 # Limit UI automation to the isolated process and the exact export dialog.
-param([int]$ProcessId, [string]$Destination)
+param([int]$ProcessId, [string]$Destination, [switch]$SaveAs)
+$title = if ($SaveAs) { '另存为 · 请使用新文件名' } else { '导出副本 · 请使用新文件名' }
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $element = [Windows.Automation.AutomationElement]
@@ -9,7 +10,7 @@ $owned = $property::new($element::ProcessIdProperty, $ProcessId)
 $deadline = (Get-Date).AddSeconds(20)
 do {
   $windows = $element::RootElement.FindAll($scope::Children,$owned)
-  $dialog = $windows | Where-Object { $_.Current.ClassName -eq '#32770' -and $_.Current.Name -eq '导出副本 · 请使用新文件名' } | Select-Object -First 1
+  $dialog = $windows | Where-Object { $_.Current.ClassName -eq '#32770' -and $_.Current.Name -eq $title } | Select-Object -First 1
   if ($dialog) { break }
   Start-Sleep -Milliseconds 150
 } while ((Get-Date) -lt $deadline)
