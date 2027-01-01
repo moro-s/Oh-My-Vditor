@@ -4,7 +4,7 @@
 
 ## 开始工作
 
-1. 阅读 [README.md](README.md)、[RoadMap.md](RoadMap.md) 和 [Release.md](Release.md)。区分已实现行为、计划和待验证假设。版本号以实际标签与发布记录为准。
+1. 阅读 [README.md](../README.md)、[RoadMap.md](RoadMap.md) 和 [Release.md](Release.md)。区分已实现行为、计划和待验证假设。版本号以实际标签与发布记录为准。
 2. 先运行 `git status --short --branch` 和 `git ls-files`，检查相关目录是否有更具体的协作说明。先读再改，保留他人的未提交变更。
 3. 选择一个可复现的场景，说明预期结果。若改动影响保存、同步或数据格式，先准备输入样例、预期差异与恢复办法。
 4. 仅修改当前任务所需内容。不要顺带格式化整库、替换技术栈、修改许可证或发布版本。
@@ -78,6 +78,6 @@ git diff --cached
 
 `git diff` 默认不含未跟踪文件，逐个检查新增文件。确认 Markdown 链接大小写与 Git 中的实际路径一致，尤其注意 Windows 上的大小写差异。
 
-- 用户可见的行为或运行方式改变时更新 [README.md](README.md)。开发流程改变时同步更新本指南。
+- 用户可见的行为或运行方式改变时更新 [README.md](../README.md)。开发流程改变时同步更新本指南。
 - 仅在验收证据齐全后更新 [RoadMap.md](RoadMap.md) 的状态。已合入且影响用户的变更写入 [Release.md](Release.md) 的未发布区。
 - 交付说明应写清改动范围、验证结果和未解决问题。创建标签、推送远端或公开发布需要明确授权。

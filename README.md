@@ -1,28 +1,26 @@
 # Oh-My-Vditor
 
-项目文档集中在 `docs/`。参阅[路线图](RoadMap.md)、[版本记录](Release.md)和[协作指南](AGENTS.md)。下文命令均在仓库根目录执行。
-
 一个以本地 `.md` 文件为中心的开源桌面编辑器原型。你可以在正文中编辑表格、查看公式和流程图，另存后仍能用其他编辑器打开笔记，用 Git 检查修改范围。
 
 > **M4.4 · Windows 开发分支**　支持 WebDAV 只读比较，笔记仍只保存在本机。　笔记库现在可以直接编辑和保存，默认开启自动保存。支持新建笔记和嵌套文件夹、预览相对链接变更、导入附件、从最近删除恢复。支持组合筛选、树内拖动、单行或多行标签页，以及图片、Markdown、PDF 和 HTML 导出。尚未正式发布，请用测试副本试用。
 
-[开发与协作](AGENTS.md) · [路线图](RoadMap.md) · [版本与发布](Release.md) · [许可证](../LICENSE)
+[开发与协作](docs/AGENTS.md) · [路线图](docs/RoadMap.md) · [版本与发布](docs/Release.md) · [许可证](LICENSE)
 
-M0.5 已通过 Windows 构建复验。M1 已通过 32 项验收，合入 `release/v0.1.0` 后通过 [Windows Build #9](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52734094228) 下载复验。详见 [M1 开发计划](M1-Plan.md)、[验收标准](M1-Acceptance.md)和[实测报告](M1.md)。
+M0.5 已通过 Windows 构建复验。M1 已通过 32 项验收，合入 `release/v0.1.0` 后通过 [Windows Build #9](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52734094228) 下载复验。详见 [M1 开发计划](docs/M1-Plan.md)、[验收标准](docs/M1-Acceptance.md)和[实测报告](docs/M1.md)。
 
-[M2.0 技术验证](M2.0.md)、[M2.1 只读工作区验证](M2.1.md)、[M2.2 文件操作验证](M2.2.md)、[M2.3 引用与附件验证](M2.3.md)和 [M2.4 整理与检索验证](M2.4.md)分别记录。M2.5 和 M2.6 已完成，[M2 验收](M2.md) 50 项通过，合入 `release/v0.1.0` 后通过 [Windows Build #12 下载复验](M2.md#合并后-windows-复验)。范围见[开发计划](M2-Plan.md)和[验收标准](M2-Acceptance.md)。应用图标保留在 Windows 标题栏，菜单栏从“文件”开始。
+[M2.0 技术验证](docs/M2.0.md)、[M2.1 只读工作区验证](docs/M2.1.md)、[M2.2 文件操作验证](docs/M2.2.md)、[M2.3 引用与附件验证](docs/M2.3.md)和 [M2.4 整理与检索验证](docs/M2.4.md)分别记录。M2.5 和 M2.6 已完成，[M2 验收](docs/M2.md) 50 项通过，合入 `release/v0.1.0` 后通过 [Windows Build #12 下载复验](docs/M2.md#合并后-windows-复验)。范围见[开发计划](docs/M2-Plan.md)和[验收标准](docs/M2-Acceptance.md)。应用图标保留在 Windows 标题栏，菜单栏从“文件”开始。
 
-M2.7 已合入 `release/v0.1.0`，新增[文档互引与反向链接](References-Plan.md)。[独立验收标准](References-Acceptance.md)的 30 个子项已在本机全部通过，合并后 [Windows Build #13 下载复验](M2.7.md#合并后-windows-复验)通过 48 组。
+M2.7 已合入 `release/v0.1.0`，新增[文档互引与反向链接](docs/References-Plan.md)。[独立验收标准](docs/References-Acceptance.md)的 30 个子项已在本机全部通过，合并后 [Windows Build #13 下载复验](docs/M2.7.md#合并后-windows-复验)通过 48 组。
 
-M3 按[开发计划](M3-Plan.md)和[验收标准](M3-Acceptance.md)分阶段验证同步与冲突处理。[M3.0 隔离测试](M3.0.md)、[M3.1 只读三方比较](M3.1.md)、[M3.2 安全执行](M3.2.md)、[M3.3 冲突与引用](M3.3.md)和 [M3.4 中断与恢复](M3.4.md)已在本机通过 30 项。[M3.5 工作区与交互](M3.5.md)已通过两档 Windows 系统缩放补验。[M3.6 综合验收](M3.md)通过，M3 本机内部验收累计通过 42 项。已合入 `release/v0.1.0`，[Windows Build #14 下载复验](M3.md#合并后-windows-复验)通过 54 组。该构建仅支持本地工作区，模拟端只存在于专用测试程序中。
+M3 按[开发计划](docs/M3-Plan.md)和[验收标准](docs/M3-Acceptance.md)分阶段验证同步与冲突处理。[M3.0 隔离测试](docs/M3.0.md)、[M3.1 只读三方比较](docs/M3.1.md)、[M3.2 安全执行](docs/M3.2.md)、[M3.3 冲突与引用](docs/M3.3.md)和 [M3.4 中断与恢复](docs/M3.4.md)已在本机通过 30 项。[M3.5 工作区与交互](docs/M3.5.md)已通过两档 Windows 系统缩放补验。[M3.6 综合验收](docs/M3.md)通过，M3 本机内部验收累计通过 42 项。已合入 `release/v0.1.0`，[Windows Build #14 下载复验](docs/M3.md#合并后-windows-复验)通过 54 组。该构建仅支持本地工作区，模拟端只存在于专用测试程序中。
 
-M4 的 [WebDAV 手动同步计划](M4-Plan.md)和[验收标准](M4-Acceptance.md)中的 [M4.0 架构与隔离](M4.0.md)已通过 6 项专项。[M4.1 绑定与凭据](M4.1.md)已通过 6 项专项。[M4.2 远端读取](M4.2.md)通过 6 项专项。[M4.3 传输与竞争](M4.3.md)已在隔离环境通过 6 项专项。[M4.4 冲突与恢复](M4.4.md)通过 6 项专项，累计 30/42。普通程序可按库配置 WebDAV、比较已保存文件、单独检查写入能力，尚未开放笔记同步。
+M4 的 [WebDAV 手动同步计划](docs/M4-Plan.md)和[验收标准](docs/M4-Acceptance.md)中的 [M4.0 架构与隔离](docs/M4.0.md)已通过 6 项专项。[M4.1 绑定与凭据](docs/M4.1.md)已通过 6 项专项。[M4.2 远端读取](docs/M4.2.md)通过 6 项专项。[M4.3 传输与竞争](docs/M4.3.md)已在隔离环境通过 6 项专项。[M4.4 冲突与恢复](docs/M4.4.md)通过 6 项专项，累计 30/42。普通程序可按库配置 WebDAV、比较已保存文件、单独检查写入能力，尚未开放笔记同步。
 
 ## 想解决的三个问题
 
-- **写起来顺手。** 可在所见即所得、即时渲染和源码分屏之间切换。中文组合输入与 Windows 候选窗的实测范围见 [M1 输入记录](M1.md#输入记录)。
+- **写起来顺手。** 可在所见即所得、即时渲染和源码分屏之间切换。中文组合输入与 Windows 候选窗的实测范围见 [M1 输入记录](docs/M1.md#输入记录)。
 - **换工具也能读。** 一个文件夹就是一个笔记库。正文使用普通 Markdown，图片和附件使用相对链接。打开文件、切换模式或预览时不应改写磁盘内容。
-- **多台设备都能改。** 计划让每个笔记库独立选择仅本地、WebDAV、Git 或 S3 兼容存储。Joplin 加密与解密互通也已列入[后续计划](RoadMap.md)，尚未开放。先做好手动同步和冲突副本，再考虑自动化。断网时本地编辑和保存应继续可用。
+- **多台设备都能改。** 计划让每个笔记库独立选择仅本地、WebDAV、Git 或 S3 兼容存储。Joplin 加密与解密互通也已列入[后续计划](docs/RoadMap.md)，尚未开放。先做好手动同步和冲突副本，再考虑自动化。断网时本地编辑和保存应继续可用。
 
 例如，在电脑上写好会议记录，粘贴一张截图，再用另一台设备修改结论。若两边都改了同一段，同步应保留两份内容，等你比较后再决定合并结果。
 
@@ -40,7 +38,7 @@ M4 的 [WebDAV 手动同步计划](M4-Plan.md)和[验收标准](M4-Acceptance.md
 
 ## 在 Windows 上运行开发版
 
-[界面设计规范](UI-Design.md) · [开发与验收计划](M0.5-Plan.md) · [M0.5 最终复验](M0.5.md) · [定版交互原型](../prototypes/workspace/README.md)
+[界面设计规范](docs/UI-Design.md) · [开发与验收计划](docs/M0.5-Plan.md) · [M0.5 最终复验](docs/M0.5.md) · [定版交互原型](prototypes/workspace/README.md)
 
 需要 [Tauri 2 的 Windows 构建环境](https://v2.tauri.app/start/prerequisites/)、Rust MSVC 工具链、Node.js 与 npm。本机 M1 验收使用 Rust 1.100.0、Node.js 26.13.1、npm 12.2.3 和 WebView2 159.0.4402.78。首次安装与编译需要联网取得依赖。
 
@@ -68,7 +66,7 @@ npm run desktop
 - **只读比较** 会读取远端受管正文和附件到内存，按原始字节与本机已保存文件比较。可查看仅本地、仅远端、内容相同、内容不同和跳过项。未保存的编辑不参与比较。缺少强版本标识时复读，清单异常时停止。不会上传、落盘、删除或记录同步成功。
 - **检查写入能力** 需在 Windows 确认框中单独同意。程序会在远端新建随机的 `.omv-dav-…` 子目录，只对其中的虚构文件测试创建、替换、读取和删除。成功后留下空目录，失败时可能留下测试文件，请按提示核实。取消不会试写。通过也不会开启笔记写入。部分服务器能拒绝过期请求，却仍可能放行同时提交的两次替换。请勿将探测通过当作多端写入安全的保证。
 
-[M3.5 交互验证](M3.5.md)中的变更执行和冲突处理仍仅供隔离测试使用。
+[M3.5 交互验证](docs/M3.5.md)中的变更执行和冲突处理仍仅供隔离测试使用。
 
 ### 打开与切换笔记库
 
@@ -122,7 +120,7 @@ npm run desktop
 
 ### 单文件编辑
 
-第一次启动会打开[会议记录样例](../samples/demo.md)。按 `Ctrl+O` 打开本机 UTF-8 的 `.md` 或 `.markdown` 测试文件。已绑定文件默认停输 2 秒后写回，切换笔记、窗口失焦和关闭时提前保存。按 `Ctrl+S` 立即保存。无改动跳过写盘。可在“全局设置 → 保存与恢复”关闭自动保存、修改延迟、设置默认编辑模式和启动恢复。
+第一次启动会打开[会议记录样例](samples/demo.md)。按 `Ctrl+O` 打开本机 UTF-8 的 `.md` 或 `.markdown` 测试文件。已绑定文件默认停输 2 秒后写回，切换笔记、窗口失焦和关闭时提前保存。按 `Ctrl+S` 立即保存。无改动跳过写盘。可在“全局设置 → 保存与恢复”关闭自动保存、修改延迟、设置默认编辑模式和启动恢复。
 
 - **新建与另存。** 新笔记和内置样例先留恢复草稿，第一次按 `Ctrl+S` 选择新文件名。取消后可继续编辑。按 `Ctrl+Shift+S` 另存为新文件后，当前标签切换到新路径。笔记菜单的“导出 → Markdown”只写副本，保留当前保存目标。已有文件不会被另存操作覆盖。
 - **核对修改。** 点击底部“对比源码”查看原文、Vditor 导出和拟写入内容。跨段修改可能重排格式。出现提示时暂停原路径保存，请先对比并另存新文件。切换模式会重建撤销历史。按 `Ctrl+F` 或 `Ctrl+H` 在源码分屏内查找或替换，`Ctrl+K` 搜索当前会话。
@@ -140,7 +138,7 @@ npm run desktop
 | `npm run desktop:release` | 生成 Windows 优化版 `src-tauri/target/release/oh-my-vditor.exe` |
 | `npm run desktop:installer` | 在 `src-tauri/target/release/bundle/nsis/` 生成当前用户的 Windows x64 测试安装包。测试机需已装 WebView2，构建时可能联网下载 NSIS 工具 |
 | `npm test` | 运行 vue-tsc 严格类型检查，运行 Markdown 保真、检索及 Rust 文件测试。M2.0 使用 Node.js 26，NTFS 临时目录须可创建符号链接和联接 |
-| `npm run test:desktop` | 构建并依次运行 Windows 测试，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](../tests/footnote.mjs)、[工作区交互及进程重启](../tests/workspace.mjs)、[真实临时文件保存](../tests/files.mjs)及[字节保真](../tests/fidelity.mjs)。每组使用独立的临时配置 |
+| `npm run test:desktop` | 构建并依次运行 Windows 测试，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](tests/footnote.mjs)、[工作区交互及进程重启](tests/workspace.mjs)、[真实临时文件保存](tests/files.mjs)及[字节保真](tests/fidelity.mjs)。每组使用独立的临时配置 |
 | `npm run test:webview` | 跳过构建，复测 `M0_TEST_EXE` 指定的本机程序，默认选择调试版 |
 | `npm run test:performance` | 用 `BASELINE_EXE`、`M0_TEST_EXE` 指定两个优化版绝对路径，`BASELINE_NAME`、`CANDIDATE_NAME` 指定名称。兼容原来的 `M05_BASELINE`。预热一次，再测五次 |
 | `npm run test:references:windows` | 在独立临时库按提示验证真实微软拼音、鼠标和键盘。普通桌面回归用 WebView2 模拟三种模式的组合输入和取消 |
@@ -148,33 +146,33 @@ npm run desktop
 | `npm run test:m2:fixtures` | 在 .m0-test 下新建合成库与清单，不读取用户笔记 |
 | `npm run test:m2:search` | 在隔离的 WebView2 测量合成库检索原型，程序选择同 test:webview |
 | `npm run test:m2:picker` | 构建后人工操作系统目录选择器，依次取消、选择“空目录”、两次选择“中文 库”。其余工作区回归已接入 `test:webview` |
-| `npm run test:m2:attachments` | 在临时库验证真实截图粘贴、拖放和系统打开。操作步骤见 [M2.3](M2.3.md) |
+| `npm run test:m2:attachments` | 在临时库验证真实截图粘贴、拖放和系统打开。操作步骤见 [M2.3](docs/M2.3.md) |
 | `npm run test:m2:appearance` | 用虚构笔记生成两套界面的深浅主题、设置与菜单截图 |
 | `npm run test:m2:native-export` | 本机 PowerShell 7 操作测试进程的系统导出窗口，仅写入临时目录 |
-| `npm run test:m2:performance` | 优化版在千篇临时库预热一次、独立运行五轮，门槛见 [M2 验收标准](M2-Acceptance.md#性能测量方法) |
-| `npm run test:m2:exported` | 单独核对 M0 脱敏导出，需指定测试副本环境变量，见 [M2.4](M2.4.md#复跑) |
-| `npm run test:m2:migration` | 默认运行合成迁移；真实 Joplin CLI 导出和系统打开另按 [M2.4](M2.4.md#复跑)启用 |
-| `npm run test:m2:windows` | 使用测试窗口验证系统粘贴与资源管理器拖放。点击开始会覆盖系统剪贴板，详见[步骤](M2.0.md) |
+| `npm run test:m2:performance` | 优化版在千篇临时库预热一次、独立运行五轮，门槛见 [M2 验收标准](docs/M2-Acceptance.md#性能测量方法) |
+| `npm run test:m2:exported` | 单独核对 M0 脱敏导出，需指定测试副本环境变量，见 [M2.4](docs/M2.4.md#复跑) |
+| `npm run test:m2:migration` | 默认运行合成迁移；真实 Joplin CLI 导出和系统打开另按 [M2.4](docs/M2.4.md#复跑)启用 |
+| `npm run test:m2:windows` | 使用测试窗口验证系统粘贴与资源管理器拖放。点击开始会覆盖系统剪贴板，详见[步骤](docs/M2.0.md) |
 
-**M0 有条件通过。** [Windows 构建 b62a0e2](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52687799081) 已通过脚注、多级列表和 Joplin 图片预览复验。跨段修改仍可能重排表格。遇到提示时请先取消另存并核对“拟保存内容”。详见 [M0 验证记录](M0.md)。
+**M0 有条件通过。** [Windows 构建 b62a0e2](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52687799081) 已通过脚注、多级列表和 Joplin 图片预览复验。跨段修改仍可能重排表格。遇到提示时请先取消另存并核对“拟保存内容”。详见 [M0 验证记录](docs/M0.md)。
 
 在本次会话中单独打开 Joplin 导出的 Markdown 时，请保留原有目录结构。三种模式可预览行内图片，路径形如 `../../_resources/0123456789abcdef0123456789abcdef.png`。文件名须为 32 位十六进制 ID，支持 PNG、JPEG、GIF 和 WebP。每次打开最多检查 512 处匹配，单图限 8 MiB，合计限 32 MiB。另存仅写 Markdown，不复制图片。将副本移到其他目录可能导致原有相对路径失效。
 
-[M1 安装验收工作流](../.github/workflows/m1-acceptance.yml)只在 M1 开发分支的相关推送上运行。测试附件里的 `previous.exe` 是升级基准包，`candidate.exe` 是候选安装包，`oh-my-vditor.exe` 是免安装程序。只有基准包内嵌 WebView2 离线依赖。如果仅修改验收脚本，工作流可复用同分支上源码一致、摘要通过校验的附件，下载时请查看[验收报告](M1.md)中的来源构建。所有产物仅供测试。
+[M1 安装验收工作流](.github/workflows/m1-acceptance.yml)只在 M1 开发分支的相关推送上运行。测试附件里的 `previous.exe` 是升级基准包，`candidate.exe` 是候选安装包，`oh-my-vditor.exe` 是免安装程序。只有基准包内嵌 WebView2 离线依赖。如果仅修改验收脚本，工作流可复用同分支上源码一致、摘要通过校验的附件，下载时请查看[验收报告](docs/M1.md)中的来源构建。所有产物仅供测试。
 
 ### 下载 Windows x64 测试构建（远端分支）
 
-M1 合并后的 Windows build 提供免安装程序和合并前的 M1 验收记录。此前 [Windows Build #7](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52709114511) 的附件内含合并前的本机验收结果，下载版复验见[完整验收报告](M0.5.md)。
+M1 合并后的 Windows build 提供免安装程序和合并前的 M1 验收记录。此前 [Windows Build #7](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52709114511) 的附件内含合并前的本机验收结果，下载版复验见[完整验收报告](docs/M0.5.md)。
 
 登录 GitHub，在 [Actions](https://github.com/moro-s/Oh-My-Vditor/actions) 中打开目标提交对应的 **Windows build** 成功记录，从 **Artifacts** 下载 `Oh-My-Vditor-windows-x64-<提交哈希>`。附件保留 14 天。
 
 解压后在目录中运行 `Get-FileHash ./oh-my-vditor.exe -Algorithm SHA256`，与构建摘要及 `SHA256SUMS.txt` 核对。`SOURCE.txt` 指向源代码提交。程序未签名，需要 WebView2 运行时，请用笔记副本试用。
 
-[工作流](../.github/workflows/windows.yml)随 `release/**`、`master` 和 `v*` 标签的推送运行，也检查目标为上述分支的拉取请求。默认分支包含该工作流后，还可在 Actions 页面手动触发。
+[工作流](.github/workflows/windows.yml)随 `release/**`、`master` 和 `v*` 标签的推送运行，也检查目标为上述分支的拉取请求。默认分支包含该工作流后，还可在 Actions 页面手动触发。
 
 ### 第一份验收样例
 
-将[样例文件](../samples/demo.md)复制到空目录并命名为 `before.md`，从应用中打开这份副本。也可以使用从 Joplin 导出的脱敏 Markdown 副本。样例内容如下。
+将[样例文件](samples/demo.md)复制到空目录并命名为 `before.md`，从应用中打开这份副本。也可以使用从 Joplin 导出的脱敏 Markdown 副本。样例内容如下。
 
 ````markdown
 # 会议记录
@@ -212,8 +210,8 @@ git diff --no-index -- before.md edited.md
 
 ## 交付顺序
 
-先验证编辑与保存，再补齐本地笔记库和附件。WebDAV 和 Git 将分别通过双端冲突测试后再开放。移动端客户端、实时协作和自建同步服务暂不列入桌面首版范围。各阶段的完成条件见[路线图](RoadMap.md)，可用版本和升级说明见[发布文档](Release.md)。
+先验证编辑与保存，再补齐本地笔记库和附件。WebDAV 和 Git 将分别通过双端冲突测试后再开放。移动端客户端、实时协作和自建同步服务暂不列入桌面首版范围。各阶段的完成条件见[路线图](docs/RoadMap.md)，可用版本和升级说明见[发布文档](docs/Release.md)。
 
 ## 许可证
 
-项目采用 [GNU Affero General Public License v3.0](../LICENSE)。Vditor 是独立的上游项目，采用 [MIT 许可证](https://cdn.jsdelivr.net/npm/vditor@4.0.1/LICENSE)。分发时还需核对随包字体、脚本和其他第三方资源的许可。
+项目采用 [GNU Affero General Public License v3.0](LICENSE)。Vditor 是独立的上游项目，采用 [MIT 许可证](https://cdn.jsdelivr.net/npm/vditor@4.0.1/LICENSE)。分发时还需核对随包字体、脚本和其他第三方资源的许可。

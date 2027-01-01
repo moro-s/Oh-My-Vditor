@@ -62,7 +62,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path artifact | Out-Null
           Copy-Item src-tauri/target/release/oh-my-vditor.exe artifact/
-          Copy-Item LICENSE artifact/
+          Copy-Item LICENSE, README.md artifact/
           Copy-Item -Recurse docs artifact/
           Copy-Item node_modules/vue/LICENSE artifact/LICENSE-Vue.txt
           Copy-Item node_modules/pinia/LICENSE artifact/LICENSE-Pinia.txt

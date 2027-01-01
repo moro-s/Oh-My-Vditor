@@ -84,7 +84,7 @@
 
 ## 可执行检查
 
-按 [README](README.md) 安装 Windows 开发环境。在仓库根目录、独立 PowerShell 会话运行。先关闭自行启动的调试程序。以下是已有命令，最后三行选用本地优化版。验收下载版时跳过 `npm run desktop:release`，将变量改为已核对来源的解压程序绝对路径。
+按 [README](../README.md) 安装 Windows 开发环境。在仓库根目录、独立 PowerShell 会话运行。先关闭自行启动的调试程序。以下是已有命令，最后三行选用本地优化版。验收下载版时跳过 `npm run desktop:release`，将变量改为已核对来源的解压程序绝对路径。
 
 ```powershell
 npm ci

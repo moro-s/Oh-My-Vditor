@@ -130,7 +130,7 @@
 
 ## 8. M2 交付
 
-Rust 临时目录测试、链接区间与前端状态测试接入现有 `npm test`，使用隔离配置的库回归接入 `npm run test:webview`，记录新增夹具和命令前提。同步维护 [README](README.md)、[协作指南](AGENTS.md)与[界面规范](UI-Design.md)。验收时新增 `M2.md`，逐项留下证据后再更新路线图。合入分支后将用户可见变化写入[未发布区](Release.md)。M2 通过后才评估 M3。
+Rust 临时目录测试、链接区间与前端状态测试接入现有 `npm test`，使用隔离配置的库回归接入 `npm run test:webview`，记录新增夹具和命令前提。同步维护 [README](../README.md)、[协作指南](AGENTS.md)与[界面规范](UI-Design.md)。验收时新增 `M2.md`，逐项留下证据后再更新路线图。合入分支后将用户可见变化写入[未发布区](Release.md)。M2 通过后才评估 M3。
 
 ## 文档互引
 
