@@ -126,7 +126,8 @@ jobs:
           if ($LASTEXITCODE) {exit 1}
           Copy-Item src-tauri/target/release/bundle/nsis/*_0.0.0_x64-setup.exe artifact/candidate.exe
           Copy-Item src-tauri/target/release/oh-my-vditor.exe artifact/oh-my-vditor.exe
-          Copy-Item LICENSE,README.md artifact/
+          Copy-Item LICENSE artifact/
+          Copy-Item -Recurse docs artifact/
           Get-ChildItem artifact/*.exe | ForEach-Object { "$( (Get-FileHash $_.FullName).Hash )  $($_.Name)" } | Set-Content artifact/SHA256SUMS.txt
           "previous $env:PREVIOUS","candidate $env:GITHUB_SHA" | Set-Content artifact/SOURCE.txt
       - name: Install, open offline, upgrade, uninstall and restore
