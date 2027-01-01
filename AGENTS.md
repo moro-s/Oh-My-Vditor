@@ -33,6 +33,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 
 - M4.1 按 [绑定验证](M4.1.md)准备隔离环境。运行 `npm run test:webdav:binding`，单独运行 `npm run test:webdav:manual` 人工输入虚构值。普通优化构建后用 `npm run test:webdav:settings` 检查设置与重启。交互测试串行运行。测试 CA 仅在隔离的 Rust 测试程序中使用，不能导入系统信任库。
 - M4.2 按 [远端读取验证](M4.2.md)使用同一套固定包。`npm run test:webdav:reading` 只运行 DAV03。先构建普通优化版，再单独运行 `npm run test:webdav:preview`。仅在测试进程和临时服务确认随机探测，禁止指定日常远端或导入测试 CA。
+- M4.3 按 [传输与竞争验证](M4.3.md)准备普通优化版和隔离环境后运行 `npm run test:webdav:transfer`。每个新服务实例先验证并发条件和中断行为，失败即停。`OMV_DAV04` 可按场景名前缀筛选，仅用于补测。禁止把单请求工作线程之外的配置视为已通过，不允许用真实端点替换测试目标。
 
 ## 实现边界
 

@@ -1,6 +1,6 @@
 # M4 验收标准 · WebDAV 手动同步
 
-**状态　[M4.0](M4.0.md)、[M4.1](M4.1.md) 和 [M4.2](M4.2.md) 通过 DAV01.1–DAV03.6，WebDAV 专项 18/42，M3 真实服务复验 0/42。** 本文与 [M4 计划](M4-Plan.md)配套。两张清单分别签核，交叉覆盖不累加为独立场景数。下载基准为 [Windows Build #14](M3.md#合并后-windows-复验)。M3 本机通过只证明模拟端行为。
+**状态　[M4.0](M4.0.md)、[M4.1](M4.1.md)、[M4.2](M4.2.md) 和 [M4.3](M4.3.md) 通过 DAV01.1–DAV04.6，WebDAV 专项 24/42，M3 真实服务复验 0/42。** 本文与 [M4 计划](M4-Plan.md)配套。两张清单分别签核，交叉覆盖不累加为独立场景数。下载基准为 [Windows Build #14](M3.md#合并后-windows-复验)。M3 本机通过只证明模拟端行为。
 
 ## 1. 试验前提
 
@@ -116,7 +116,7 @@
 
 ## 5. 证据与最终判定
 
-1. 每阶段先运行新增单元测试和对应专项。当前可用的检查为 `npm test`、`cargo fmt --manifest-path src-tauri/Cargo.toml --check`、`cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`。完整候选另运行 `npm run desktop:release` 和 [M3 既有检查](M3-Acceptance.md#3-性能测量与执行入口)。M4.0 的五个专项入口与前提见 [M4.0 复现步骤](M4.0.md#复现步骤)。绑定与凭据的三个入口见 [M4.1 复现步骤](M4.1.md#复现步骤)。远端读取与桌面比较见 [M4.2 复现步骤](M4.2.md#复现步骤)。后续按阶段登记。
+1. 每阶段先运行新增单元测试和对应专项。当前可用的检查为 `npm test`、`cargo fmt --manifest-path src-tauri/Cargo.toml --check`、`cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`。完整候选另运行 `npm run desktop:release` 和 [M3 既有检查](M3-Acceptance.md#3-性能测量与执行入口)。M4.0 的五个专项入口与前提见 [M4.0 复现步骤](M4.0.md#复现步骤)。绑定与凭据的三个入口见 [M4.1 复现步骤](M4.1.md#复现步骤)。远端读取与桌面比较见 [M4.2 复现步骤](M4.2.md#复现步骤)。传输专项见 [M4.3 复现步骤](M4.3.md#复现步骤)。多线程配置的并发双成功属于服务资格拒绝，不能以顺序条件探测替代并发验证。后续按阶段登记。
 2. #14 独立保留并核验 SHA-256。将 `M0_TEST_EXE` 指向目标程序，`BASELINE_EXE` 指向 #14，基准标签为 M3，候选标签为 M4。运行 `npm run test:webview`、`npm run test:performance`、`npm run test:m2:performance`、`npm run test:references:performance`。按 [#14 清单](M3.md#合并后-windows-复验)补齐原生对话框、主题、迁移、导出、双向兼容等。M3 固定路径、基准摘要和模拟端专用断言须先适配到 M4 对应入口并核验实际启动路径，保留旧版检查。
 3. 报告按“编号与变体、环境与版本、构建摘要、预期差异、实际差异、独立证据位置、恢复结果、结论”逐项填写。首次失败、阻塞与复跑分列。人工记录注明系统、缩放、输入法、操作与观察。保留一份可复查的版本能力表，明确哪些服务可写、只读或不可使用。
 4. 合并前检查 DAV01–DAV06、DAV07.1–DAV07.5 及全部 SY 变体。DAV07.6 先完成本机审计，下载版部分保留待验。SY07.6 此时以已冻结的本机候选和真实服务证据做缺证验证。经授权合并推送后，确认工作流提交、制品摘要与程序摘要，再用下载包复验实际连接、竞争、故障恢复、隔离、性能及桌面回归。两张清单均无缺证且下载复验通过才能签署 M4 最终结论。遇阻保留本地编辑及 #14 回退路径，不修改用户库、服务端原件或系统默认设置。
