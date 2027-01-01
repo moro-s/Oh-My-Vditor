@@ -17,7 +17,19 @@ const messages:Record<string,string>={
   stale:"工作区或测试结果已变化，请重新打开设置并测试。",busy:"正在处理其他请求，请稍后重试。",
   timeout:"连接超时，请稍后重试。",offline:"无法连接服务，请检查地址和网络。",
   cancelled:"已取消，原配置未变。",unsupported:"该地址不支持 WebDAV 目录检查。",
-  response:"无法确认目录，请核对 WebDAV 服务地址和权限。"
+  response:"无法确认目录，请核对 WebDAV 服务地址和权限。",
+  origin:"成员地址不属于当前服务。",outside:"成员超出当前目录。",path:"成员路径不符合 Windows 命名规则。",
+  encoding:"路径编码无效或存在多种解释。",collision:"文件名、大小写或目录层级冲突。",duplicate:"清单包含重复项。",
+  xml:"目录响应损坏或包含不支持的 XML。",namespace:"无法识别目录响应的命名空间。",
+  property:"服务器未能读取成员属性。","missing-property":"目录缺少必要的文件属性。",
+  limit:"超过远端比较的安全上限，请缩小目录范围。",depth:"目录层级过深。",size:"文件长度无效。",
+  incomplete:"清单不完整或服务要求分页。",omitted:"列举与单项复查结果不一致。",loss:"文件大量减少，请先核实远端目录。",
+  changed:"读取时文件版本或内容发生变化，请重新比较。",weak:"服务没有提供可靠的强版本标识。",
+  mismatch:"测试文件回读不一致。",unsafe:"服务未正确执行条件请求。",occupied:"测试目录已被占用。",
+  version:"无法确认文件版本。",oversize:"附件超过 128 MiB。",image:"图片格式与扩展名不符。",
+  attachment:"附件校验失败。",utf8:"笔记含无效 UTF-8 或空字符。",parent:"请核实父目录。",
+  locked:"文件被占用。",later:"服务暂不可用，请稍后再试。",space:"远端空间不足。",
+  reparse:"本地目录存在链接或联接。",unreadable:"无法读取本地文件。",directory:"本地目录发生变化或不可访问。"
 };
 const {epoch}=defineProps<{epoch:string}>();
 const sync=useSyncPanel();
@@ -26,7 +38,50 @@ const draft=reactive<Draft>(empty()),state=ref<State>();
 const busy=ref(false),message=ref(""),failed=ref(false),edit=ref(false);
 const remove=ref(true),confirming=ref(false),ticket=ref("");
 const feedback=ref<HTMLElement>();
+type Row={path:string;action:string};
+type Preview={local:number;remote:number;weak:string[];plan:{steps:Row[]};skipped:Record<string,string>;local_skipped:Record<string,string>};
+type Inspection={preview:Preview}|{probe:{failure:string|null;directory:string|null;possible_file:string|null}}|{blocked:{code:string;path:string}};
+const labels:Record<string,string>={upload:"仅本地",download:"仅远端",align:"内容相同",conflict:"内容不同",delete_local:"本地待确认",delete_remote:"远端待确认",
+  confirmation:"附件待确认",excluded:"已排除",unlinked:"未引用",type:"不支持的类型"};
+const preview=ref<Preview>(),shown=ref(50),residue=ref("");
 let request="",alive=true;
+function clearResult(){
+  preview.value=undefined;
+  residue.value="";
+  shown.value=50;
+}
+async function inspect(probe:boolean){
+  if(busy.value||!state.value?.revision)return;
+  clearResult();
+  busy.value=true;
+  failed.value=false;
+  message.value=probe?"正在检查写入能力…":"正在比较已保存的文件…";
+  try{
+    const result=await invoke<Inspection>("webdav_inspect",{epoch,revision:state.value.revision,probe});
+    if(!alive)return;
+    if("preview" in result){
+      const data=preview.value=result.preview;
+      message.value="只读比较 · 本地 "+data.local+" 项，远端 "+data.remote+" 项。未应用变更。";
+    }else if("blocked" in result){
+      const {code,path}=result.blocked;
+      failed.value=true;
+      message.value="比较已停止。"+(messages[code]??"无法安全读取文件。")+(path?" · "+path:"");
+    }else{
+      const {failure,directory,possible_file}=result.probe;
+      failed.value=!!failure&&failure!=="cancelled";
+      message.value=failure==="cancelled"?"已取消，未发送探测请求。":failure?
+        (messages[failure]??"未完成写入检查。")+"仍只允许比较。":"本次条件读写检查通过。笔记仍只允许比较。";
+      if(directory)residue.value=possible_file?"请核对可能残留的测试文件及目录 · "+possible_file:
+        (failure?"请核对测试目录 · ":"已保留空测试目录 · ")+directory;
+    }
+  }catch(error){
+    failed.value=true;
+    message.value=messages[String(error)]??"检查未完成，请核实目录后再试。";
+  }finally{
+    busy.value=false;
+    if(alive)void nextTick(()=>feedback.value?.scrollIntoView({block:"start"}));
+  }
+}
 const call=(action:string,args:object={})=>invoke<State>("webdav_settings",{epoch,command:{action,...args}});
 function apply(data:State){
   state.value=data;
@@ -38,6 +93,7 @@ function discard(){
   request=ticket.value="";
 }
 function reset(){
+  clearResult();
   discard();
   Object.assign(draft,state.value?.draft??empty());
   confirming.value=edit.value=failed.value=false;
@@ -45,6 +101,7 @@ function reset(){
 }
 async function run(action:string){
   if(busy.value)return;
+  clearResult();
   busy.value=true;
   failed.value=false;
   message.value="";
@@ -88,7 +145,8 @@ onBeforeUnmount(()=>{alive=false;discard();});
   <section id="dav" :aria-busy="busy">
     <div class="line">同步方式<strong>{{edit?"WebDAV":state ? state.draft ? "WebDAV · 已绑定" : "仅本地" : "未读取"}}</strong></div>
     <template v-if="state">
-      <p>请指定已有的独立目录。目前只检查连接，不上传笔记。</p>
+      <p v-if="!state.draft||edit">请指定已有的独立目录。绑定后可只读比较，不上传笔记。</p>
+      <p v-else-if="!confirming">仅比较已保存的文件。检查写入能力需单独确认，会在远端留下空测试目录。</p>
       <fieldset :disabled="busy">
         <template v-if="edit">
           <label>服务地址<input v-model="draft.service" :disabled="!!ticket" placeholder="https://dav.example.com" autocomplete="off" spellcheck="false"/></label>
@@ -114,8 +172,12 @@ onBeforeUnmount(()=>{alive=false;discard();});
             <div class="line">专用目录<span>{{state.draft.directory}}</span></div>
             <div class="line">账号<span>{{state.draft.account}}</span></div>
           </template>
+          <div v-if="state.draft" class="buttons">
+              <button class="primary" @click="inspect(false)">只读比较</button>
+              <button @click="inspect(true)">检查写入能力</button>
+              <button @click="run('recheck')">检查已存连接</button>
+          </div>
           <div class="buttons">
-            <button v-if="state.draft" @click="run('recheck')">检查已存连接</button>
             <button @click="reset();edit=true">{{state.draft?"修改配置或密码":"配置 WebDAV"}}</button>
             <button v-if="state.draft" @click="reset();remove=true;confirming=true">断开绑定</button>
           </div>
@@ -123,7 +185,24 @@ onBeforeUnmount(()=>{alive=false;discard();});
         </template>
       </fieldset>
     </template>
-    <p v-if="busy||message" ref="feedback" role="status" :class="{warning:failed}">{{busy?"正在检查…":message}}</p>
+    <p v-if="busy||message" ref="feedback" role="status" :class="{warning:failed}">{{message||"正在检查…"}}</p>
+    <p v-if="residue">{{residue}}</p>
+    <section v-if="preview" class="comparison" aria-label="只读比较结果">
+      <details v-if="preview.weak.length">
+        <summary>{{preview.weak.length}} 项无强版本标识，已复读核对</summary>
+        <div v-for="path in preview.weak" :key="path">{{path}}</div>
+      </details>
+      <template v-for="(set,i) in [preview.local_skipped,preview.skipped]" :key="i">
+        <details v-if="Object.keys(set).length">
+          <summary>{{i?'远端':'本地'}}跳过 {{Object.keys(set).length}} 项</summary>
+          <div v-for="(reason,path) in set" :key="path">{{labels[reason]}} · {{path}}</div>
+        </details>
+      </template>
+      <div class="line" :class="{different:row.action==='conflict'}" v-for="row in preview.plan.steps.slice(0,shown)" :key="row.path">
+        <bdi>{{row.path}}</bdi><small>{{labels[row.action]}}</small>
+      </div>
+      <button v-if="shown<preview.plan.steps.length" @click="shown+=50">显示更多</button>
+    </section>
     <button v-if="!busy&&!state" @click="run('status')">重新读取</button>
   </section>
 </template>
@@ -141,5 +220,10 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 .denseUI #dav label{min-height:33px}
 .denseUI #dav label input:not([type=checkbox]){padding:3px 8px}
 .denseUI #dav .buttons{margin-top:7px}
+#dav p,.comparison{overflow-wrap:anywhere}
+.comparison{font-size:13px}
+.comparison summary{cursor:pointer;color:var(--accent);padding:4px 0}
+.comparison .line small{white-space:nowrap}
+.comparison .different small{color:var(--accent);font-weight:600}
 #dav p.warning{color:var(--warn,var(--fg))}
 </style>

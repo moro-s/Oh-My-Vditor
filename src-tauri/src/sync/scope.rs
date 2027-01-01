@@ -5,13 +5,13 @@ use crate::{names, storage};
 use std::{collections::BTreeMap, path::PathBuf};
 use windows_sys::Win32::Globalization::{NormalizationC, NormalizeString};
 
-pub(super) fn validate(path: &str) -> Result<()> {
+pub(in crate::library) fn validate(path: &str) -> Result<()> {
     if path.split('/').count() > 65 {
         return Err("depth");
     }
     for part in path.split('/') {
         names::segment(part).map_err(|_| "path")?;
-        if part.len() > 1020
+        if part.encode_utf16().count() > 255
             || part
                 .as_bytes()
                 .windows(3)
@@ -45,8 +45,9 @@ fn key(part: &str) -> Result<String> {
 
 // Compare every prefix, including empty directories and parents of remote entries.
 #[derive(Default, Clone)]
-pub(super) struct Names(BTreeMap<String, (String, bool)>);
+pub(in crate::library) struct Names(BTreeMap<String, (String, bool)>);
 impl Names {
+    #[cfg(test)]
     pub fn occupied(&self, path: &str) -> Result<bool> {
         let mut prefix = String::new();
         for seg in path.split('/') {
@@ -74,7 +75,7 @@ impl Names {
         Ok(())
     }
 }
-pub(super) fn excluded(name: &str) -> bool {
+pub(in crate::library) fn excluded(name: &str) -> bool {
     let lower = name.to_lowercase();
     lower.starts_with('.')
         || lower.starts_with('~')
@@ -119,7 +120,7 @@ pub(super) fn excluded(name: &str) -> bool {
 }
 
 #[derive(Clone)]
-pub(super) struct Root {
+pub(in crate::library) struct Root {
     pub path: PathBuf,
     pub id: storage::Id,
 }

@@ -13,6 +13,8 @@
     "test": "npm run typecheck && node --test tests/markdown.test.mjs tests/saving.test.mjs tests/m2/library.test.mjs tests/references/search.test.mjs && npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "test:desktop": "npm run desktop && npm run test:webview",
     "test:webdav:desktop": "node tests/webdav/desktop.mjs",
+    "test:webdav:reading": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --bin oh-my-vditor dav03_ -- --include-ignored --test-threads=1 --nocapture",
+    "test:webdav:preview": "node tests/webdav/preview.mjs",
     "test:webdav:binding": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --bin oh-my-vditor dav02_ -- --include-ignored --skip dav02_manual --skip dav02_desktop_worker --test-threads=1 --nocapture",
     "test:webdav:manual": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --bin oh-my-vditor dav02_manual -- --ignored --nocapture",
     "test:webdav:settings": "node tests/webdav/settings.mjs",

@@ -1,0 +1,356 @@
+//! Remote data stays in memory. No write handle, execution token or mutable checkpoint.
+use super::{
+    http,
+    listing::{self, strong, Item},
+    Result, Secret,
+};
+use crate::library::sync::{
+    manifest::{self, Content, Kind, Manifest, Paths},
+    scope::{self, Names},
+};
+use oh_my_vditor::compare::{self, Baseline, Inventory, Plan};
+use reqwest::{Client, Method, RequestBuilder, Response, Url};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+};
+
+const PROPS: &str = r#"<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getcontentlength/><D:getetag/></D:prop></D:propfind>"#;
+const MAX_ENTRIES: usize = 50_000;
+const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
+
+pub(super) struct Remote {
+    pub client: Client,
+    pub root: Url,
+    pub account: String,
+    pub password: Secret,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Preview {
+    pub plan: Plan,
+    pub local: usize,
+    pub remote: usize,
+    pub weak: Paths,
+    pub skipped: BTreeMap<String, &'static str>,
+    pub local_skipped: BTreeMap<String, &'static str>,
+}
+
+pub(super) fn status(response: &Response, allowed: &[u16]) -> Result<u16> {
+    let code = response.status().as_u16();
+    if allowed.contains(&code) {
+        return Ok(code);
+    }
+    Err(match code {
+        300..=399 => "redirect",
+        401 => "auth",
+        403 => "denied",
+        404 => "missing",
+        405 | 501 => "unsupported",
+        409 => "parent",
+        412 => "changed",
+        423 => "locked",
+        429 | 503 => "later",
+        507 => "space",
+        _ => "response",
+    })
+}
+
+pub(super) fn tag(response: &Response) -> Result<Option<&str>> {
+    let mut values = response.headers().get_all("etag").iter();
+    let tag = values
+        .next()
+        .map(|v| v.to_str().map_err(|_| "version"))
+        .transpose()?;
+    if values.next().is_some() {
+        return Err("version");
+    }
+    Ok(tag)
+}
+pub(super) fn original(response: &Response) -> Result<()> {
+    if response
+        .headers()
+        .get_all("content-encoding")
+        .iter()
+        .any(|v| v != "identity")
+        || response.headers().contains_key("content-range")
+    {
+        return Err("incomplete");
+    }
+    Ok(())
+}
+impl Remote {
+    pub(super) fn request(&self, method: &str, path: &str, dir: bool) -> Result<RequestBuilder> {
+        let mut url = self.root.clone();
+        if !path.is_empty() {
+            scope::validate(path)?;
+            url.path_segments_mut()
+                .map_err(|_| "invalid")?
+                .extend(path.split('/'));
+        }
+        if dir {
+            url.path_segments_mut().map_err(|_| "invalid")?.push("");
+        }
+        Ok(self
+            .client
+            .request(
+                Method::from_bytes(method.as_bytes()).map_err(|_| "unsupported")?,
+                url,
+            )
+            .basic_auth(&self.account, Some(self.password.as_str()))
+            .header("Accept-Encoding", "identity")
+            .header("Cache-Control", "no-cache"))
+    }
+    pub(super) async fn props(
+        &self,
+        path: &str,
+        dir: bool,
+        children: bool,
+    ) -> Result<BTreeMap<String, Item>> {
+        let mut response = self
+            .request("PROPFIND", path, dir)?
+            .header("Depth", if children { "1" } else { "0" })
+            .header("Content-Type", "application/xml; charset=utf-8")
+            .body(PROPS)
+            .send()
+            .await
+            .map_err(http::transport)?;
+        status(&response, &[207])?;
+        original(&response)?;
+        if response.headers().keys().any(|k| {
+            matches!(
+                k.as_str(),
+                "link"
+                    | "x-next-page"
+                    | "next-page"
+                    | "x-next-marker"
+                    | "x-continuation-token"
+                    | "content-location"
+            )
+        }) {
+            return Err("incomplete");
+        }
+        let mut xml = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(http::transport)? {
+            if xml.len() + chunk.len() > listing::MAX_XML {
+                return Err("limit");
+            }
+            xml.extend_from_slice(&chunk);
+        }
+        let rows = listing::list(&xml, &self.root, path, children)?;
+        if rows[path].dir != dir {
+            return Err("file");
+        }
+        Ok(rows)
+    }
+
+    pub(super) async fn check_root(&self) -> Result<()> {
+        let r = self
+            .request("OPTIONS", "", true)?
+            .send()
+            .await
+            .map_err(http::transport)?;
+        status(&r, &[200, 204])?;
+        self.props("", true, false).await?;
+        Ok(())
+    }
+    async fn fetch(&self, path: &str, item: &Item) -> Result<Content> {
+        let size = item.bytes.ok_or("size")?;
+        let version = item.tag.as_deref().filter(|v| strong(v));
+        let mut req = self.request("GET", path, false)?;
+        if let Some(v) = version {
+            req = req.header("If-Match", v)
+        }
+        let mut r = req.send().await.map_err(http::transport)?;
+        status(&r, &[200])?;
+        original(&r)?;
+        if version.is_some() && tag(&r)? != version || r.content_length().is_some_and(|n| n != size)
+        {
+            return Err("changed");
+        }
+        let kind = if manifest::attachment(path) {
+            Kind::Attachment
+        } else {
+            Kind::Note
+        };
+        let text = path.to_ascii_lowercase().ends_with(".txt");
+        let mut hash = Sha256::new();
+        let mut n = 0;
+        let mut header = Vec::new();
+        let mut utf8 = Vec::new();
+        while let Some(chunk) = r.chunk().await.map_err(http::transport)? {
+            n += chunk.len() as u64;
+            if n > size {
+                return Err("changed");
+            }
+            if kind == Kind::Attachment {
+                header.extend_from_slice(&chunk[..chunk.len().min(512 - header.len())]);
+                if text && chunk.contains(&0) {
+                    return Err("attachment");
+                }
+            } else {
+                if chunk.contains(&0) {
+                    return Err("utf8");
+                }
+                utf8.extend_from_slice(&chunk);
+                match std::str::from_utf8(&utf8) {
+                    Ok(_) => utf8.clear(),
+                    Err(e) if e.error_len().is_none() => {
+                        utf8.drain(..e.valid_up_to());
+                    }
+                    _ => return Err("utf8"),
+                }
+            }
+            hash.update(&chunk);
+        }
+        if n != size {
+            return Err("changed");
+        }
+        if !utf8.is_empty() {
+            return Err("utf8");
+        }
+        if kind == Kind::Attachment {
+            manifest::validate_header(path, size, &header)?;
+        }
+        Ok(Content {
+            kind,
+            bytes: n,
+            sha256: manifest::digest(hash),
+        })
+    }
+
+    // A reported absence alone is insufficient, even for a known path.
+    async fn missing(&self, path: &str) -> Result<()> {
+        match self.props(path, false, false).await {
+            Err("missing") => (),
+            Err(e) => return Err(e),
+            Ok(_) => return Err("omitted"),
+        }
+        let parent = path.rsplit_once('/').map_or("", |p| p.0);
+        if self.props(parent, true, true).await?.contains_key(path) {
+            return Err("omitted");
+        }
+        Ok(())
+    }
+
+    pub(super) async fn preview(
+        &self,
+        local: &Manifest,
+        base: &Baseline,
+        at: &mut String,
+    ) -> Result<Preview> {
+        self.check_root().await?;
+        let mut names = Names::default();
+        for p in local.dirs.keys().filter(|p| !p.is_empty()) {
+            names.register(p, true)?;
+        }
+        for p in local.files.keys().chain(base.keys()) {
+            names.register(p, false)?;
+        }
+        for (p, why) in &local.skipped {
+            if *why != "excluded" {
+                names.register(p, false)?;
+            }
+        }
+        let mut queue = VecDeque::from([String::new()]);
+        let mut skipped = BTreeMap::new();
+        let mut files = BTreeMap::new();
+        let mut count = 0;
+        let mut total = 0;
+        while let Some(parent) = queue.pop_front() {
+            at.clone_from(&parent);
+            let mut rows = self.props(&parent, true, true).await?;
+            rows.remove(&parent);
+            count += rows.len();
+            if count > MAX_ENTRIES {
+                return Err("limit");
+            }
+            for (path, item) in rows {
+                at.clone_from(&path);
+                if scope::excluded(path.rsplit('/').next().unwrap()) {
+                    skipped.insert(path, "excluded");
+                    continue;
+                }
+                names.register(&path, item.dir)?;
+                if item.dir {
+                    if path.split('/').count() > 32 {
+                        return Err("depth");
+                    }
+                    queue.push_back(path);
+                    continue;
+                }
+                let bytes = item.bytes.ok_or("size")?;
+                if manifest::attachment(&path) {
+                    if !manifest::managed(&path) && !base.contains_key(&path) {
+                        skipped.insert(path, "confirmation");
+                        continue;
+                    }
+                    if bytes > manifest::LIMIT {
+                        return Err("oversize");
+                    }
+                } else if manifest::managed(&path) || crate::check_path(Path::new(&path)).is_err() {
+                    skipped.insert(path, "type");
+                    continue;
+                }
+                let cost = if item.tag.as_deref().is_some_and(strong) {
+                    1
+                } else {
+                    2
+                };
+                total = bytes
+                    .checked_mul(cost)
+                    .and_then(|n| n.checked_add(total))
+                    .filter(|n| *n <= MAX_TOTAL)
+                    .ok_or("limit")?;
+                if files.insert(path, item).is_some() {
+                    return Err("duplicate");
+                }
+            }
+        }
+        let mut absent = 0;
+        let mut known = 0;
+        for (path, checkpoint) in base {
+            if checkpoint.content().is_none() {
+                continue;
+            }
+            known += 1;
+            if files.contains_key(path) {
+                continue;
+            }
+            at.clone_from(path);
+            if path.split('/').any(scope::excluded) || skipped.contains_key(path) {
+                return Err("excluded-tracked");
+            }
+            self.missing(path).await?;
+            absent += 1;
+        }
+        if absent > 0 && (files.is_empty() || absent * 2 >= known) {
+            return Err("loss");
+        }
+        let mut remote = BTreeMap::new();
+        let mut weak = Paths::new();
+        for (path, item) in files {
+            at.clone_from(&path);
+            let content = self.fetch(&path, &item).await?;
+            if !item.tag.as_deref().is_some_and(strong) {
+                if content != self.fetch(&path, &item).await? {
+                    return Err("changed");
+                }
+                weak.insert(path.clone());
+            }
+            remote.insert(path, content);
+        }
+        let inventory = Inventory::complete(remote.iter().map(|(p, c)| Ok((p.as_str(), c))));
+        let plan = compare::plan(base, local.inventory(), inventory)?;
+        Ok(Preview {
+            plan,
+            local: local.files.len(),
+            remote: remote.len(),
+            weak,
+            skipped,
+            local_skipped: local.skipped.clone(),
+        })
+    }
+}

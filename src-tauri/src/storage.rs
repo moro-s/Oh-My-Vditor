@@ -464,3 +464,20 @@ pub(crate) fn writable(path: &Path, id: &Id) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(crate) fn revision(file: &File) -> Result<i64, &'static str> {
+    let mut info = FILE_BASIC_INFO::default();
+    // SAFETY: the buffer is a writable FILE_BASIC_INFO and file is live.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&mut info as *mut FILE_BASIC_INFO).cast(),
+            size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err("version");
+    }
+    Ok(info.ChangeTime)
+}

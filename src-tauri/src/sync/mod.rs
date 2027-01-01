@@ -1,12 +1,17 @@
-//! Compiled only by the Rust test harness. No Tauri command, CLI directory
-//! argument or application profile can be used as an endpoint.
+//! Only scope and inventory are shared with the read-only WebDAV preview.
 use oh_my_vditor::compare;
+#[cfg(test)]
 mod dav_boundary;
+#[cfg(test)]
 mod execute;
+#[cfg(test)]
 mod lab;
-mod manifest;
+pub(super) mod manifest;
+#[cfg(test)]
 mod mock;
+#[cfg(test)]
 mod receipt;
+#[cfg(test)]
 mod recovery;
-mod scope;
+pub(super) mod scope;
 type Result<T> = std::result::Result<T, &'static str>;

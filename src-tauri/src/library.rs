@@ -33,7 +33,6 @@ pub mod members;
 pub mod operations;
 #[path = "organize.rs"]
 pub mod organize;
-#[cfg(test)]
 #[path = "sync/mod.rs"]
 mod sync;
 

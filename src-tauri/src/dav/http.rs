@@ -100,7 +100,7 @@ pub(super) fn client(tls: rustls::ClientConfig) -> Result<Client> {
         .build()
         .map_err(|_| "tls")
 }
-fn transport(error: reqwest::Error) -> &'static str {
+pub(super) fn transport(error: reqwest::Error) -> &'static str {
     if error.is_timeout() {
         return "timeout";
     }

@@ -189,6 +189,7 @@ fn main() {
             library::begin_workspace_session,
             library::workspaces,
             library::dav::webdav_settings,
+            library::dav::webdav_inspect,
             library::choose_library,
             library::manage_library,
             library::scan_library,

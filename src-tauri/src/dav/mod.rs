@@ -1,7 +1,12 @@
-//! Explicit, read-only account checks. Configuration is local to the pinned root.
+//! Explicit account checks and previews. Only a confirmed probe writes disposable data. Configuration is local to the pinned root.
 //! No command accepts a password, credential key, request headers or file path.
 mod credentials;
 mod http;
+mod listing;
+mod probe;
+#[cfg(test)]
+mod reading_tests;
+mod remote;
 #[cfg(test)]
 mod tests;
 use super::{vault, Books, Id};
@@ -221,6 +226,11 @@ fn with_profile<T>(
     epoch: &str,
     f: impl FnOnce(&Profile, Config) -> Result<T>,
 ) -> Result<T> {
+    let (profile, _root, _lock) = locked_profile(books, epoch)?;
+    f(&profile, profile.load()?)
+}
+
+fn locked_profile(books: &Books, epoch: &str) -> Result<(Profile, super::sync::scope::Root, File)> {
     let data = books.lock().map_err(|_| "local")?;
     let entry = &data.current(epoch).map_err(|_| "stale")?.entry;
     if data.scanning.is_some() {
@@ -234,7 +244,14 @@ fn with_profile<T>(
         &entry.path,
     )?;
     let _lock = profile.lock()?;
-    f(&profile, profile.load()?)
+    Ok((
+        profile,
+        super::sync::scope::Root {
+            path: entry.path.clone(),
+            id: entry.identity.clone(),
+        },
+        _lock,
+    ))
 }
 impl Gate {
     pub(super) fn workspace_change(
@@ -382,4 +399,62 @@ pub async fn webdav_settings(
     )?;
     status.read_only = access == http::Access::ReadOnly;
     Ok(status)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Inspection {
+    Preview(remote::Preview),
+    Probe(probe::Report),
+    Blocked { code: &'static str, path: String },
+}
+
+#[tauri::command]
+pub async fn webdav_inspect(
+    window: tauri::WebviewWindow,
+    books: tauri::State<'_, Books>,
+    epoch: String,
+    revision: String,
+    probe: bool,
+) -> Result<Inspection> {
+    use super::sync::manifest::{Manifest, Paths};
+    let _run = books.1.running.try_lock().map_err(|_| "busy")?;
+    let (profile, root, _lock) = locked_profile(&books, &epoch)?;
+    let binding = profile
+        .load()?
+        .binding
+        .filter(|b| b.credential == revision)
+        .ok_or("stale")?;
+    let (_, url) = binding.draft.normalize()?;
+    let password = Windows.read(&profile.key(&slot(&binding.draft, &revision)))?;
+    let peer = remote::Remote {
+        client: http::system()?,
+        root: url,
+        account: binding.draft.account,
+        password,
+    };
+    let _pin = root.pin()?;
+    if probe {
+        use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
+        let choice=AsyncMessageDialog::new().set_parent(&window)
+            .set_title("WebDAV · 检查写入能力")
+            .set_description(format!("将在 {} 下新建随机测试目录，创建、替换并删除一个虚构文件。保留空目录，异常时可能留下测试文件。不会上传笔记。继续吗？",peer.root))
+            .set_buttons(MessageButtons::YesNo).show().await;
+        return Ok(Inspection::Probe(
+            peer.probe(choice == MessageDialogResult::Yes).await,
+        ));
+    }
+    // A binding has no business checkpoint before the first verified sync.
+    let local = tauri::async_runtime::spawn_blocking(move || {
+        Manifest::scan(&root, &Paths::new(), &Paths::new())
+    })
+    .await
+    .map_err(|_| "local")??;
+    let mut path = String::new();
+    Ok(
+        match peer.preview(&local, &Default::default(), &mut path).await {
+            Ok(data) => Inspection::Preview(data),
+            Err(code) => Inspection::Blocked { code, path },
+        },
+    )
 }

@@ -14,7 +14,11 @@ use std::{
     path::Path,
 };
 
-pub(super) fn stream(file: &mut fs::File, hash: &mut Sha256, text: bool) -> Result<u64> {
+pub(in crate::library) fn stream(
+    file: &mut fs::File,
+    hash: &mut Sha256,
+    text: bool,
+) -> Result<u64> {
     let mut buf = [0; 65536];
     let mut total = 0;
     loop {
@@ -29,7 +33,7 @@ pub(super) fn stream(file: &mut fs::File, hash: &mut Sha256, text: bool) -> Resu
         total += n as u64;
     }
 }
-pub(super) fn digest(hash: Sha256) -> String {
+pub(in crate::library) fn digest(hash: Sha256) -> String {
     use std::fmt::Write;
     hash.finalize()
         .iter()
@@ -38,19 +42,19 @@ pub(super) fn digest(hash: Sha256) -> String {
             s
         })
 }
-pub(super) const LIMIT: u64 = 128 * 1024 * 1024;
-pub(super) use super::compare::{Content, Kind};
+pub(in crate::library) const LIMIT: u64 = 128 * 1024 * 1024;
+pub(in crate::library) use super::compare::{Content, Kind};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(super) struct Entry {
+pub(in crate::library) struct Entry {
     #[serde(flatten)]
     pub content: Content,
     pub id: storage::Id,
     pub revision: i64,
     pub parent: storage::Id,
 }
-pub(super) type Paths = BTreeSet<String>;
+pub(in crate::library) type Paths = BTreeSet<String>;
 #[derive(Default, Clone, Debug, PartialEq, Serialize)]
-pub(super) struct Manifest {
+pub(in crate::library) struct Manifest {
     pub files: BTreeMap<String, Entry>,
     pub skipped: BTreeMap<String, &'static str>,
     pub dirs: BTreeMap<String, storage::Id>,
@@ -58,13 +62,13 @@ pub(super) struct Manifest {
     pub unreferenced: Paths,
 }
 
-fn attachment(path: &str) -> bool {
+pub(in crate::library) fn attachment(path: &str) -> bool {
     attachments::raster(path).is_some()
         || path
             .rsplit_once('.')
             .is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "pdf" | "txt"))
 }
-fn managed(path: &str) -> bool {
+pub(in crate::library) fn managed(path: &str) -> bool {
     matches!(
         path.split('/')
             .next()
@@ -85,15 +89,7 @@ fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths)
         }
         let mut header = vec![0; bytes.min(512) as usize];
         file.read_exact(&mut header).map_err(|_| "read")?;
-        if let Some(mime) = attachments::raster(path) {
-            if images::mime(&header) != Some(mime)
-                || (mime == "image/png" && (bytes < 45 || header.get(12..16) != Some(b"IHDR")))
-            {
-                return Err("image");
-            }
-        } else {
-            attachments::validate(path, &header).map_err(|_| "attachment")?;
-        }
+        validate_header(path, bytes, &header)?;
         file.rewind().map_err(|_| "read")?;
         if stream(
             &mut file,
@@ -121,7 +117,7 @@ fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths)
         Kind::Note
     };
     Ok(Entry {
-        revision: storage::transaction::revision(&file)?,
+        revision: storage::revision(&file)?,
         content: Content {
             kind,
             bytes,
@@ -226,4 +222,17 @@ impl Manifest {
         }
         Ok(data)
     }
+}
+
+pub(in crate::library) fn validate_header(path: &str, bytes: u64, header: &[u8]) -> Result<()> {
+    if let Some(mime) = attachments::raster(path) {
+        if images::mime(header) != Some(mime)
+            || (mime == "image/png" && (bytes < 45 || header.get(12..16) != Some(b"IHDR")))
+        {
+            return Err("image");
+        }
+    } else {
+        attachments::validate(path, header).map_err(|_| "attachment")?;
+    }
+    Ok(())
 }
