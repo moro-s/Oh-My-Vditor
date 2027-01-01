@@ -142,7 +142,7 @@ async function check(page){
   await ui(".bookHit").waitFor();
   await ui("#space").click();
   await ui("#popup").getByText("最近工作区",{exact:true}).click();
-  await ui("#formats button").filter({hasText:"库b ·"}).click();
+  await ui("#formats").getByText("库b",{exact:true}).click();
   await ui("#space").getByText("库b").waitFor();
   console.log("B05/B07 switched using the recent workspace submenu");
   assert.equal(await ui("#search").inputValue(),"");

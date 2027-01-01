@@ -30,9 +30,17 @@ pub(crate) fn digest(text: &str) -> String {
     BASE64_STANDARD.encode(Sha256::digest(text.as_bytes()))
 }
 pub(crate) fn store(path: &Path, data: &impl Serialize) -> Result<()> {
+    write_atomic(path, |out| {
+        serde_json::to_writer(out, data).map_err(|e| e.to_string())
+    })
+}
+pub(crate) fn write_atomic(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> Result<()>,
+) -> Result<()> {
     let mut tmp =
         tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut tmp, data).map_err(|e| e.to_string())?;
+    write(tmp.as_file_mut())?;
     tmp.flush()
         .and_then(|_| tmp.as_file().sync_all())
         .map_err(|e| e.to_string())?;

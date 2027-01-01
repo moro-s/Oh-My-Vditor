@@ -3,27 +3,33 @@ import { defineStore } from "pinia";
 import { useBooks } from "./books";
 import { useWorkspace } from "./workspace";
 import { invoke } from "./persistence";
+import {davPort} from "./davPort";
 import { syncSession } from "./sync";
 
 type Content = {bytes:number;sha256:string;kind:string};
-export type Step = {path:string;action:"upload"|"download"|"delete_local"|"delete_remote"|"conflict"|"align";
+export type Step = {reason?:string;path:string;action:"upload"|"download"|"delete_local"|"delete_remote"|"conflict"|"align";
   expected:{local?:Content;remote?:Content}};
 type Side = {skipped:Record<string,string>};
-type View = {token:string;writable:boolean;items:Record<string,string>;local:Side;remote:Side;
+export type View = {resume?:{targets:{path:string}[]}|null;token:string;writable:boolean;items:Record<string,string>;local:Side;remote:Side;
   plan:{steps:Step[];transfer_bytes:number};progress:{last_success:number|null;error:string|null;quarantine:string|null;done:string[]}};
 export type Decision = "keep_local"|"keep_remote"|"preserve"|{merge:string};
 type Choices = {decisions:Record<string,Decision>;picks:Record<string,string>};
-type Review = {pending:string[];conflicts:Record<string,{local?:string;remote?:string}>;
+export type Review = {pending:string[];conflicts:Record<string,{local?:string;remote?:string}>;
   copies:Record<string,{path:string}>;edits:Record<string,{note:string;old:string;new:string}>;broken:string[];order:string[]};
 type Selection = {updates?:boolean;selected?:number[];edits?:string[];confirm_deletes?:string[]};
 type Progress = (count:number)=>boolean;
-type Port = {
+export type Port = {
+  revision?:string;
+  stop?:()=>Promise<unknown>;
+  status?:()=>Promise<{last:number|null;pending:boolean;writable:boolean}>;
+  repair?:(action:"recover"|"rebuild")=>Promise<{refresh?:boolean}>;
+  exportNote?:(note:string)=>Promise<{text:string}>;
   endpoints:string[];
   bind(endpoint:string):Promise<void>;
-  preview(progress:Progress):Promise<View>;
+  preview(progress:Progress,images?:boolean):Promise<View>;
   cancel():Promise<void>;
   review(choices:Choices):Promise<Review>;
-  confirm(token:string,selection:Selection,progress:Progress):Promise<{
+  confirm(token:string,selection:Selection,progress:Progress,guard:()=>Promise<boolean>):Promise<{
     error?:string;verified:number;refresh:boolean;downloads:Record<string,string>;remaining?:number;last_success?:number}>;
 };
 const messages = {
@@ -36,6 +42,12 @@ const messages = {
   "private-write":"无法保存恢复记录，请检查本机权限", "read-only":"目标只读，请检查权限",
   referenced:"仍有引用，请检查关联笔记",locked:"文件被占用或只读，请检查后重试",
   "unknown-result":"提交结果未知，请重新比较",partial:"部分完成，请重新比较剩余变更",
+  auth:"授权失效，请重新验证账号和应用密码",credentials:"请重新验证 Windows 凭据",
+  space:"远端空间不足，请清理配额后重新比较",later:"服务暂不可用，请稍后重试",busy:"工作区忙，请稍后重试",
+  weak:"远端版本不可靠，请检查服务部署",unsafe:"写入校验失败，请先检查服务和备份",
+  pending:"上次提交结果不明，请先复核两端",state:"本机同步记录损坏，请先导出本机稿，再隔离重建",
+  backup:"无法核验备份，请先导出本机稿并检查备份",loss:"文件大量减少，请核实远端目录",
+  changed:"远端版本发生变化，请重新比较",selection:"选择无效，请重新比较",
   failed:"未能完成同步，请检查连接和文件后重试"
 };
 function code(reason:unknown){
@@ -49,7 +61,6 @@ function empty(endpoint=""){
 }
 export const useSyncPanel=defineStore("syncPanel",()=>{
   const w=useWorkspace(),b=useBooks();
-  // No backend registration or filesystem bridge in the ordinary build.
   // A provider owns its grant and maps the opaque workspace key to its transport.
   const ports=reactive(new Map<string,Port>());
   const states=reactive(new Map<string,ReturnType<typeof empty>>());
@@ -60,8 +71,45 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
   const editable=ref<number>();
   const count=ref(0),total=ref(0),error=ref(""),view=shallowRef<View>(),review=shallowRef<Review>();
   const choices=ref<Choices>({decisions:{},picks:{}});
+  const davWritable=ref(false);
+  let loading=0;
+  async function connect(epoch:string,revision:string|null){
+    const key=b.key;
+    if(!key||epoch!==w.book||ports.get(key)?.endpoints.length)return;
+    const run=++loading;
+    const prior=ports.get(key);
+    if(!revision){
+      ports.delete(key);states.delete(key);davWritable.value=false;return;
+    }
+    const reuse=prior?.revision===revision;
+    const port=reuse?prior:davPort(()=>w.book!,revision);
+    if(!reuse){
+      ports.set(key,port);
+      states.set(key,empty("WebDAV"));
+      davWritable.value=false;
+    }
+    try{
+      const data=await port.status!();
+      if(run!==loading||epoch!==w.book||key!==b.key)return;
+      davWritable.value=data.writable;
+      info.value.last=data.last;
+      if(data.pending)info.value.error=messages.pending;
+    }catch(e){
+      if(run===loading&&epoch===w.book&&key===b.key)info.value.error=messages[code(e)];
+    }
+  }
+  watch(()=>w.book,async epoch=>{
+    const run=++loading;
+    davWritable.value=false;
+    if(!epoch)return;
+    try{
+      const data=await invoke<{revision:string|null}>("webdav_settings",{epoch,command:{action:"status"}});
+      if(run===loading)await connect(epoch,data.revision);
+    }catch{ /* Settings displays configuration errors. */ }
+  },{immediate:true});
   const status=computed(()=>!info.value.endpoint?"仅本地":visible.value&&working.value?"同步中":
-    info.value.error?"待处理":info.value.pending===null?"未检查":info.value.pending?info.value.pending+" 项待处理":"已核对");
+    info.value.error?"待处理":!endpoints.value.length&&!davWritable.value?"只读比较":
+    info.value.pending===null?"未检查":info.value.pending?info.value.pending+" 项待处理":"已核对");
   let session:ReturnType<typeof syncSession>|undefined;
   let generation=0;
   function register(key:string,port:Port){
@@ -98,6 +146,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     stage.value=next;
     const tag=reason?code(reason):"";
     error.value=tag;
+    if(tag&&["denied","weak","auth","unsafe"].includes(tag))davWritable.value=false;
     const state=info.value;
     if(tag)state.error=messages[tag];
     if(next==="complete")state.error="";
@@ -120,31 +169,36 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
       return !stopping.value;
     };
   }
-  async function compare(save=false){
+  let includeImages=false;
+  async function compare(save=false,images=false){
     const port=ports.get(b.key);
     if(!port||!info.value.endpoint||working.value||w.busy)return;
     if(!visible.value)origin.value=document.activeElement as HTMLElement;
     visible.value=true;
     await guarded(async()=>{
-      clear();record("checking");
+      includeImages=images;clear();record("checking");
       const id=generation, tick=progress();
       session??=syncSession(w,b,{
         open:(epoch,node)=>invoke("open_node",{epoch,id:node}),
-        preview:()=>port.preview(progress()),cancel:()=>port.cancel(),
-        confirm:async(token,selection)=>{
+        preview:()=>port.preview(progress(),includeImages),cancel:()=>port.cancel(),
+        confirm:async(token,selection,stillCurrent)=>{
           const commit=generation;
           // The save queue and preview revisions have already been checked.
           // Only a pure upload can leave the active, unrelated editor live.
           const note=w.active, steps=view.value?.plan.steps;
-          const canEdit=note?.relative && steps?.length && steps.every(step=>
+          const canEdit=!view.value?.resume && note?.relative && steps?.length && steps.every(step=>
             step.action==="upload" && step.path!==note.relative);
           if(canEdit)editable.value=note.id;
           const revision=note?.revision;
-          const result=await port.confirm(token,selection,progress());
+          const result=await port.confirm(token,selection,progress(),async()=>{
+            if(commit!==generation||stopping.value)return false;
+            return canEdit ? w.active===note && w.book===note.scope && !note.failure : stillCurrent();
+          });
           if(canEdit && note.revision!==revision && !result.error && !result.remaining){
             result.error="stale";
           }
           if(commit===generation){
+            if(["denied","auth","weak","unsafe"].includes(result.error??""))davWritable.value=false;
             count.value=result.verified;
             info.value.pending=result.remaining??(result.error?null:0);
             if(result.last_success)info.value.last=result.last_success;
@@ -158,8 +212,9 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
       info.value.pending=next.plan.steps.length;
       info.value.last=next.progress.last_success;
       if(next.progress.error)info.value.error=messages[code(next.progress.error)];
-      if(!next.writable)throw Error(next.progress.quarantine?"quarantined":"unsupported");
-      if(next.plan.steps.some(s=>s.action==="conflict")){
+      if(!next.writable&&!port.revision)throw Error(next.progress.quarantine?"quarantined":"unsupported");
+      if(port.revision)davWritable.value=next.writable;
+      if(next.writable&&!next.resume&&next.plan.steps.some(s=>s.action==="conflict")){
         const projection=await port.review(choices.value);
         if(!tick(0))throw Error("cancelled");
         review.value=projection;
@@ -188,7 +243,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     await guarded(async()=>{
       const idForCommit=generation;
       record("running");
-      total.value=projection?new Set([...plan.map(s=>s.path),...projection.order]).size:selected.length;
+      total.value=view.value?.resume?.targets.length??(projection&&info.value.endpoint==="WebDAV"?projection.order.length:projection?new Set([...plan.map(s=>s.path),...projection.order]).size:selected.length);
       await session!.confirm({updates:true,confirm_deletes:deletes,selected:partial?selected:undefined,
         edits:projection?Object.keys(projection.edits):undefined});
       if(idForCommit!==generation)return;
@@ -197,7 +252,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     });
   }
   async function dismiss(){
-    if(working.value){stopping.value=true;return;}
+    if(working.value){stopping.value=true;await ports.get(b.key)?.stop?.();return;}
     await guarded(async()=>{
       await session?.cancel();
       reset();
@@ -207,6 +262,26 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     await guarded(async()=>{await session?.retryScan();error.value="";});
     if(!error.value)await compare();
   }
-  return {register,bind,editable,origin,visible,info,status,endpoints,working,stage,count,total,stopping,view,review,choices,
+  async function repair(action:"recover"|"rebuild"){
+    const port=ports.get(b.key);
+    if(!port?.repair||working.value||w.busy)return;
+    if(action==="rebuild"&&!window.confirm("隔离异常记录并重建空基线？两端原件和已有备份会保留，下次按首次同步比较。"))return;
+    await guarded(async()=>{
+      if(!session)throw Error("stale");
+      await session.repair(()=>port.repair!(action));
+      error.value="";
+      info.value.error="";
+    });
+    if(!error.value)await compare();
+  }
+  async function exportLocal(){
+    const port=ports.get(b.key),note=w.active?.relative;
+    if(!port?.exportNote||!note||working.value)return;
+    await guarded(async()=>{
+      const {text}=await port.exportNote!(note);
+      w.notice=await invoke("save_copy",{text,bind:false})?"已导出本机已保存版本":"已取消导出";
+    });
+  }
+  return {connect,davWritable,repair,exportLocal,canExport:computed(()=>!!w.active?.relative),register,bind,editable,origin,visible,info,status,endpoints,working,stage,count,total,stopping,view,review,choices,
     compare,confirm,dismiss,revise,retryScan,error,reason:computed(()=>error.value?messages[code(error.value)]:"")};
 });

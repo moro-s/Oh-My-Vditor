@@ -59,7 +59,7 @@ async function execute(action:Operation,entry?:Workspace){
       <strong v-if="books.list.length">最近工作区</strong>
       <div v-for="entry in books.list" :key="entry.key" class="workspaceRow">
         <button class="workspaceName" :title="entry.path" :class="{active:entry.key===books.key}" @click="execute('switch',entry)">
-          <span>{{entry.name}}</span><small>{{entry.path}}</small>
+          <span>{{entry.name}}</span><small class="workspacePath"><bdi dir="ltr">{{entry.path}}</bdi></small>
         </button>
         <button class="tool" title="修改显示名称" @click="begin('rename',entry)"><Pencil/></button>
         <button class="tool" title="移除工作区" @click="begin('remove',entry)"><Trash2/></button>

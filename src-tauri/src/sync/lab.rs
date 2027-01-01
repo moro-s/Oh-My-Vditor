@@ -205,7 +205,7 @@ impl Session {
             .remote
             .list(&approved, &self.receipt.tracked, reverse, fault)?;
         mock::compatible(&local, &remote, self.receipt.base())?;
-        let mut plan = compare::plan(self.receipt.base(), &local, &remote)?;
+        let mut plan = compare::plan(self.receipt.base(), local.inventory(), remote.inventory())?;
         let progress = self.journal.status(&local, &remote, &mut plan);
         self.remote.accept(&remote);
         Ok(Frame {

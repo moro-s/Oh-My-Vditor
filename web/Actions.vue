@@ -211,7 +211,7 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
   const newSpace:Item={label:"新建工作区",icon:FolderPlus,run:()=>preferences("新建工作区")};
   const workspaces:Item[]=[openBook,newSpace,settingsItem];
   if(books.list.length) workspaces.push({label:"最近工作区",children:books.list.map(item=>({
-    label:item.name+" · "+item.path,run:()=>books.run("switch",item.key),
+    label:item.name,path:item.path,run:()=>books.run("switch",item.key),
   }))});
   if(w.book){
     workspaces.push({label:"重新扫描",run:()=>books.run("refresh")},{label:"关闭笔记库",run:()=>books.run("close")});

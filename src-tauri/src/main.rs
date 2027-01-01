@@ -151,7 +151,10 @@ async fn clear_history(state: Data<'_>, key: String) -> Result<(), String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(test)]
+    let builder = builder.any_thread();
+    builder
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?.join("recovery-v1");
             // The desktop harness runs with a unique private profile.
@@ -185,6 +188,10 @@ fn main() {
             clear_history,
             library::begin_workspace_session,
             library::workspaces,
+            library::dav::webdav_settings,
+            library::dav::webdav_inspect,
+            library::dav::workspace::webdav_sync,
+            library::dav::workspace::webdav_signal,
             library::choose_library,
             library::manage_library,
             library::scan_library,

@@ -1,0 +1,1106 @@
+{
+  "commit": "84b54cd9c66e06f7176b909b7e7feff26615c1d4036d4d33b3aceb6400229292",
+  "candidate": "0c7ced39b223ee039b644a91e041f43073c7a09cff9440322e94a33e1a852be3",
+  "baseline": "96e36a13e78a324b5f14ea2c1fd1b361c26b9a1b41ad6d91f8b14834e2dcc976",
+  "dependencies": {
+    "package-lock.json": "c21221ad5f460e95c9a8ee826fbb11e35b83433894157c6bd350773ac600bd44",
+    "src-tauri/Cargo.lock": "0c5684800f6ae02c36cd1d0afd30f9c1d1bc6ac46a39b7987c83b297b4bff412",
+    ".github/workflows/windows.yml": "3c144aa56b22eabda1ccec804aa471bb45c3440fce4b822e65ee9746d88cc12d"
+  },
+  "evidence": [
+    {
+      "run": "2166054e-91f9-44b0-afe0-76625a138e07",
+      "id": "race-separate-AB",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 493,
+      "files": 5,
+      "sha256": "bbb6e0b331ff5833a41593b82ff9a5eede7d31456e910de3d81a5fdc3ff8041c"
+    },
+    {
+      "run": "251ca7db-448f-4c9c-86e0-c42dc13fc437",
+      "id": "race-note-AB",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 658,
+      "files": 6,
+      "sha256": "9db05ca2e7f29eff0c17ffd98a2d5947093c7cfd2eb393ddc19ac640a8868eb9"
+    },
+    {
+      "run": "1e298a83-6b09-4dca-a8d4-d763c926051e",
+      "id": "race-image-AB",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 671,
+      "files": 6,
+      "sha256": "47fe2d071671aa5f4570f405c6334096af22fc64f09c68de15d09c6b28df5398"
+    },
+    {
+      "run": "0451e5a1-a5fa-4dc2-9b98-140c8c0bf70c",
+      "id": "race-separate-BA",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 493,
+      "files": 5,
+      "sha256": "e56038d0f95b72e481e6af4ef0f2881bdb0bb0415de894b1bb55adeba5d7d497"
+    },
+    {
+      "run": "9721b410-bf54-4027-a580-6d1dfdaed148",
+      "id": "race-note-BA",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 658,
+      "files": 6,
+      "sha256": "218e4f24a12e14c0ab7ba953b354106e30c4a99919c876cf8acc1b2f12d5ff19"
+    },
+    {
+      "run": "b4e5f4f9-b4fe-40e7-ae68-c2d217cf21f0",
+      "id": "race-image-BA",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 671,
+      "files": 6,
+      "sha256": "66f5412108278229b5de44ddc1b9200de6125642f5663add3acfc2330d5540b4"
+    },
+    {
+      "run": "49a9e07b-82ef-415d-beb0-f6c3fb857d21",
+      "id": "equal-and-time",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 619,
+      "files": 6,
+      "sha256": "d0c16e24131ad2285dd32f5bbf54ec6c08eaf50e2f6f6ebed3d2425efc88dad7"
+    },
+    {
+      "run": "ce2b6680-abbe-433a-b80c-e2548be22388",
+      "id": "delete-recreate",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 468,
+      "files": 5,
+      "sha256": "c642c23331369ec5b99ef988c9a22004972725f6733405ec0f2da484ecf272e2"
+    },
+    {
+      "run": "ff5a8b0c-0e5a-49f3-aced-f7a80adddaf8",
+      "id": "offline-journey",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 660,
+      "files": 7,
+      "sha256": "62346d7847db27820f9b9893319ce298597fd627b07b555356f3564a4b052d90"
+    },
+    {
+      "run": "579420de-a973-4115-8448-8d4e03240c9d",
+      "id": "offline-view",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 425,
+      "files": 6,
+      "sha256": "2f35fb8cd04db9ed349b5ad131d3e2ede502cd3c4d4404bbbd70b6ac8732edcd"
+    },
+    {
+      "run": "a1711fa3-f12f-44f3-98e4-12e9f3f41e0a",
+      "id": "rollback",
+      "worker": "879299186a257d2db406874ba0184b6fcf67bf2ee32652468c25ebdc95c3fd43",
+      "requests": 425,
+      "files": 5,
+      "sha256": "04fd33c855016f1c7603e91486f4318226a164c65b5706c807a0c9e41669eacc"
+    },
+    {
+      "run": "eb0b741a-b11d-4f9d-b3c1-55cf0b3e8859",
+      "id": "empty-repeat",
+      "worker": "ee7237497b264fe1a1482298595c37ada5ad14396207115981f9470f1dd3ab6b",
+      "requests": 175,
+      "files": 5,
+      "sha256": "39a485a995d2a8c2e30453a3c76aa701fea6b138ab9df70f649dc48ea157d2e9"
+    },
+    {
+      "run": "393af873-0934-45e7-979b-8b306411d26c",
+      "id": "group-recovery",
+      "worker": "48e65ea3d6c3ddc56a3b43b219452afbc6f74a32bced74054684e3b8afb3febd",
+      "requests": 536,
+      "files": 25,
+      "sha256": "fe04ce1a9d376afe2c5f0b10c9d1753cf1fcbaf9302c9137dbfa333712118c3f"
+    },
+    {
+      "run": "df8eeca6-0f2a-44ae-9f8f-ef24ed27583a",
+      "id": "boundaries",
+      "worker": "48e65ea3d6c3ddc56a3b43b219452afbc6f74a32bced74054684e3b8afb3febd",
+      "requests": 208,
+      "files": 5,
+      "sha256": "bd8068ab170aaff3e64f76e36c0321ea24547a400fc297e05d7594c338a2f30e"
+    },
+    {
+      "run": "16e401bd-de7e-4dcb-947a-e16eba8a779f",
+      "id": "formats",
+      "worker": "48e65ea3d6c3ddc56a3b43b219452afbc6f74a32bced74054684e3b8afb3febd",
+      "requests": 260,
+      "files": 9,
+      "sha256": "3380ba1e99702bb08f5c71a3e27cca1bd72eec10cee8794d9af9fd15f8db964e"
+    },
+    {
+      "run": "d1c31075-3939-4c03-b018-71d0c1eaf506",
+      "id": "independent",
+      "worker": "48e65ea3d6c3ddc56a3b43b219452afbc6f74a32bced74054684e3b8afb3febd",
+      "requests": 233,
+      "files": 6,
+      "sha256": "421259ebf6f5a4875baadbae2d5aa7d6d6cd786bc1d660b816d85364c235f3a4"
+    },
+    {
+      "run": "fb0e9283-9cf8-4bc8-9eaa-585d4181c0a7",
+      "id": "clocks",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 636,
+      "files": 9,
+      "sha256": "a5089c19dfefd702230a56d2d9d78e297a8ba09bbef4dc7e15b6788d7d0b2c0f"
+    },
+    {
+      "run": "cd3f4233-df7d-4348-9559-87f4143b2897",
+      "id": "occupy",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 363,
+      "files": 7,
+      "sha256": "37d389421fa8f1de32ad8844ee92b936d495df5ce87612a1256d8cfb5ec36e16"
+    },
+    {
+      "run": "b9b7c0b0-2872-453c-b35e-2889d8fda060",
+      "id": "restore",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 473,
+      "files": 5,
+      "sha256": "d196d9d33dfad35b19217ee6649eb92492d57c14e07bed1baa087f525e9cb922"
+    },
+    {
+      "run": "6561e9bf-b3f7-4e66-bd60-f3db7c86b401",
+      "id": "binary-copies",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 419,
+      "files": 8,
+      "sha256": "825e451b47aa1816fe55280796df7a9e73cadc6263da04098b06a50847b768e2"
+    },
+    {
+      "run": "4595eda1-cf60-48b3-9b6c-077692ef6642",
+      "id": "after-first",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 276,
+      "files": 5,
+      "sha256": "0c3a97f0105e899683c52a81d86d0d134d9509fe7e3eab49828a13d5d1913f20"
+    },
+    {
+      "run": "fe20d908-5501-485c-9031-4f11665219aa",
+      "id": "journal-points",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 474,
+      "files": 5,
+      "sha256": "5ca53f2f240a69df8e76552f3a60f62703894ece048dfe2f2f8b129adcbd02b0"
+    },
+    {
+      "run": "86ecf775-eaf6-48f4-95a3-6893535272d2",
+      "id": "repeat-offline",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 320,
+      "files": 6,
+      "sha256": "2e385f4a7d3c75a7a3e24e38d340821131fcdf506c466f8beb943e7985a95c67"
+    },
+    {
+      "run": "89796896-2a94-4c6f-8cb3-9bf8a97e9ad7",
+      "id": "time-and-version",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 397,
+      "files": 7,
+      "sha256": "67bd8cbf738ef024f290b799b82559fb39692563eab669c1f76130e486605c0d"
+    },
+    {
+      "run": "fb0ddf38-73e0-4cf7-ac90-d05d1c011c24",
+      "id": "occupied-download",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 295,
+      "files": 7,
+      "sha256": "8ed92452e2486c9adbd81559c1d1b8db97fea8af9c575a44575fda5fc29fb2a2"
+    },
+    {
+      "run": "3e003a66-0f26-4f4a-948b-031d51e10268",
+      "id": "invalid-listings",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 199,
+      "files": 5,
+      "sha256": "08a7637f9697475e14d6af1849b89f521c3f86dc81f545d65c945e8a837e831c"
+    },
+    {
+      "run": "a417c889-ed6d-4ce8-a791-bed0042769cd",
+      "id": "expired-plan",
+      "worker": "8e98fcc30b406988c2feaa24289011ab35503f5164816b46689bb1a23a7140d3",
+      "requests": 231,
+      "files": 5,
+      "sha256": "7edf56e841bae3bc5b5d98ab011ae331bf2368c41636de97b61d4328da075e41"
+    },
+    {
+      "run": "f4ac0381-7937-4b76-ad99-817a7d372ba4",
+      "id": "transactions",
+      "worker": "1210a0286b3c914666c29bb8d776a8fdec9ca5409af7eebc0af3297ee10d9df5",
+      "requests": 510,
+      "files": 5,
+      "sha256": "a6ab790a41eb1202d847b90fd1e3d1d189411f15c906c6e9eed77db907542ed3"
+    },
+    {
+      "run": "4fadd6fc-477a-4915-afc1-5c9273dc71e3",
+      "id": "offline-packages",
+      "worker": "4b40680a355d4d11fa5be18058f8824f9158786136564b5f5518ad07a60c4620",
+      "requests": 233,
+      "files": 6,
+      "sha256": "291c9ec11fe850b1ee91e7075cdf46c6429e7b98acc674aef7b31ff6ca3d6ad3"
+    },
+    {
+      "run": "eb1d3c34-60d3-4c73-884f-e28228461403",
+      "id": "DAV07.rebind",
+      "worker": "4b40680a355d4d11fa5be18058f8824f9158786136564b5f5518ad07a60c4620",
+      "requests": 291,
+      "files": 5,
+      "sha256": "33eb10c3fc69adab9cf67e8b9e1cdc13912b9d0f76864444bd360efe7b3816d5"
+    },
+    {
+      "run": "37362dc9-7311-40d1-8b15-9f62157e5cd3",
+      "id": "DAV07.move",
+      "worker": "4b40680a355d4d11fa5be18058f8824f9158786136564b5f5518ad07a60c4620",
+      "requests": 284,
+      "files": 5,
+      "sha256": "8d56944b8a9dd52382d985ab743a77326294c3e891a74d6086e2966d5affb013"
+    },
+    {
+      "run": "99547c4a-7f49-455d-9c5b-616d20b529a2",
+      "id": "DAV07.queue",
+      "worker": "4b40680a355d4d11fa5be18058f8824f9158786136564b5f5518ad07a60c4620",
+      "requests": 246,
+      "files": 5,
+      "sha256": "923346c887fe22f23fcd94de2af27d21b3569a31920170c9eaf903ebba0b5a9c"
+    },
+    {
+      "run": "e65adf6e-c1e1-405d-8610-1102de96c792",
+      "id": "DAV07.cancel",
+      "worker": "09103cdb35db321f9bd267194bef41de96c28cd051eb4749bb9365906784fb4a",
+      "requests": 329,
+      "files": 5,
+      "sha256": "28f5d6286223deae61c1a2825a50175be058e7c1fd61b6f5efd1f3467b6421ed"
+    },
+    {
+      "run": "d1703e9a-40ab-44e5-ac8f-c457b31af2bc",
+      "id": "DAV07.size-0",
+      "worker": "4d268cd60dbb28f92a654ecf178f14da37c6e6a0388e9119ca4d889ff433d5e6",
+      "requests": 16530,
+      "files": 1300,
+      "sha256": "90bd6cc795f25bbb429d190bc6471011f0a190c1aba53904a79db8a68a803a11",
+      "round": {
+        "iteration": 0,
+        "requests": {
+          "preview": {
+            "requests": 6,
+            "sent": 428,
+            "received": 3272,
+            "OPTIONS": 2,
+            "PROPFIND": 4
+          },
+          "upload": {
+            "requests": 9369,
+            "sent": 28614822,
+            "received": 46946861,
+            "OPTIONS": 2,
+            "PROPFIND": 6746,
+            "MKCOL": 21,
+            "PUT": 1300,
+            "GET": 1300
+          },
+          "download": {
+            "requests": 6772,
+            "sent": 306983,
+            "received": 86523261,
+            "OPTIONS": 3,
+            "PROPFIND": 2869,
+            "GET": 3900
+          },
+          "deltaPreview": {
+            "requests": 24,
+            "sent": 2461,
+            "received": 505197,
+            "OPTIONS": 1,
+            "PROPFIND": 23
+          },
+          "deltaUpload": {
+            "requests": 61,
+            "sent": 79411,
+            "received": 1161178,
+            "OPTIONS": 2,
+            "PROPFIND": 53,
+            "GET": 4,
+            "PUT": 2
+          },
+          "deltaDownload": {
+            "requests": 83,
+            "sent": 7918,
+            "received": 1739181,
+            "OPTIONS": 3,
+            "PROPFIND": 74,
+            "GET": 6
+          },
+          "empty": {
+            "requests": 192,
+            "sent": 19688,
+            "received": 4041584,
+            "OPTIONS": 8,
+            "PROPFIND": 184
+          }
+        },
+        "full": 5214,
+        "upload": 209748,
+        "uploadPeak": 686.41796875,
+        "download": 191144,
+        "downloadPeak": 28.6640625,
+        "incremental": 1395,
+        "empty": 2612
+      },
+      "inventories": [
+        "aca0a3df46608341c619845c19a9d61fb75f5ca03587afa2e643bb417fbad118",
+        "0e04687b82889c4cc94b60192e96b497da809c84d79789c4a69e081e18363fba",
+        "0e04687b82889c4cc94b60192e96b497da809c84d79789c4a69e081e18363fba"
+      ]
+    },
+    {
+      "run": "3d914d7d-a3b3-4890-a999-ecffb7581075",
+      "id": "DAV07.size-1",
+      "worker": "05278dc2f40e41d4202f5a2108515976fe6404127dffcdeebc1f208962b1b92e",
+      "requests": 16530,
+      "files": 1300,
+      "sha256": "373783f6b9b42b9b4bf8e098927d895326fa6ac57b49ed486e5f9f5f4475ec52",
+      "round": {
+        "iteration": 1,
+        "requests": {
+          "preview": {
+            "requests": 6,
+            "sent": 428,
+            "received": 3272,
+            "OPTIONS": 2,
+            "PROPFIND": 4
+          },
+          "upload": {
+            "requests": 9369,
+            "sent": 28614822,
+            "received": 46953770,
+            "OPTIONS": 2,
+            "PROPFIND": 6746,
+            "MKCOL": 21,
+            "PUT": 1300,
+            "GET": 1300
+          },
+          "download": {
+            "requests": 6772,
+            "sent": 306983,
+            "received": 86523311,
+            "OPTIONS": 3,
+            "PROPFIND": 2869,
+            "GET": 3900
+          },
+          "deltaPreview": {
+            "requests": 24,
+            "sent": 2461,
+            "received": 505207,
+            "OPTIONS": 1,
+            "PROPFIND": 23
+          },
+          "deltaUpload": {
+            "requests": 61,
+            "sent": 79411,
+            "received": 1161201,
+            "OPTIONS": 2,
+            "PROPFIND": 53,
+            "GET": 4,
+            "PUT": 2
+          },
+          "deltaDownload": {
+            "requests": 83,
+            "sent": 7918,
+            "received": 1739213,
+            "OPTIONS": 3,
+            "PROPFIND": 74,
+            "GET": 6
+          },
+          "empty": {
+            "requests": 192,
+            "sent": 19688,
+            "received": 4041664,
+            "OPTIONS": 8,
+            "PROPFIND": 184
+          }
+        },
+        "full": 2552,
+        "upload": 144434,
+        "uploadPeak": 748.76953125,
+        "download": 126088,
+        "downloadPeak": 27.7421875,
+        "incremental": 1104,
+        "empty": 1773
+      },
+      "inventories": [
+        "afea453f6080ac8ef79d0b02fee48f0cb509fb0cbeacf3264fcf91e74ea5b365",
+        "bfe93a524a09a868d41e649f46b982d60a41218603bc43a207460bf98aea4864",
+        "bfe93a524a09a868d41e649f46b982d60a41218603bc43a207460bf98aea4864"
+      ]
+    },
+    {
+      "run": "30aa467c-6bee-471b-9df8-c7c90e1425df",
+      "id": "DAV07.size-2",
+      "worker": "05278dc2f40e41d4202f5a2108515976fe6404127dffcdeebc1f208962b1b92e",
+      "requests": 16530,
+      "files": 1300,
+      "sha256": "f1b2d52e4945deb1f5ddd9111b7d022f16898fad4e1a68a4db182b65c11c520d",
+      "round": {
+        "iteration": 2,
+        "requests": {
+          "preview": {
+            "requests": 6,
+            "sent": 428,
+            "received": 3274,
+            "OPTIONS": 2,
+            "PROPFIND": 4
+          },
+          "upload": {
+            "requests": 9369,
+            "sent": 28614822,
+            "received": 46952623,
+            "OPTIONS": 2,
+            "PROPFIND": 6746,
+            "MKCOL": 21,
+            "PUT": 1300,
+            "GET": 1300
+          },
+          "download": {
+            "requests": 6772,
+            "sent": 306983,
+            "received": 86523319,
+            "OPTIONS": 3,
+            "PROPFIND": 2869,
+            "GET": 3900
+          },
+          "deltaPreview": {
+            "requests": 24,
+            "sent": 2461,
+            "received": 505209,
+            "OPTIONS": 1,
+            "PROPFIND": 23
+          },
+          "deltaUpload": {
+            "requests": 61,
+            "sent": 79411,
+            "received": 1161202,
+            "OPTIONS": 2,
+            "PROPFIND": 53,
+            "GET": 4,
+            "PUT": 2
+          },
+          "deltaDownload": {
+            "requests": 83,
+            "sent": 7918,
+            "received": 1739217,
+            "OPTIONS": 3,
+            "PROPFIND": 74,
+            "GET": 6
+          },
+          "empty": {
+            "requests": 192,
+            "sent": 19688,
+            "received": 4041680,
+            "OPTIONS": 8,
+            "PROPFIND": 184
+          }
+        },
+        "full": 2678,
+        "upload": 151042,
+        "uploadPeak": 759.8671875,
+        "download": 144287,
+        "downloadPeak": 28.171875,
+        "incremental": 771,
+        "empty": 1310
+      },
+      "inventories": [
+        "d1c8e5620d939b64127b0b43586b4b55b1498220adcf88040fc2ed6186881faf",
+        "3d4e4a1c914ae8391db1293d38d33fd50c036fa499b1adeb504675e7e5ec4542",
+        "3d4e4a1c914ae8391db1293d38d33fd50c036fa499b1adeb504675e7e5ec4542"
+      ]
+    },
+    {
+      "run": "963f9682-d5ec-4bde-8e7d-b22d009f14f4",
+      "id": "DAV07.size-3",
+      "worker": "05278dc2f40e41d4202f5a2108515976fe6404127dffcdeebc1f208962b1b92e",
+      "requests": 16530,
+      "files": 1300,
+      "sha256": "bc5959cced4af047e648899fbbbe2535fe39ceff41bc79873b6e6817ab695b08",
+      "round": {
+        "iteration": 3,
+        "requests": {
+          "preview": {
+            "requests": 6,
+            "sent": 428,
+            "received": 3276,
+            "OPTIONS": 2,
+            "PROPFIND": 4
+          },
+          "upload": {
+            "requests": 9369,
+            "sent": 28614822,
+            "received": 46997795,
+            "OPTIONS": 2,
+            "PROPFIND": 6746,
+            "MKCOL": 21,
+            "PUT": 1300,
+            "GET": 1300
+          },
+          "download": {
+            "requests": 6772,
+            "sent": 306983,
+            "received": 86529874,
+            "OPTIONS": 3,
+            "PROPFIND": 2869,
+            "GET": 3900
+          },
+          "deltaPreview": {
+            "requests": 24,
+            "sent": 2461,
+            "received": 506498,
+            "OPTIONS": 1,
+            "PROPFIND": 23
+          },
+          "deltaUpload": {
+            "requests": 61,
+            "sent": 79411,
+            "received": 1163775,
+            "OPTIONS": 2,
+            "PROPFIND": 53,
+            "GET": 4,
+            "PUT": 2
+          },
+          "deltaDownload": {
+            "requests": 83,
+            "sent": 7918,
+            "received": 1743066,
+            "OPTIONS": 3,
+            "PROPFIND": 74,
+            "GET": 6
+          },
+          "empty": {
+            "requests": 192,
+            "sent": 19688,
+            "received": 4051952,
+            "OPTIONS": 8,
+            "PROPFIND": 184
+          }
+        },
+        "full": 4816,
+        "upload": 147139,
+        "uploadPeak": 747.24609375,
+        "download": 126600,
+        "downloadPeak": 27.4609375,
+        "incremental": 718,
+        "empty": 1617
+      },
+      "inventories": [
+        "58439a3c8c488206e3ced35f99d920892c56b92930226c949a933eb76d2fd0c2",
+        "a69ae987ba295ca57ea461417cca97c14f59ead0970c528ef45a218deaa9d3fa",
+        "a69ae987ba295ca57ea461417cca97c14f59ead0970c528ef45a218deaa9d3fa"
+      ]
+    },
+    {
+      "run": "f840ef0f-3fac-4cc9-9e76-9ad7dc3df773",
+      "id": "DAV07.size-4",
+      "worker": "05278dc2f40e41d4202f5a2108515976fe6404127dffcdeebc1f208962b1b92e",
+      "requests": 16530,
+      "files": 1300,
+      "sha256": "a725c91b72eed0720644696f19c194397e8332ad91660d22d994922ffaff4443",
+      "round": {
+        "iteration": 4,
+        "requests": {
+          "preview": {
+            "requests": 6,
+            "sent": 428,
+            "received": 3268,
+            "OPTIONS": 2,
+            "PROPFIND": 4
+          },
+          "upload": {
+            "requests": 9369,
+            "sent": 28614822,
+            "received": 46997707,
+            "OPTIONS": 2,
+            "PROPFIND": 6746,
+            "MKCOL": 21,
+            "PUT": 1300,
+            "GET": 1300
+          },
+          "download": {
+            "requests": 6772,
+            "sent": 306983,
+            "received": 86529862,
+            "OPTIONS": 3,
+            "PROPFIND": 2869,
+            "GET": 3900
+          },
+          "deltaPreview": {
+            "requests": 24,
+            "sent": 2461,
+            "received": 506494,
+            "OPTIONS": 1,
+            "PROPFIND": 23
+          },
+          "deltaUpload": {
+            "requests": 61,
+            "sent": 79411,
+            "received": 1163779,
+            "OPTIONS": 2,
+            "PROPFIND": 53,
+            "GET": 4,
+            "PUT": 2
+          },
+          "deltaDownload": {
+            "requests": 83,
+            "sent": 7918,
+            "received": 1743074,
+            "OPTIONS": 3,
+            "PROPFIND": 74,
+            "GET": 6
+          },
+          "empty": {
+            "requests": 192,
+            "sent": 19688,
+            "received": 4051952,
+            "OPTIONS": 8,
+            "PROPFIND": 184
+          }
+        },
+        "full": 2320,
+        "upload": 140889,
+        "uploadPeak": 750.78125,
+        "download": 134943,
+        "downloadPeak": 27.47265625,
+        "incremental": 596,
+        "empty": 1171
+      },
+      "inventories": [
+        "db18fc07b9eaebb552341099c1decdee790ce95da6ef1973abecc53597ff7afc",
+        "d5f3ce5f45a4b80e47050e020f4688c202c8ef3756ad08c0b0dfe5e986bdece5",
+        "d5f3ce5f45a4b80e47050e020f4688c202c8ef3756ad08c0b0dfe5e986bdece5"
+      ]
+    },
+    {
+      "run": "6f302f16-eb4e-443e-bdd4-977c4c2b9af9",
+      "id": "DAV07.size-5",
+      "worker": "05278dc2f40e41d4202f5a2108515976fe6404127dffcdeebc1f208962b1b92e",
+      "requests": 16530,
+      "files": 1300,
+      "sha256": "9ba0e41405e243c6c132949ba0dfe0e6306f4eee491b5ec6875d592367229a83",
+      "round": {
+        "iteration": 5,
+        "requests": {
+          "preview": {
+            "requests": 6,
+            "sent": 428,
+            "received": 3280,
+            "OPTIONS": 2,
+            "PROPFIND": 4
+          },
+          "upload": {
+            "requests": 9369,
+            "sent": 28614822,
+            "received": 47000533,
+            "OPTIONS": 2,
+            "PROPFIND": 6746,
+            "MKCOL": 21,
+            "PUT": 1300,
+            "GET": 1300
+          },
+          "download": {
+            "requests": 6772,
+            "sent": 306983,
+            "received": 86529880,
+            "OPTIONS": 3,
+            "PROPFIND": 2869,
+            "GET": 3900
+          },
+          "deltaPreview": {
+            "requests": 24,
+            "sent": 2461,
+            "received": 506500,
+            "OPTIONS": 1,
+            "PROPFIND": 23
+          },
+          "deltaUpload": {
+            "requests": 61,
+            "sent": 79411,
+            "received": 1163791,
+            "OPTIONS": 2,
+            "PROPFIND": 53,
+            "GET": 4,
+            "PUT": 2
+          },
+          "deltaDownload": {
+            "requests": 83,
+            "sent": 7918,
+            "received": 1743092,
+            "OPTIONS": 3,
+            "PROPFIND": 74,
+            "GET": 6
+          },
+          "empty": {
+            "requests": 192,
+            "sent": 19688,
+            "received": 4052000,
+            "OPTIONS": 8,
+            "PROPFIND": 184
+          }
+        },
+        "full": 2534,
+        "upload": 138743,
+        "uploadPeak": 747.76953125,
+        "download": 123890,
+        "downloadPeak": 28.0234375,
+        "incremental": 767,
+        "empty": 1227
+      },
+      "inventories": [
+        "d43091d638c46f59eab96bb1273a1dd95f8f19af64fa9adcbaaf343b89ddd0b4",
+        "c67b8e7cf8314c16d44e56aae6e1add571ec99ab451d925eb98511508a3171a0",
+        "c67b8e7cf8314c16d44e56aae6e1add571ec99ab451d925eb98511508a3171a0"
+      ]
+    }
+  ],
+  "logs": [
+    {
+      "name": "smoke",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "64dfd9216993031371b054b03e508f1f0f3ef45228db39645482fc0a3111596e"
+    },
+    {
+      "name": "input",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "2952c226737e09b13c5ba2427f726b4a10cb6fdb1b7f69d1503a37195808507f"
+    },
+    {
+      "name": "footnote",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "5a994866d016f71833ae3a14d42e5efbf190e5268a3f32b1e251c94fbd8ddeb8"
+    },
+    {
+      "name": "workspace",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": false,
+      "sha256": "80f6758a5022110655555bda2bc3aa41a8d05f427418d52583f1789d6de490e6"
+    },
+    {
+      "name": "files",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "2cbe950b2885b93e7f9d18d23e7ea6eacb47002144c5c7f32aec4fd4256a24c3"
+    },
+    {
+      "name": "fidelity",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "f4de6f30f78a9d5a20337d54bf41a85ae4db32d73ff2ae356f2daafd11df1745"
+    },
+    {
+      "name": "recovery",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "e19d1a177746c9c2977f0a37cb269c7c8dc0f5a9a7264fb105f5f2bdb8cf6e8c"
+    },
+    {
+      "name": "editing",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "e19b19676efd5dfb7d51697b71082295eafdca2b9470444510be142aa1544d88"
+    },
+    {
+      "name": "lifecycle",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": false,
+      "sha256": "fa04ad7399c4af75d14100f83173a3850203996a862f50f77ba98b72166f7b7e"
+    },
+    {
+      "name": "variants",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "267bf1e0d62fcbeae1c95b53fbf5c5df42b7366f0f04408e780eb2b4a55da27c"
+    },
+    {
+      "name": "exit",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "4c38b30e048b6cf152a129058265c13f54d92434f3f2a5e9b927443ae8b49f07"
+    },
+    {
+      "name": "long-edit",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "f5cd5f27814a84aff89383be6baa5933a8950b76300a1a65d8db2093762764e0"
+    },
+    {
+      "name": "m2-input",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "dfddf14a38f687e4eecbe02780ba82d936965d6a04713ae744697c3d9a5e03c9"
+    },
+    {
+      "name": "m2-workspaces",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "5066cf68a149cdbda07b682b595643449d8e2f10c85f7499bfcdafe56291f979"
+    },
+    {
+      "name": "m2-switching",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "e56a952e1e333c2016359781d48357bc81a8131adf138a89412db8dc17f3ea5a"
+    },
+    {
+      "name": "m2-operations",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "011818e4bbcce3e6eeecd122359b516e38c0afad44cb192493780c11e779fe07"
+    },
+    {
+      "name": "m2-protection",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "bcc3716bfd9d18c39f8442945896b704dd72d392b72188048fec06901c9e611d"
+    },
+    {
+      "name": "m2-links",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "c5b5d028aec729024605867701cc9bde16e81fac0d41e0c842382af262dcfa47"
+    },
+    {
+      "name": "m2-imports",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "1dfc6b94094893bf364e104baa8a43d90a7adcba194fa406d6f6bd78a5eb6a06"
+    },
+    {
+      "name": "m2-resources",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "205fc23f6c1dd894bba917d0def70fbcbbe9c2d981069bdc2a5250656e2b0987"
+    },
+    {
+      "name": "m2-organizing",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "be87a802a9e5692d7e0349f4c4215051f904672f3f014eab8b9e42fe12b01e9b"
+    },
+    {
+      "name": "m2-indexing",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "b55185db54124457aa815f7843977e5ddb546a68b8e8195c1913da9992aa3e14"
+    },
+    {
+      "name": "m2-migration",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "4ca7575e40a99ef9522b9cccf05e937269c730a862b6ac3f7a4d99d1f856b988"
+    },
+    {
+      "name": "m2-layout",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "e2ae1a76e198eedff0ce4f8388e9bdc98157984fa7625307e2ef3fd7106f7b97"
+    },
+    {
+      "name": "m2-tree-drag",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "c50be328cd7bba75cda3ee9b8771b410b6642155dfdae94dfed8565bd877a7d1"
+    },
+    {
+      "name": "m2-keyboard",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "cd2525a7a20fde4794e466e1fc15c8f9ebc1add681ac1c09f301d36eb061668a"
+    },
+    {
+      "name": "m2-exports",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "ca62a74a04a34c9889242c2a7236ae8454eab76def9f766f5cb862f41a57faf1"
+    },
+    {
+      "name": "references-baseline",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "7580d2fc94e654422db3e3bbbbd91c7a194147f4321e529d58472aa4fab81ee4"
+    },
+    {
+      "name": "references-relations",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "a0c512347867b4980c1a89d5b4c2c8c6f6821caa461dc2da1bfa2d5e29e40ede"
+    },
+    {
+      "name": "references-panel",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "5175abbdc2beac78ae1b0437afdba5a42c03b06c070b803ae40ff382cae49158"
+    },
+    {
+      "name": "references-insert",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "2ca9fa0a20721f0f77a9e41db9affabebeee10b3f4196c32362c48027cf5b7bb"
+    },
+    {
+      "name": "references-layout",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "a87c850ad5270d199a5ddacf39ce835e6d5d9ece009614760ce836ab35943544"
+    },
+    {
+      "name": "references-behavior",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "9d25f326d260a5ae47b9e0ed42b314ded152da925a06494f7bd7c189d567d97d"
+    },
+    {
+      "name": "references-windows",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "3544d1b56cf5cb9b23feea72f6b281edc8b7d2b57a98a1a6fe00686e3274e05d"
+    },
+    {
+      "name": "isolation",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "1f100a15b4bb55606519e07d7de1b7e007570e62e2963cf23cc5318acf7073cf"
+    },
+    {
+      "name": "theme",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "1c2e7f7de216a36a34177c7e7ef343a856f681501caf0035c742b0864648411e"
+    },
+    {
+      "name": "appearance",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "6d36a268613a2fbb8cc8ec4f2230691b94e48827cb3208ba89aeda4988041152"
+    },
+    {
+      "name": "dialogs",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "edd3f5e5c5ceecd7431644b42aaf4d4868062c75808483bb5f3dd3ccd27e5939"
+    },
+    {
+      "name": "readback",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "cfb61523e6c2a463ac183d595f4daad8bfb88538332c2eeafd3ad7aa3953e975"
+    },
+    {
+      "name": "joplin",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "3dccd7e52ffac33fb51a07274efb97a4fff3d649fb825f02ac6440d5c0921aa0"
+    },
+    {
+      "name": "refs14",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "bbbdaadfbeb9a0421229765bcaa915b78efdcb2133d9e711ca43cefbb9ecbba1"
+    },
+    {
+      "name": "backup14",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "411b2f641e8222664d9bf9fe59f148a4affd343ddd284576747a2be3197b4498"
+    },
+    {
+      "name": "upgrade",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "9e2b8a5a77fbecc8b6e1d2b684614d16ca7ccd94c47c7529d29bb4b9716033f4"
+    },
+    {
+      "name": "picker",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "4d74ecbef9fd5783d156b08d9bc030aa7c86a7f2253d2b90a1772c134d5fd3c5"
+    },
+    {
+      "name": "single",
+      "candidate": "f94a41fd887d6996d3b51816b65f30867363ba0f337d4fd85eb73a15a1d548a5",
+      "ok": true,
+      "sha256": "75980d93f7dbffe47008b62265f28f61d0a3181ce2352ef7961fffeaba827294"
+    },
+    {
+      "name": "workspace",
+      "candidate": "b3d5b65c2a837cf549f14c6b9a27c64c5ff0002e38bc60836b60c2ba3e9266c1",
+      "ok": false,
+      "sha256": "8fcdc96e600fe0e62bd7abafc9dc702eae610c80e60870535a2339afdce1f4cc"
+    },
+    {
+      "name": "lifecycle",
+      "candidate": "b3d5b65c2a837cf549f14c6b9a27c64c5ff0002e38bc60836b60c2ba3e9266c1",
+      "ok": false,
+      "sha256": "af79c417648bbb0aa2369be8e7c0d99fd77b29bfdf4a711b1bbfb95e354f4208"
+    },
+    {
+      "name": "workspace",
+      "candidate": "b3d5b65c2a837cf549f14c6b9a27c64c5ff0002e38bc60836b60c2ba3e9266c1",
+      "ok": true,
+      "sha256": "16ce69284848bf874e311458c238ae92be349e83e639aa2331139088c15f87fd"
+    },
+    {
+      "name": "lifecycle",
+      "candidate": "b3d5b65c2a837cf549f14c6b9a27c64c5ff0002e38bc60836b60c2ba3e9266c1",
+      "ok": true,
+      "sha256": "da54b6f4d61576159305bf7bb99a4f5ed98b7c286fd61eb6a5a3392b61fa147f"
+    },
+    {
+      "name": "timing",
+      "candidate": "b3d5b65c2a837cf549f14c6b9a27c64c5ff0002e38bc60836b60c2ba3e9266c1",
+      "ok": true,
+      "sha256": "250a042f94b808954c739597658c5b1fbb4a441106b87020ac7b2f6ccba05636"
+    },
+    {
+      "name": "library",
+      "candidate": "b3d5b65c2a837cf549f14c6b9a27c64c5ff0002e38bc60836b60c2ba3e9266c1",
+      "ok": true,
+      "sha256": "750fb643767dcec44e8a2b5c4531d7d93ab8f156cd486f32086c2e23433bbe03"
+    },
+    {
+      "name": "references",
+      "candidate": "b3d5b65c2a837cf549f14c6b9a27c64c5ff0002e38bc60836b60c2ba3e9266c1",
+      "ok": false,
+      "sha256": "3bd66f2aba0f14bb75e51e4ef322be199b088ea8a1b075b08bbb774e8f944442"
+    },
+    {
+      "name": "references",
+      "candidate": "b3d5b65c2a837cf549f14c6b9a27c64c5ff0002e38bc60836b60c2ba3e9266c1",
+      "ok": true,
+      "sha256": "abb4aced211cc651104f02db25d3b27955473b5822df76347bd04a23cf530c4b"
+    },
+    {
+      "name": "workspace-layout",
+      "candidate": "0c7ced39b223ee039b644a91e041f43073c7a09cff9440322e94a33e1a852be3",
+      "ok": false,
+      "sha256": "5f92fa957de78b9a99af3e46539af44255a5af92fd1ef97d3a53e340f651c618"
+    },
+    {
+      "name": "workspace-layout",
+      "candidate": "0c7ced39b223ee039b644a91e041f43073c7a09cff9440322e94a33e1a852be3",
+      "ok": true,
+      "sha256": "4d7b3a55f600b536d710f382c9a73a09c0b67cfd95f164e1fdfb6e453dc6d8c7"
+    }
+  ],
+  "manual": {
+    "commit": "83aaa1afe5ac527d1551863c2d13f57f25cf838807cd79fe443905a31a3a9100",
+    "worker": "4f180e75ffff2de2b463efa3e8f727457f0f18b493aeb2cae9250337b382103b",
+    "entry": {
+      "run": "23086486-60c2-4daa-bfb9-ebda61e0c2b1",
+      "sha256": "41b6d93587f31df1c948bd0b5b7f44cf35698f2329eee79aee75ceeab4b2ad3d"
+    },
+    "ime": {
+      "run": "e22dd332-ba5b-4e5e-aaa0-1b234099d17e",
+      "sha256": "dcd905aa1713f7e19ead324f5cbc5e02c48524b7e771fffe81d879cddf6d478c"
+    }
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "config": "8190d8f16c5783a372b6e0fb5d28fb8ee9cf93d625e2e03c939635e5028088d2",
+  "tls_certificate_pem_sha256": "5c4595faf25ac68e1d889f2789c16326948b18679b0bb55084530d885497f1fe",
+  "columns": ["client", "method", "status", "sent_body_bytes", "received_body_bytes", "ms", "destination"],
+  "completed": [
+    ["A", "PROPFIND", 207, 0, 782, 14.1, "service"],
+    ["B", "PROPFIND", 207, 0, 782, 6, "service"],
+    ["C", "PROPFIND", 207, 0, 782, 3.8, "service"],
+    ["B", "GET", 401, 0, 381, 4.2, "service"],
+    ["D", "PROPFIND", 401, 0, 381, 4.5, "service"],
+    ["D", "GET", 200, 0, 4, 3.9, "service"],
+    ["D", "PUT", 403, 6, 199, 3.4, "service"],
+    ["A", "PUT", 201, 7, 225, 6.6, "service"],
+    ["A", "GET", 200, 0, 7, 4.6, "service"],
+    ["A", "GET", 200, 0, 7, 3.9, "service"],
+    ["B", "GET", 200, 0, 7, 3.5, "service"],
+    ["B", "PUT", 412, 4, 233, 3.1, "service"],
+    ["C", "GET", 200, 0, 7, 3.3, "service"],
+    ["C", "PUT", 204, 12, 0, 3.8, "service"],
+    ["B", "GET", 200, 0, 12, 2.8, "service"],
+    ["B", "GET", 200, 0, 12, 5.1, "service"],
+    ["A", "GET", 412, 0, 0, 4.1, "service"],
+    ["C", "GET", 200, 0, 12, 3.5, "service"],
+    ["A", "PUT", 412, 5, 233, 3.5, "service"],
+    ["C", "GET", 200, 0, 12, 4.3, "service"],
+    ["A", "DELETE", 412, 0, 233, 4.4, "service"],
+    ["C", "GET", 200, 0, 12, 4.4, "service"],
+    ["B", "GET", 200, 0, 12, 4.8, "service"],
+    ["B", "GET", 503, 0, 367, 4.5, "proxy"],
+    ["B", "GET", 200, 0, 12, 4.4, "service"],
+    ["A", "GET", 200, 0, 12, 4.8, "service"],
+    ["C", "DELETE", 204, 0, 0, 4, "service"],
+    ["B", "GET", 404, 0, 196, 3.9, "service"]
+  ],
+  "interrupted": {
+    "client": "C",
+    "method": "PUT",
+    "declared": 65536,
+    "sent": 16384,
+    "status": 400
+  },
+  "apache": ["PROPFIND 207", "PROPFIND 207", "PROPFIND 207", "GET 401", "PROPFIND 401", "GET 200", "PUT 403", "PUT 201", "GET 200", "GET 200", "GET 200", "PUT 412", "GET 200", "PUT 204", "GET 200", "GET 200", "GET 412", "GET 200", "PUT 412", "GET 200", "DELETE 412", "GET 200", "GET 200", "GET 200", "PUT 400", "GET 200", "DELETE 204", "GET 404"],
+  "fixed": {
+    "digest": "fc58113d71f6a01def4676b2bf1684ea172194384abb9c3f8a6d770e59f875d3",
+    "samples": [
+      ["PROPFIND", 4406, 9.341],
+      ["PROPFIND", 1564, 3.118],
+      ["PROPFIND", 1568, 2.988],
+      ["PROPFIND", 1583, 3.672],
+      ["PROPFIND", 1609, 3.171],
+      ["GET", 73, 2.895],
+      ["GET", 13, 2.881],
+      ["GET", 13, 2.511],
+      ["GET", 43, 3.106],
+      ["GET", 101, 3.009]
+    ],
+    "columns": ["method", "received_body_bytes", "ms"]
+  }
+}

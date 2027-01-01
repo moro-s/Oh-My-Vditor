@@ -1,4 +1,4 @@
-//! Test-only NTFS backend. A dropped uncommitted transaction rolls back the
+//! Conditional NTFS backend. A dropped uncommitted transaction rolls back the
 //! name change, including a successfully staged replacement or deletion.
 use super::*;
 type Result<T> = std::result::Result<T, &'static str>;
@@ -7,22 +7,7 @@ pub(crate) fn staged_id(file: &File) -> Result<Id> {
     identify(file).map_err(|_| "target")
 }
 
-pub(crate) fn revision(file: &File) -> Result<i64> {
-    let mut info = FILE_BASIC_INFO::default();
-    // SAFETY: the buffer is a writable FILE_BASIC_INFO and file is live.
-    if unsafe {
-        GetFileInformationByHandleEx(
-            file.as_raw_handle(),
-            FileBasicInfo,
-            (&mut info as *mut FILE_BASIC_INFO).cast(),
-            size_of::<FILE_BASIC_INFO>() as u32,
-        )
-    } == 0
-    {
-        return Err("version");
-    }
-    Ok(info.ChangeTime)
-}
+pub(crate) use super::revision;
 
 pub(crate) fn commit(
     path: &Path,

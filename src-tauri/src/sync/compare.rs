@@ -1,17 +1,63 @@
 //! Pure comparison. File identity and endpoint revisions are preconditions,
 //! not evidence that the contents have changed. A failed enumeration can
 //! never be projected into an absent path.
-use super::{
-    manifest::{Content, Kind, Manifest},
-    receipt::{Baseline, Checkpoint},
-    Result,
-};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Note,
+    Attachment,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Content {
+    pub kind: Kind,
+    pub bytes: u64,
+    pub sha256: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checkpoint {
+    Absent,
+    Present(Content),
+}
+impl Checkpoint {
+    pub fn content(&self) -> Option<&Content> {
+        match self {
+            Self::Absent => None,
+            Self::Present(content) => Some(content),
+        }
+    }
+}
+pub type Baseline = BTreeMap<String, Checkpoint>;
+
+/// A backend must finish enumeration and validate paths before handing off
+/// its observations. Failed pages or unknown entries invalidate the whole set.
+pub struct Inventory<'a>(BTreeMap<&'a str, &'a Content>);
+
+impl<'a> Inventory<'a> {
+    pub fn complete(
+        rows: impl IntoIterator<Item = Result<(&'a str, &'a Content)>>,
+    ) -> Result<Self> {
+        let mut files = BTreeMap::new();
+        for row in rows {
+            let (path, content) = row?;
+            if files.insert(path, content).is_some() {
+                return Err("duplicate");
+            }
+        }
+        Ok(Self(files))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Action {
+pub enum Action {
     Upload,
     Download,
     Align,
@@ -23,20 +69,20 @@ pub(super) enum Action {
 // Content preconditions are part of the pure result. The caller separately
 // pins directory/file identities and the endpoint version in the preview.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Expected {
+pub struct Expected {
     pub base: Option<Checkpoint>,
     pub local: Option<Content>,
     pub remote: Option<Content>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Step {
+pub struct Step {
     pub expected: Expected,
     pub path: String,
     pub action: Action,
     pub reason: &'static str,
 }
 #[derive(Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Plan {
+pub struct Plan {
     pub steps: Vec<Step>,
     pub transfer_bytes: u64,
 }
@@ -77,18 +123,25 @@ fn decide(
     Ok(Some(decision))
 }
 
-pub(super) fn plan(base: &Baseline, local: &Manifest, remote: &Manifest) -> Result<Plan> {
+pub fn plan(
+    base: &Baseline,
+    local: Result<Inventory<'_>>,
+    remote: Result<Inventory<'_>>,
+) -> Result<Plan> {
     use Action::*;
+    let local = local?.0;
+    let remote = remote?.0;
     let paths = base
         .keys()
-        .chain(local.files.keys())
-        .chain(remote.files.keys())
+        .map(String::as_str)
+        .chain(local.keys().copied())
+        .chain(remote.keys().copied())
         .collect::<BTreeSet<_>>();
     let mut steps = Vec::new();
     let mut transfer_bytes = 0u64;
     for path in paths {
-        let l = local.files.get(path).map(|f| &f.content);
-        let r = remote.files.get(path).map(|f| &f.content);
+        let l = local.get(path).copied();
+        let r = remote.get(path).copied();
         let Some((action, reason)) = decide(base.get(path), Ok(l), Ok(r))? else {
             continue;
         };
@@ -117,7 +170,7 @@ pub(super) fn plan(base: &Baseline, local: &Manifest, remote: &Manifest) -> Resu
                     local: l.cloned(),
                     remote: r.cloned(),
                 },
-                path: path.clone(),
+                path: path.to_owned(),
                 action,
                 reason,
             },

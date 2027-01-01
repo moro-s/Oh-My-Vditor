@@ -101,6 +101,10 @@ for(let round=0;round<=5;round++){
       await ready(()=>count()==="998 篇 · 1008 处");
       return {first,hot,query,cancel,update:clock()-saved};
     },names);
+    // The editor replaces the initial relative URL with the verified local
+    // resource. Require a decoded fixture before allowing that request to abort.
+    await p.waitForFunction(()=>Array.from(document.querySelectorAll("#editor img"))
+      .some(img=>img.naturalWidth===128 && img.naturalHeight===128 && img.currentSrc.startsWith("blob:")));
     const actual=await p.evaluate(async names=>{
       const {nodes,epoch}=window.measureTree;
       const paths=new Map(nodes.map(n=>[n.id,n.path])),ids=new Map(nodes.map(n=>[n.path,n.id]));
@@ -117,7 +121,7 @@ for(let round=0;round<=5;round++){
     assert.deepEqual(actual,updated);
     console.log(round,{base,before,after:digest(actual),...times});
     if(round)stats.push(times);
-  },{benchmark:true,prepare:d=>register(d,{perf:dir})});
+  },{benchmark:true,replacedImage:"http://tauri.localhost/0000.png",prepare:d=>register(d,{perf:dir})});
 }
 for(const [name,limit] of Object.entries({first:30000,hot:300,query:300,update:2000,cancel:2000})){
   const data=stats.map(r=>r[name]).sort((a,b)=>a-b);

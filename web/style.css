@@ -145,7 +145,7 @@ kbd{font:11px "Segoe UI",sans-serif;border:1px solid color-mix(in srgb,var(--mut
 .format .vditor-hint,.vditor .vditor-hint{background:var(--panel);border:1px solid var(--line);color:var(--fg);box-shadow:0 6px 24px #1115}
 .format .vditor-hint button{color:var(--fg)}
 .format .vditor-hint button:hover{background:var(--hover)}
-.mode{display:flex;align-items:center;flex:none;gap:3px}
+.mode{display:flex;align-items:center;flex:none;gap:3px;margin-left:auto}
 .mode button{width:30px;height:26px;border-radius:5px;color:var(--muted)}
 .mode button:hover{background:transparent;color:var(--fg)}
 .mode button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
@@ -210,8 +210,11 @@ footer .sep{height:12px;margin:0 -5px}
 .popup button>.lucide{color:var(--muted);width:15px}
 .popup button>.check,.popup button[aria-expanded=true]>.lucide{color:var(--accent)}
 .popup button[aria-expanded=true]{background:var(--selection);color:var(--fg);border-radius:3px}
-.formats{min-width:174px;z-index:21}
-.formats .extension{flex:none;color:var(--muted);font-size:12px}
+#formats{width:min(178px,calc(100vw - 12px));z-index:21}
+#formats .extension{flex:none;margin-left:auto;text-align:right;color:var(--muted);font-size:12px}
+#formats.recentSpaces{width:min(300px,calc(100vw - 12px))}
+#formats.recentSpaces button{flex-direction:column;align-items:stretch;gap:4px}
+#formats.recentSpaces button>span{max-width:none;flex:none}
 #popup hr{border:0;border-top:1px solid var(--line)}
 #popup .danger,#popup .danger .lucide{color:#f2878d}
 .light #popup .danger,.light #popup .danger .lucide{color:#b42432}
@@ -227,7 +230,7 @@ dialog::backdrop{background:#07091088}
 dialog .caption{border-bottom:1px solid var(--line);padding:0 22px}
 dialog .caption button{padding:6px}
 #content{padding:6px 22px 20px;line-height:1.8;font-size:14px;color:var(--text)}
-#content input:not([type=range]),#content select{width:100%;padding:8px 10px;background:var(--soft);border-radius:5px;border:1px solid var(--line);font:inherit;color:var(--fg);line-height:1.45}
+#content input:not([type=range],[type=checkbox]),#content select{width:100%;padding:8px 10px;background:var(--soft);border-radius:5px;border:1px solid var(--line);font:inherit;color:var(--fg);line-height:1.45}
 #content input:focus,#content select:focus{outline:1px solid var(--accent)}
 #content input:read-only{color:var(--muted)}
 .field{display:grid;gap:5px;margin:13px 0;font-size:13px}
@@ -238,9 +241,9 @@ dialog.preferences{width:min(676px,96vw)}
 #tabs .lucide{width:16px;color:var(--muted)}
 #tabs .active{color:var(--fg);font-weight:600;background:var(--selection);border-radius:3px}
 #tabs .active .lucide{color:inherit}
-#settingsPane{min-height:0;background:var(--back);padding:20px 26px;display:flex;flex-direction:column;overflow:auto}
+#settingsPane{min-width:0;min-height:0;background:var(--back);padding:20px 26px;display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden}
 #settingsTitle{margin:0 0 12px;font-size:17px;color:var(--fg)}
-#options{display:flex;flex:1;flex-direction:column;min-height:0}
+#options{display:flex;flex:1 0 auto;flex-direction:column;min-width:0}
 #options .actions{margin-top:auto;padding-top:16px;flex:none}
 #options .field{margin:6px 0}
 #options .context{margin:0 0 6px}
@@ -351,7 +354,7 @@ footer{white-space:nowrap}
 .savePrefs{overflow:auto;padding-right:6px;font-size:13px}
 .savePrefs label{min-height:39px}
 #content .savePrefs select{width:145px;padding:4px 7px}
-#content .savePrefs input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
+#content input[type=checkbox]{flex:none;width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
 @media(max-width:900px){footer #compare~*{display:none}}
 /* Local library and workspace settings */
 #space{min-width:0}
@@ -361,9 +364,12 @@ footer{white-space:nowrap}
 .skipped summary{color:var(--accent);cursor:pointer}
 .bookHit,.workspaceName{display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:5px;padding:9px 10px;width:100%;font-size:13px}
 .bookHit small,.workspaceName small{font-size:12px;color:var(--muted)}
-.workspaceRow,.bookButtons,.restoreBook,.scanProgress{display:flex;align-items:center;gap:8px}
-.workspaceName{min-width:0;overflow-wrap:anywhere}
-.workspaceRow>.tool{flex:none}
+.bookButtons,.restoreBook,.scanProgress{display:flex;align-items:center;gap:8px}
+.restoreBook{justify-self:start;cursor:pointer}
+.workspaceRow{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto auto;gap:4px}
+.workspaceName{min-width:0;overflow:hidden}
+.workspaceName span,.workspacePath{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.workspacePath{display:block;direction:rtl;text-align:left;font-size:12px;color:var(--muted)}
 .bookButtons{flex-wrap:wrap}
 .bookButtons button,.scanProgress button{background:var(--soft);padding:7px 12px;gap:6px}
 .bookButtons .primary{background:var(--accent);color:var(--top)}
@@ -371,7 +377,6 @@ footer{white-space:nowrap}
 .bookManager p{margin:0}
 .bookManager .hint,.restoreBook{font-size:13px;line-height:1.65}
 .scanProgress{position:fixed;z-index:60;top:62px;left:50%;transform:translateX(-50%);background:var(--back);border:1px solid var(--line);box-shadow:0 6px 24px #0004;border-radius:8px;padding:10px 14px}
-#formats .extension:empty{display:none}
 #formats button>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45vw}
 
 #change{width:min(460px,92vw);overflow-wrap:anywhere}
@@ -406,7 +411,7 @@ footer{white-space:nowrap}
 .reportItem span{max-width:100%}
 #left .caption .tool.on{color:var(--accent)}
 
-.refTools{display:flex;margin-left:auto;flex:none}
+.refTools{display:flex;flex:none}
 .refTools .tool{min-width:24px;min-height:24px}
 #right .refTabs{gap:3px;padding:0 9px}
 .refTabs button{min-height:28px;min-width:28px;padding:0 7px;font-size:13px;color:var(--muted)}

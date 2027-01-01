@@ -24,10 +24,17 @@ const steps=computed(()=>s.view?.plan.steps??[]);
 const full=computed(()=>chosen.value.length===steps.value.length);
 const picked=computed(()=>steps.value.filter((_,i)=>chosen.value.includes(i)));
 const remove=(step:Step)=>step.action.startsWith("delete");
-const blocked=computed(()=>!s.view||s.working||(!chosen.value.length&&steps.value.length>0)||
+const blocked=computed(()=>!s.view?.writable||s.working||(!chosen.value.length&&steps.value.length>0)||
   (full.value?!!s.review?.pending.length||!!Object.keys(s.review?.edits??{}).length&&!approved.value:
     picked.value.some(st=>remove(st)||st.action==="conflict"))||
-  picked.value.some(st=>remove(st)&&!deletes.value.includes(st.path)));
+  (!resolving.value&&picked.value.some(st=>remove(st)&&!deletes.value.includes(st.path))));
+const resolving=computed(()=>s.info.endpoint==="WebDAV"&&full.value&&(s.review||s.view?.resume));
+const why:Record<string,string>={
+  added_local:"本机新增",added_remote:"远端新增",modified_local:"本机修改",modified_remote:"远端修改",
+  removed_local:"本机已删除",removed_remote:"远端已删除",concurrent_add:"同名新增",concurrent_edit:"两端均修改",
+  removed_local_modified_remote:"本机删除，远端修改",modified_local_removed_remote:"远端删除，本机修改",
+  same_content:"内容相同",both_absent:"两端均已删除",uncertain_change:"提交结果待确认"
+};
 const compare=computed(()=>current.value&&s.review?.conflicts[current.value.path]);
 const draftText=(text="")=>text.replace(/^\uFEFF/,"").replaceAll("\r\n","\n");
 const original=computed(()=>{
@@ -136,13 +143,13 @@ function bytes(st:Step){
           <label for="mergeBody">合并稿 · 沿用本机 {{compare?.local?.startsWith('\uFEFF')?'UTF-8 BOM':'UTF-8'}} / {{compare?.local?.includes('\r\n')?'CRLF':'LF'}}</label>
           <textarea id="mergeBody" v-model="draft" @compositionstart="composing=true" @compositionend="composing=false" />
         </template>
-        <p v-else-if="compare">保留双方时，另一份会在同一目录另存为冲突副本。</p>
+        <p v-else-if="compare&&current.expected.local&&current.expected.remote">保留双方时，另一份会在同一目录另存为冲突副本。</p>
         <p v-else>一侧已删除，保留改动可将剩余版本恢复到两端。</p>
       </section>
       <div class="actions foot">
         <button id="goBack" @click="cancel">返回</button><span class="spacer"/>
         <button v-if="editing" :disabled="s.working||composing" class="primary" @click="decide({merge:draft})">应用合并稿</button>
-        <template v-else-if="compare">
+        <template v-else-if="compare&&current.expected.local&&current.expected.remote">
           <button v-if="compare.local!=null" @click="editing=true;focus('#mergeBody')">手动合并</button>
           <button :disabled="s.working" @click="decide('keep_remote')">保留双方 · 远端为原件</button>
           <button class="primary" :disabled="s.working" @click="decide('keep_local')">保留双方 · 本机为原件</button>
@@ -153,13 +160,18 @@ function bytes(st:Step){
     <template v-else-if="s.stage==='preview' && s.view">
       <div class="summary" role="status">{{changes||"两端内容一致"}}<span class="spacer"/>预计传输 {{s.view.plan.transfer_bytes}} B</div>
       <section class="body">
+        <p v-if="!s.view.writable">只读比较 · 尚未核验部署或写入能力，不能应用变更。</p>
+        <template v-if="resolving">
+          <p>本次仅处理冲突及关联引用，其他变更需重新比较后确认。</p>
+          <p class="path" v-for="item in s.view.resume?.targets" :key="item.path">继续核验　{{item.path}}</p>
+        </template>
         <div v-for="(st,i) in steps" :key="st.path" class="step">
-          <input type="checkbox" v-model="chosen" :value="i" :aria-label="'选择 '+st.path"/>
+          <input type="checkbox" :disabled="!s.view.writable||!!s.view.resume" v-model="chosen" :value="i" :aria-label="'选择 '+st.path"/>
           <span class="direction"><ArrowUp v-if="st.action==='upload'"/><ArrowDown v-if="st.action==='download'"/><Trash2 v-if="remove(st)"/>{{labels[st.action]}}</span>
-          <span class="path">{{st.path}}</span><small>{{bytes(st)}}</small>
-          <button class="inspect" v-if="st.action==='conflict'" @click="inspect(st,$event)">
+          <span class="path">{{st.path}} <small v-if="st.reason">{{why[st.reason]}}</small></span><small>{{bytes(st)}}</small>
+          <button class="inspect" v-if="st.action==='conflict'&&s.review" @click="inspect(st,$event)">
             <Check v-if="s.choices.decisions[st.path]"/>{{s.choices.decisions[st.path]?"已处理":"查看差异"}}</button>
-          <label v-if="remove(st)"><input type="checkbox" v-model="deletes" :value="st.path"/>确认删除</label>
+          <label v-if="remove(st)&&!resolving&&s.view.writable"><input type="checkbox" v-model="deletes" :value="st.path"/>确认删除</label>
         </div>
         <p v-if="!full">只可单独执行无依赖的上传、下载和对齐。删除与冲突需整批确认。</p>
         <template v-else-if="s.review">
@@ -176,13 +188,15 @@ function bytes(st:Step){
           </template>
         </template>
         <section v-if="skipped.length"><strong>已跳过 {{skipped.length}} 项</strong>
+          <button v-if="s.view.writable&&s.info.endpoint==='WebDAV'&&skipped.some(x=>x.reason==='confirmation')"
+            :disabled="s.working||!!s.review||!!s.view.resume" @click="s.compare(false,true)">纳入笔记引用的同目录图片并重新比较</button>
           <p class="path" v-for="item in skipped" :key="item.side+item.path">{{item.side==="local"?"本机":"远端"}} · {{item.path}} · {{reasons[item.reason]||"已排除"}}</p>
         </section>
       </section>
       <div class="actions foot">
-        <span>已选 {{chosen.length}} / {{steps.length}}</span><span class="spacer"/>
+        <span v-if="s.view.writable&&!resolving">已选 {{chosen.length}} / {{steps.length}}</span><span class="spacer"/>
         <button @click="cancel">取消</button><button :disabled="s.working||Object.values(s.choices.decisions).some(d=>typeof d==='object')" @click="s.compare()">重新比较</button>
-        <button :disabled="!!blocked" class="primary" @click="s.confirm(chosen,deletes)">{{steps.length?"确认同步":"完成核对"}}</button>
+        <button v-if="s.view.writable" :disabled="!!blocked" class="primary" @click="s.confirm(chosen,resolving?[]:deletes)">{{resolving?"确认处理冲突":steps.length?"确认同步":"完成核对"}}</button>
       </div>
     </template>
     <template v-else>
@@ -195,7 +209,12 @@ function bytes(st:Step){
       <div class="actions foot">
         <button v-if="s.editable&&s.working&&!s.stopping" @click="editDuringUpload">继续编辑当前笔记</button>
         <button :disabled="s.stopping" @click="cancel">{{s.working?"取消":"关闭"}}</button>
-        <button class="primary" v-if="s.stage==='failed'||s.stage==='partial'" :disabled="s.working"
+        <template v-if="s.error==='state'||s.error==='backup'">
+          <button v-if="s.canExport" :disabled="s.working" @click="s.exportLocal()">导出本机已保存稿</button>
+          <button :disabled="s.working" @click="s.repair('rebuild')">隔离并重建</button>
+        </template>
+        <button class="primary" v-if="s.error==='pending'||s.error==='unknown-result'" :disabled="s.working" @click="s.repair('recover')">复核提交结果</button>
+        <button class="primary" v-else-if="s.stage==='failed'||s.stage==='partial'" :disabled="s.working"
           @click="s.error==='rescan'?s.retryScan():s.compare(s.error==='unsaved')">{{s.error==="rescan"?"重新扫描":s.error==="unsaved"?"保存并比较":"重新比较"}}</button>
       </div>
     </template>

@@ -5,16 +5,17 @@ type Workspace = ReturnType<typeof useWorkspace>;
 type Books = ReturnType<typeof useBooks>;
 type Preview = {token:string; writable:boolean; items:Record<string,string>};
 type Choice = {selected?:number[]; edits?:string[]; updates?:boolean; confirm_deletes?:string[]};
+type Review = {decisions:Record<string,string|{merge:string}>;picks?:Record<string,"local"|"remote">};
 type Outcome = {refresh?:boolean;error?:string; verified:number; downloads:Record<string,string>};
 type Transport = {
   preview():Promise<Preview>;
   cancel():Promise<void>;
-  confirm(token:string,choice:Choice):Promise<Outcome>;
+  review?(token:string,choices:Review):Promise<Preview>;
+  confirm(token:string,choice:Choice,stillCurrent:()=>Promise<boolean>):Promise<Outcome>;
   open(epoch:string,id:string):Promise<FileData>;
 };
 
-// No transport in the ordinary application. The isolated driver binds one
-// instance to one authorized workspace. No Markdown or draft crosses the pipe.
+// One session per authorized workspace. Only saved content is eligible.
 export function syncSession(w:Workspace,b:Books,io:Transport) {
   const key=b.key;
   let pending:{epoch:string; revisions:string; preview:Preview}|undefined;
@@ -93,6 +94,22 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
     });
   }
 
+  function review(choices:Review){
+    return exclusive(async()=>{
+      const plan=pending;
+      if(!plan || !io.review)throw Error("stale");
+      try{
+        await drain(false);
+        if(plan.epoch!==w.book || revisions()!==plan.revisions)throw Error("stale");
+        const result=await io.review(plan.preview.token,choices);
+        check();
+        if(plan.epoch!==w.book || revisions()!==plan.revisions)throw Error("stale");
+        plan.preview=result;
+        return result;
+      }catch(e){await invalidate();throw e;}
+    });
+  }
+
   // Scanning rotates the epoch and clears indexStatus before scheduling
   // its own index job. Starting another here would invalidate that job.
   function waitForIndex(epoch:string){
@@ -166,7 +183,15 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
         if(!plan.preview.writable)throw Error("unsupported");
       }catch(e){await invalidate();throw e;}
       pending=undefined;
-      const result=await io.confirm(plan.preview.token,choice);
+      // A download can outlive the original drain. Recheck the same tabs,
+      // workspace and save channels immediately before replacing local bytes.
+      const stillCurrent=async()=>{
+        try{
+          await drain(false);
+          return plan.epoch===w.book && revisions()===plan.revisions;
+        }catch{return false;}
+      };
+      const result=await io.confirm(plan.preview.token,choice,stillCurrent);
       for(const node of b.nodes){
         const sha256=result.downloads[node.path], flags=b.prefs.notes[node.id];
         if(sha256 && flags)remap.set(node.path,{sha256,star:flags.star,tags:flags.tags.slice()});
@@ -177,11 +202,19 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
       return result.verified;
     });
   }
+  function repair(operation:()=>Promise<{refresh?:boolean}>){
+    return exclusive(async()=>{
+      await invalidate();
+      await drain(false);
+      const result=await operation();
+      if(result.refresh)await rescan();
+    });
+  }
   function retryScan(){
     return exclusive(async()=>{
       if(!needsScan)throw Error("no-rescan");
       await rescan();
     });
   }
-  return {preview,confirm,cancel:()=>exclusive(invalidate),retryScan};
+  return {preview,review,confirm,repair,cancel:()=>exclusive(invalidate),retryScan};
 }
