@@ -5,6 +5,7 @@ import {useWorkspace} from "./workspace";
 import {useBooks} from "./books";
 import {useSyncPanel} from "./syncPanel";
 import {invoke} from "./persistence";
+import GitRuntime from "./GitRuntime.vue";
 defineEmits<{workspace:[]}>();
 const b=useBooks(),sync=useSyncPanel(),w=useWorkspace();
 const target=ref(sync.info.endpoint),message=ref("");
@@ -26,7 +27,10 @@ async function save(){
       <p>同步尚未启用。请先打开笔记库，单独打开的文件不会参与同步。</p>
       <button @click="$emit('workspace')">打开工作区设置</button>
     </template>
-    <WebDavSettings v-else-if="!sync.endpoints.length" :key="w.book" :epoch="w.book!"/>
+    <template v-else-if="!sync.endpoints.length">
+      <WebDavSettings :key="w.book" :epoch="w.book!"/>
+      <GitRuntime v-if="w.book" :key="'git-'+w.book" :epoch="w.book"/>
+    </template>
     <template v-else>
       <label>选择后端<select v-model="target" :disabled="sync.working" @change="message=''">
         <option value="">仅本地</option><option v-for="name in sync.endpoints" :key="name">{{ name }}</option>
