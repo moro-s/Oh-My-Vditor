@@ -5,6 +5,10 @@ import { FilePlus2, FolderPlus, FolderOpen, Save, Star, Tags, Folder, FilePenLin
   ArrowLeftRight, PanelLeft, PanelRight, Columns3, History } from "@lucide/vue";
 import Menu, { type Item } from "./Menu.vue";
 import Preferences from "./Preferences.vue";
+import SyncDialog from "./SyncDialog.vue";
+import {useSyncPanel} from "./syncPanel";
+import {RefreshCw} from "@lucide/vue";
+const sync=useSyncPanel();
 import { desktop, dirty, shortcuts, useWorkspace, type Action, type FileData, type Note } from "./workspace";
 
 const emit=defineEmits<{files:[kind:string]}>();
@@ -124,6 +128,10 @@ function restore(n: Note) {
   w.select(n);
   dialog.value?.close();
 }
+function synchronize(){
+  if(sync.info.endpoint)void sync.compare();
+  else preferences("同步");
+}
 function preferences(page = "外观与编辑") { settings.value = page; }
 function run(action: Action) {
   if(w.book && action==="folder") return books.edit("folder");
@@ -169,7 +177,10 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
   const menus: Record<string, Item[]> = {
     文件: [command("open", FolderOpen), ...newItems, { ...command("save", Save), run: n && (() => file("save")) },
       {...command("saveAs"),label:n?.node?"另存副本":"另存为",run:n && (()=>file("saveAs"))},
-      output, {label:"最近打开",run:()=>emit("files","最近打开")},
+      output, {label:"同步",icon:RefreshCw,run:()=>{
+        document.querySelector<HTMLButtonElement>("#menus button")?.focus();
+        synchronize();
+      }}, {label:"最近打开",run:()=>emit("files","最近打开")},
       {label:"恢复草稿",run:()=>emit("files","恢复草稿")},
       {label:"历史版本",run:n?.handle ? ()=>emit("files","历史版本") : undefined},
       {label:"比较磁盘版本",run:n?.handle ? ()=>emit("files","比较磁盘版本") : undefined},
@@ -227,11 +238,12 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
   }
   menu.value?.show(event, menus[kind]);
 }
-defineExpose({ show, compare, create, edit, run, preferences });
+defineExpose({ synchronize, show, compare, create, edit, run, preferences });
 </script>
 
 <template>
   <Menu ref="menu"/>
+  <SyncDialog v-if="sync.visible"/>
   <Preferences v-if="settings" :page="settings" @close="settings = ''"/>
   <dialog id="review" ref="review">
     <form class="caption" method="dialog"><strong>源码对比</strong><span class="spacer"></span><button>关闭</button></form>

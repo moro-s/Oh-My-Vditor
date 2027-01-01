@@ -31,6 +31,9 @@ pub mod members;
 pub mod operations;
 #[path = "organize.rs"]
 pub mod organize;
+#[cfg(test)]
+#[path = "sync/mod.rs"]
+mod sync;
 
 type Result<T> = std::result::Result<T, String>;
 fn token() -> String {

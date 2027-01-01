@@ -15,6 +15,8 @@ import EditorPane from "./EditorPane.vue";
 import { actions, defaults, desktop, dirty, keyName, ranges, useWorkspace } from "./workspace";
 
 import { useBooks } from "./books";
+import {useSyncPanel} from "./syncPanel";
+const sync=useSyncPanel();
 const w = useWorkspace();
 const books=useBooks();
 const refs=useCitations();
@@ -92,9 +94,14 @@ function drag(e: PointerEvent, key: "l" | "r" | "h") {
   };
   grip.onlostpointercapture = () => { grip.onpointermove = null; };
 }
+function tabLabel(n:typeof w.opened[number]){
+  const name=n.relative && w.opened.some(t=>t.name===n.name && t.id!==n.id) ? n.relative : n.name;
+  const chars=Array.from(name);
+  return p.wrapTabs && chars.length>20 ? [chars.slice(0,-6).join(""),chars.slice(-6).join("")] : [name];
+}
 function keydown(e: KeyboardEvent) {
   if (e.key==="Tab" && !e.ctrlKey && !e.altKey && !e.isComposing) {
-    const modal=document.querySelector<HTMLDialogElement>("dialog[open]");
+    const modal=document.querySelector<HTMLDialogElement>("dialog[open]:not(.docked)");
     if (modal) {
       const items=[...modal.querySelectorAll<HTMLElement>("button:enabled,input:enabled,textarea:enabled,select:enabled")]
         .filter(el=>el.tabIndex>=0 && el.getClientRects().length);
@@ -159,11 +166,11 @@ onMounted(async () => {
       <button class="tool" title="全局设置" @click="controls?.preferences()"><Settings/></button>
     </div>
   </header>
-  <div id="layout" :inert="w.busy">
-    <Library @menu="(e,type,target) => controls?.show(e,type,target)" @create="group => controls?.create(group)" @drag="drag" @settings="page => controls?.preferences(page)"
+  <div id="layout" :inert="w.busy && (!sync.editable || sync.editable!==w.current)">
+    <Library :inert="w.busy" @synchronize="controls?.synchronize()" @menu="(e,type,target) => controls?.show(e,type,target)" @create="group => controls?.create(group)" @drag="drag" @settings="page => controls?.preferences(page)"
       @tags="controls?.edit('编辑标签', w.active)"/>
     <main>
-      <div id="tabStrip" :class="{wrapTabs:p.wrapTabs}">
+      <div id="tabStrip" :inert="w.busy" :class="{wrapTabs:p.wrapTabs}">
         <Menu ref="tabMenu"/>
         <button v-if="overflow" class="tabArrow" title="向前滚动" :disabled="!previous" @click="scrollByTab(-1)"><ChevronLeft/></button>
         <div id="documents" ref="documents" @wheel="wheel" @scroll="measure">
@@ -171,7 +178,7 @@ onMounted(async () => {
             @contextmenu.prevent="controls?.show($event,'tab',n)">
             <button class="pinTab" :title="n.pinned ? '取消固定' : '固定标签'" @click="n.pinned = !n.pinned">
               <Pin class="pin"/><FileText class="file"/></button>
-            <button class="tabTitle" :title="n.relative || n.name" @click="w.select(n)"><span class="truncate">{{ n.relative && w.opened.some(t=>t.name===n.name && t.id!==n.id) ? n.relative : n.name }}</span>
+            <button class="tabTitle" :title="n.relative || n.name" @click="w.select(n)"><span v-for="(part,i) in tabLabel(n)" :key="i" :class="i?'tabEnd':'truncate'">{{ part }}</span>
               <i v-if="dirty(n)" class="dot"/></button>
             <button class="closeTab" v-if="!n.pinned" title="关闭标签" @click="w.close(n)"><X/></button>
           </div>
@@ -188,7 +195,7 @@ onMounted(async () => {
       <EditorPane v-for="n in w.opened" :key="n.id+'-'+n.epoch" :note="n" :active="w.current === n.id"
         @more="controls?.show($event,'more',n)"/>
     </main>
-    <aside id="right" @keydown.alt.left.prevent="refs.goBack">
+    <aside id="right" :inert="w.busy" @keydown.alt.left.prevent="refs.goBack">
       <div class="caption" :class="{refTabs:w.book}">
         <template v-if="w.book">
           <button :aria-pressed="!refs.visible" @click="refs.hide">目录</button>

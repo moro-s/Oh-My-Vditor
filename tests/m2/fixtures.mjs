@@ -13,7 +13,7 @@ const word = value => {
   b.writeUInt32BE(value);
   return b;
 };
-function png(width, color) {
+export function png(width, color) {
   const chunk = (type, data) => {
     const bytes = Buffer.concat([Buffer.from(type),data]);
     return Buffer.concat([word(data.length),bytes,word(crc32(bytes))]);
@@ -28,7 +28,7 @@ function png(width, color) {
   ]);
 }
 
-function pdf() {
+export function pdf() {
   let doc = "%PDF-1.4\n";
   const offsets = [];
   for (const entry of ["/Type /Catalog /Pages 2 0 R", "/Type /Pages /Count 1 /Kids [3 0 R]",
@@ -57,7 +57,7 @@ export function manifest(root) {
   return {version:1, digest:hash(JSON.stringify(rows)), rows};
 }
 
-function performanceLibrary(put) {
+export function performanceLibrary(put) {
   for (let i=0;i<1000;i++) {
     const id = number(i);
     const prefix = "P/组"+number(Math.floor(i/50))+"/";

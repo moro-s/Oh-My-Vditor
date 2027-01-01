@@ -5,11 +5,13 @@ import { Library, Plus, ChevronRight, ChevronDown, Search, NotebookText, Folder,
 import { useWorkspace, tagColor, dirty, type Note } from "./workspace";
 import BookTree from "./BookTree.vue";
 import { useBooks } from "./books";
+import {useSyncPanel} from "./syncPanel";
+const sync=useSyncPanel();
 const books=useBooks();
 const w = useWorkspace();
 defineEmits<{
   menu: [event: MouseEvent, type: "folder" | "note" | "new" | "space", target?: Note | string];
-  settings: [page: string]; tags: []; create: [folder: string]; drag: [event: PointerEvent, key: "l" | "h"];
+  synchronize: []; settings: [page: string]; tags: []; create: [folder: string]; drag: [event: PointerEvent, key: "l" | "h"];
 }>();
 const sorted = ref(false);
 const tags = computed(() => Array.from(new Set(w.live.flatMap(n => n.tags))));
@@ -78,8 +80,8 @@ function fold(folder: string) {
       </div>
     </div>
     </template>
-    <div id="syncBar"><button id="sync" @click="$emit('settings','同步')"><RefreshCw/>同步</button>
-      <button id="syncStatus" @click="$emit('settings','同步')">仅本地</button></div>
+    <div id="syncBar"><button id="sync" @click="$emit('synchronize')"><RefreshCw/>同步</button>
+      <button id="syncStatus" @click="$emit('settings','同步')">{{ sync.status }}</button></div>
     <div id="leftGrip" class="grip" @pointerdown="$emit('drag',$event,'l')" @dblclick="w.prefs.l = 286"></div>
   </aside>
 </template>

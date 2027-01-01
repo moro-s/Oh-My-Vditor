@@ -1,3 +1,18 @@
+/* WebView2 uses native arrows for scrollbar-width:thin. Keep the drag
+   target wider than the painted thumb, and leave high contrast to Windows. */
+@media (forced-colors:none){
+  body{--rail-thumb:#a3b4cc66;--rail-hover:#b6c6ddaa}
+  body.light{--rail-thumb:#586e884f;--rail-hover:#435b7799}
+  body ::-webkit-scrollbar{width:10px;height:10px;background:transparent}
+  body ::-webkit-scrollbar-track,body ::-webkit-scrollbar-corner{background:transparent}
+  body ::-webkit-scrollbar-button{display:none;width:0;height:0}
+  body ::-webkit-scrollbar-thumb{
+    border:2px solid transparent;border-radius:10px;background:var(--rail-thumb);
+    background-clip:padding-box;min-height:26px;min-width:26px
+  }
+  body ::-webkit-scrollbar-thumb:hover{background-color:var(--rail-hover)}
+  body ::-webkit-scrollbar-thumb:active{background-color:var(--accent)}
+}
 /* Theme and density are independent of editor typography. */
 body{
   --selection:color-mix(in srgb,var(--fg) 8%,var(--panel));
@@ -88,9 +103,16 @@ dialog .caption button,#labels button.tool,#right .tool,.pinTab,.closeTab,#tabAd
 #tabStrip .popup{width:min(415px,85vw)}
 #tabStrip .popup button{white-space:normal;overflow-wrap:anywhere}
 #tabStrip .popup button span{max-width:none}
-.wrapTabs #documents{height:auto;flex-wrap:wrap;align-content:flex-start;max-height:calc(var(--tab) * 3);overflow:auto;scrollbar-width:thin}
-.wrapTabs .docTab{max-width:min(320px,100%);border-bottom:1px solid var(--line)}
-.wrapTabs .tabTitle{max-width:245px}
+.wrapTabs #documents{
+  display:grid;flex:1;grid-template-columns:repeat(auto-fit,minmax(min(176px,100%),1fr));
+  height:auto;max-height:calc(var(--tab) * 3);overflow:hidden auto;
+  scrollbar-width:none;scroll-snap-type:y proximity;overscroll-behavior:contain
+}
+.wrapTabs #documents::-webkit-scrollbar{display:none}
+.wrapTabs .docTab{min-width:0;max-width:100%;scroll-snap-align:start;border-bottom:1px solid var(--line)}
+.wrapTabs .tabTitle{flex:1;max-width:none;justify-content:flex-start;gap:0}
+.wrapTabs .tabEnd{flex:none;white-space:pre}
+.wrapTabs .dot{margin-left:4px}
 .docTab .tabTitle:focus-visible:after{content:attr(title);position:fixed;z-index:12;top:calc(var(--bar) + 3 * var(--tab));left:50%;transform:translateX(-50%);max-width:70vw;white-space:normal;overflow-wrap:anywhere;padding:6px 12px;border:1px solid var(--line);background:var(--panel);box-shadow:var(--lift);border-radius:var(--radius);pointer-events:none}
 #list .dropTarget{background:var(--on);outline:1px solid var(--accent);outline-offset:-1px}
 .dragLabel{position:fixed;z-index:35;pointer-events:none;max-width:205px;padding:7px 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--on);color:var(--accent);border:1px solid var(--accent);box-shadow:var(--lift);border-radius:var(--radius);font-size:12px}
