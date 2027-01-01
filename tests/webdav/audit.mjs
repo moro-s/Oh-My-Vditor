@@ -124,7 +124,44 @@ if(process.argv.includes("--snapshot")){
   assert.equal(record.candidate,candidate);assert.equal(record.baseline,original);
   assert.deepEqual(record.dependencies,dependencies);
   assert.equal(git("rev-parse",record.commit),record.commit);
-  assert.equal(git("diff","--name-only",record.commit,"--","web","src-tauri","scripts","package.json","tests",":(exclude)"+snapshot),"");
+  const revision=record.manual?.commit??record.commit;
+  if(record.manual){
+    // Preserve the original delivery build and guard the exact test-only follow-up.
+    assert.equal(git("rev-parse",revision),revision);
+    assert.deepEqual(git("diff","--name-only",record.commit,revision,"--","web","src-tauri","scripts","package.json","tests",":(exclude)"+snapshot).split("\n"),
+      ["tests/webdav/audit.mjs","tests/webdav/manual.mjs","tests/webdav/workspace.mjs"]);
+    for(const key of ["entry","ime"]){
+      const row=record.manual[key],path=file(row.run,"dav06.json");
+      assert.equal(digest(path),row.sha256);
+      const e=JSON.parse(text(path));
+      assert.equal(e.id,"DAV06."+key);
+      assert.equal(e.binary,record.manual.worker);
+      assert.deepEqual(e.errors,[]);
+      const steps=e.trace.filter(t=>t.step);
+      if(key==="entry"){
+        assert.equal(steps.length,8);
+        for(const [i,t] of steps.entries()){
+          assert.equal(t.kind,["single","local","readonly","writable"][i>>1]);
+          assert.equal(t.focus,i%2?"文件":"同步");
+          assert.equal(t.writes,0);
+          assert.equal(t.requests===0,i<4);
+          assert.ok(t.events.some(v=>v[0]==="click"&&v[1]===(i%2?"menu":"sidebar")));
+        }
+      }else{
+        assert.deepEqual(steps.map(t=>t.step),["mouse","keyboard","escape","choose","enter","discard"]);
+        assert.ok(steps[5].draftRetained&&steps[5].returned);
+        for(const t of steps.slice(2,5)){
+          assert.ok(t.stillEditing&&t.events.some(v=>v[0]==="compositionstart"));
+          assert.ok(t.events.some(v=>v[0]==="compositionend"));
+          assert.ok(t.events.some(v=>v[1]==="insertCompositionText"||
+            v[0]==="observed"&&v[1].some(x=>x[0]==="input"&&x[1]&&x[2]==="insertCompositionText")));
+        }
+        assert.deepEqual(content(e.A),content(e.files));
+        assert.deepEqual(content(e.B),content(e.files));
+      }
+    }
+  }
+  assert.equal(git("diff","--name-only",revision,"--","web","src-tauri","scripts","package.json","tests",":(exclude)"+snapshot),"");
   const report=text("docs/M4.md");
   assert.ok(report.includes(record.commit.slice(0,7))&&report.includes(candidate));
   for(const [prefix,path] of [["SY","M3"],["DAV","M4"]]){
@@ -158,6 +195,6 @@ if(process.argv.includes("--snapshot")){
   }
   const absent=missing(verified,logs);
   console.log("Local evidence",verified.length,"logs",logs.length,"negative control: rollback missing -> pending");
-  console.log("Missing or failed",absent,"manual and GitHub download pending");
+  console.log("Missing or failed",absent,record.manual?"DAV06.1 and DAV06.4 recorded, physical DPI deferred, GitHub download pending":"manual and GitHub download pending");
   if(absent.length)process.exitCode=1;
 }

@@ -54,7 +54,9 @@ async function desktop(id,test,options={}){
         assert.equal((await remote()).http.length,0);
       };
       if(id==="DAV06.sim")await entrances();
+      await options.entrance?.({...ctx,p,pid},"single");
       await pick(p);
+      await options.entrance?.({...ctx,p,pid},"local");
       if(id==="DAV06.sim")await entrances();
       await p.locator("#sync").click();
       const ui=p.locator("#dav");
@@ -75,6 +77,11 @@ async function desktop(id,test,options={}){
       };
       let failure;
       try{
+        if(options.entrance){
+          await leave();
+          await options.entrance({...ctx,p,pid},"readonly");
+          await settings();
+        }
         if(id==="DAV06.2"||id==="DAV06.sim"){
           await leave();
           assert.equal(Object.keys(await preview(p,true)).length,5);
@@ -98,7 +105,7 @@ async function desktop(id,test,options={}){
         await close(p);
         const b=await ctx.connect("B");
         assert.equal((await b.sync()).verified,5);
-        await test({...ctx,p,context,profile,base,settings,leave,probe,system,click});
+        await test({...ctx,p,context,profile,pid,base,settings,leave,probe,system,click});
         const next=await b.preview();
         const confirm_deletes=next.plan.steps.filter(s=>s.action==="delete_local").map(s=>s.path);
         await b.confirm(next,{approval:{updates:true,confirm_deletes}});
