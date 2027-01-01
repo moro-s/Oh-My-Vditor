@@ -26,16 +26,17 @@ async function preview(p,viaMenu=false){
 async function confirm(p,stage="complete",error=""){
   await button(p,"确认同步");await expect(p,stage,error);
 }
-async function desktop(id,test){
+async function desktop(id,test,options={}){
   await example(id,async ctx=>{
     const {worker,setup,caseId,accounts,root,remote,trace}=ctx;
+    await options.prepare?.(ctx);
     const service="https://127.0.0.1:"+setup.edge,directory="R/"+caseId;
     process.env.OMV_TEST_DAV_CA=setup.ca;
     process.env.OMV_TEST_DAV_ROOT=service+"/"+directory;
     process.env.M0_TEST_EXE=worker;
     let profile;
     await runDesktop(async(p,context,pid)=>{
-      p.setDefaultTimeout(12000);
+      p.setDefaultTimeout(options.fresh?120000:12000);
       await p.evaluate(()=>{
         const stores=document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s;
         window.panel=stores.get("syncPanel");window.books=stores.get("books");window.space=stores.get("workspace");
@@ -72,6 +73,7 @@ async function desktop(id,test){
         assert.ok(await p.evaluate(()=>panel.davWritable));
         await leave();
       };
+      let failure;
       try{
         if(id==="DAV06.2"||id==="DAV06.sim"){
           await leave();
@@ -82,6 +84,10 @@ async function desktop(id,test){
           await settings();
         }
         await probe();
+        if(options.fresh){
+          await test({...ctx,p,context,profile,pid,settings,leave,probe});
+          return;
+        }
         const n=writes(await remote()).length;
         const items=await preview(p);
         assert.equal(Object.keys(items).length,5);
@@ -92,7 +98,7 @@ async function desktop(id,test){
         await close(p);
         const b=await ctx.connect("B");
         assert.equal((await b.sync()).verified,5);
-        await test({...ctx,p,context,profile,base,settings,leave,probe});
+        await test({...ctx,p,context,profile,base,settings,leave,probe,system,click});
         const next=await b.preview();
         const confirm_deletes=next.plan.steps.filter(s=>s.action==="delete_local").map(s=>s.path);
         await b.confirm(next,{approval:{updates:true,confirm_deletes}});
@@ -111,15 +117,29 @@ async function desktop(id,test){
         assert.ok(!JSON.stringify(log).includes(accounts.A));
         trace.push(...log);
       }catch(e){
-        console.error(id,await state(p),e.name,e.stack?.match(/workspace.mjs:\d+/)?.[0]);
+        failure=e;
+        console.error(id,await state(p),e.name,e.stack?.match(/[\w-]+\.mjs:\d+/g)?.slice(0,4));
         throw e;
       }finally{
-        if(await p.evaluate(()=>panel.visible)){
-          await idle(p);await p.evaluate(()=>panel.dismiss());
+        try{
+          if(await p.evaluate(()=>panel.visible)){
+            await idle(p);await p.evaluate(()=>panel.dismiss());
+          }
+          if(!await ui.isVisible())await settings();
+          await click("断开绑定");await click("确认断开");
+          await ui.getByText("配置 WebDAV").waitFor({timeout:12000});
+        }catch(cleanup){
+          const code=await p.evaluate(async({service,directory})=>{
+            const call=command=>window.__TAURI__.core.invoke("webdav_settings",{epoch:space.book,command});
+            const {revision,draft}=await call({action:"status"});
+            if(!draft)return "already removed";
+            if(draft.service!==service||draft.directory!==directory||draft.account!=="A")return "different binding";
+            await call({action:"disconnect",revision,remove:true});
+            return "removed by revision";
+          },{service,directory}).catch(e=>String(e));
+          console.error("disconnect fallback",code);
+          throw failure??cleanup;
         }
-        if(!await ui.isVisible())await settings();
-        await click("断开绑定");await click("确认断开");
-        await ui.getByText("配置 WebDAV").waitFor();
         const file=readdirSync(profile).find(n=>/^dav-v1-.*\.json$/.test(n));
         assert.deepEqual(JSON.parse(readFileSync(join(profile,file))),{binding:null,retired:[]});
         assert.equal((await state(p)).info.last,null);
@@ -129,7 +149,8 @@ async function desktop(id,test){
   },{empty:true,isolated:true,edge:true});
 }
 
-await suite(async()=>{
+export {desktop,preview,confirm,expect,suite};
+if(import.meta.main)await suite(async()=>{
   await desktop("DAV06.2",async({p,root,third,remote,base})=>{
     const added="周报.md";
     writeFileSync(root("A/"+N),V.N甲);

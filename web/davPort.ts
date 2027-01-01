@@ -28,8 +28,8 @@ export function davPort(epoch:()=>string,revision:string){
     status:()=>call<Status>({action:"status"}),
     stop:()=>active?signal(active,false):Promise.resolve(),
     cancel:async()=>{ticket=original="";await call({action:"cancel"});},
-    async preview(){
-      const view=await call<View & {last_success:number|null}>({action:"preview"});
+    async preview(_,images){
+      const view=await call<View & {last_success:number|null}>({action:"preview",images});
       ticket=original=view.token;
       view.progress={last_success:view.last_success,error:null,quarantine:null,done:[]};
       return view;

@@ -71,11 +71,21 @@ struct State {
     base: Baseline,
     versions: BTreeMap<String, String>,
     pending: Option<Intent>,
+    // Exclusive creations only. Keep the serialized v2 checksum unchanged
+    // when no group is outstanding.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    awaiting: Vec<Intent>,
     blocked: bool,
     backups: BTreeMap<Uuid, Backup>,
     disputed: Paths,
     batch: Option<Batch>,
     success: Option<u128>,
+}
+
+impl State {
+    fn unverified(&self) -> bool {
+        self.pending.is_some() || !self.awaiting.is_empty()
+    }
 }
 
 #[derive(PartialEq)]
@@ -85,6 +95,7 @@ struct Frame {
     state: State,
 }
 pub(super) struct Ticket {
+    pub(super) siblings: bool,
     id: Uuid,
     issued: Instant,
     frame: Frame,
@@ -92,6 +103,8 @@ pub(super) struct Ticket {
 }
 
 pub(super) struct Session {
+    pub(super) folders: std::collections::HashMap<String, storage::Id>,
+    pub(super) siblings: bool,
     local: Root,
     private: Root,
     remote: Remote,
@@ -118,7 +131,9 @@ fn links(path: &str, bytes: &[u8]) -> Result<Paths> {
     let text = std::str::from_utf8(bytes).map_err(|_| "utf8")?;
     Ok(attachments::links(text)
         .filter_map(|(_, href)| names::target(path, &href).ok())
-        .filter(|p| manifest::attachment(p) && manifest::managed(p))
+        .filter(|p| {
+            manifest::attachment(p) && (manifest::managed(p) || manifest::sibling_image(path, p))
+        })
         .collect())
 }
 
@@ -230,6 +245,8 @@ impl Session {
             private,
             remote,
             binding,
+            folders: Default::default(),
+            siblings: false,
             ticket: None,
         };
         // Opening must still permit local export when the receipt is corrupt.
@@ -237,8 +254,14 @@ impl Session {
     }
     fn save(&self, state: &State) -> Result<()> {
         let sum = hash(serde_json::to_vec(state).map_err(|_| "state")?);
-        vault::store(&self.private.path.join("dav-transfer.json"), &(state, sum))
-            .map_err(|_| "state")?;
+        // Large receipts contain thousands of fields. Flush the serializer
+        // before the atomic writer syncs the temporary file and replaces it.
+        vault::write_atomic(&self.private.path.join("dav-transfer.json"), |file| {
+            let mut output = std::io::BufWriter::new(file);
+            serde_json::to_writer(&mut output, &(state, sum)).map_err(|e| e.to_string())?;
+            output.flush().map_err(|e| e.to_string())
+        })
+        .map_err(|_| "state")?;
         File::options()
             .create(true)
             .append(true)
@@ -258,10 +281,12 @@ impl Session {
         Ok(file)
     }
     fn scan(&self, state: &State) -> Result<Manifest> {
-        Manifest::scan(
+        Manifest::scan_with_images(
             &self.local,
             &Paths::new(),
             &state.base.keys().cloned().collect(),
+            self.siblings,
+            &self.folders,
         )
     }
     async fn snapshot(&self) -> Result<Frame> {
@@ -269,7 +294,7 @@ impl Session {
         if state.blocked {
             return Err("unsafe");
         }
-        if state.pending.is_some() {
+        if state.unverified() {
             return Err("pending");
         }
         self.observe(state).await
@@ -278,7 +303,13 @@ impl Session {
         let local = self.scan(&state)?;
         let mut view = self
             .remote
-            .preview(&local, &state.base, &mut String::new())
+            .compare(
+                &local,
+                &state.base,
+                &mut String::new(),
+                Some(&state.versions),
+                self.siblings,
+            )
             .await?;
         if !view.weak.is_empty() {
             return Err("weak");
@@ -300,7 +331,7 @@ impl Session {
         let _pin = self.private.pin()?;
         let _lock = self.lock()?;
         let mut state = self.load()?;
-        if state.blocked || state.pending.is_some() {
+        if state.blocked || state.unverified() {
             return Err("unsafe");
         }
         let report = self.remote.probe(true).await;
@@ -326,6 +357,7 @@ impl Session {
             "local":{"skipped":frame.view.local_skipped},"remote":{"skipped":frame.view.skipped},
             "writable":resume.is_some()||!plan.steps.iter().any(|s|s.action==Action::Conflict)});
         self.ticket = Some(Ticket {
+            siblings: self.siblings,
             id,
             issued: Instant::now(),
             frame,
@@ -336,13 +368,13 @@ impl Session {
     pub(super) fn status(&self) -> Result<(Option<u128>, bool)> {
         let _pin = self.private.pin()?;
         let state = self.load()?;
-        Ok((state.success, state.pending.is_some()))
+        Ok((state.success, state.unverified()))
     }
     pub(super) async fn readonly(&self) -> Result<serde_json::Value> {
         let _pin = self.private.pin()?;
         let _lock = self.lock()?;
         let state = self.load()?;
-        if state.pending.is_some() {
+        if state.unverified() {
             return Err("pending");
         }
         let local = self.scan(&state)?;
@@ -461,10 +493,23 @@ impl Session {
                 }
             }
         }
+        if steps.len() >= 16
+            && steps
+                .iter()
+                .all(|s| s.action == Action::Upload && s.expected.remote.is_none())
+        {
+            self.create_groups(&mut current, &steps, guard, out).await?;
+            guard.check("final", "")?;
+            return self.finish(out).await;
+        }
         for (index, step) in steps.into_iter().enumerate() {
             if index > 0 {
                 guard.check("between", &step.path)?;
-                current = self.snapshot().await?;
+                // Per-object identity, digest, strong version and dependencies are
+                // checked again in apply. Deletions also need a new reverse-link scan.
+                if matches!(step.action, Action::DeleteLocal | Action::DeleteRemote) {
+                    current = self.snapshot().await?;
+                }
             }
             let p = &step.path;
             if !current.view.plan.steps.contains(&step)
@@ -514,7 +559,13 @@ fn local_commit(
             if let Some(file) = output {
                 file.write_all(body.ok_or("source")?)
                     .map_err(reconcile::io_error)?;
-                guard.check("stage", p)?;
+                let stage = guard.check("stage", p);
+                #[cfg(test)]
+                let stage = match stage {
+                    Err("truncate-test-output") => file.set_len(0).map_err(|_| "stage"),
+                    other => other,
+                };
+                stage?;
                 file.sync_all()
                     .and_then(|_| file.rewind())
                     .map_err(reconcile::io_error)?;
@@ -558,6 +609,104 @@ impl Session {
             self.remote
                 .unchanged(&target, frame.view.versions.get(&target))
                 .await?;
+        }
+        Ok(())
+    }
+
+    // Some DAV servers initially publish weak validators. Issue only
+    // independent, conditional creations before waiting for strong readback.
+    // No note is submitted until its attachments have verified receipts.
+    async fn create_groups(
+        &self,
+        frame: &mut Frame,
+        steps: &[Step],
+        guard: &mut impl Guard,
+        out: &mut Outcome,
+    ) -> Result<()> {
+        for resources in [true, false] {
+            let items = steps
+                .iter()
+                .filter(|s| manifest::attachment(&s.path) == resources)
+                .collect::<Vec<_>>();
+            for group in items.chunks(64) {
+                let mut tags = Vec::new();
+                for step in group {
+                    let path = &step.path;
+                    if out.verified != 0 || !tags.is_empty() {
+                        guard.check("between", path)?;
+                    }
+                    guard.check("verified", path)?;
+                    let (_pins, file) = checked(&self.local, &frame.local, path)?;
+                    let mut body = Vec::new();
+                    let mut source = file.ok_or("source")?;
+                    source.read_to_end(&mut body).map_err(|_| "read")?;
+                    let data = step.expected.local.as_ref().ok_or("source")?;
+                    if hash(&body) != data.sha256 {
+                        return Err("stale");
+                    }
+                    self.dependencies(frame, path, &body).await?;
+                    self.remote.parents(path, guard).await?;
+                    self.remote.missing(path).await?;
+                    guard.check("submit", path)?;
+                    frame.state.awaiting.push(Intent {
+                        id: Uuid::new_v4(),
+                        path: path.clone(),
+                        to_server: true,
+                        prior: None,
+                        expected: Some(data.clone()),
+                        version: None,
+                        local: frame.local.files.get(path).cloned(),
+                    });
+                    self.save(&frame.state)?;
+                    let response = self
+                        .remote
+                        .request("PUT", path, false)?
+                        .header("If-None-Match", "*")
+                        .body(body)
+                        .send()
+                        .await
+                        .map_err(http::transport)?;
+                    remote::status(&response, &[201])?;
+                    tags.push(
+                        remote::tag(&response)?
+                            .filter(|tag| listing::strong(tag))
+                            .map(str::to_owned),
+                    );
+                }
+                for (step, tag) in group.iter().zip(tags) {
+                    let path = &step.path;
+                    guard.check("readback", path)?;
+                    let _source = checked(&self.local, &frame.local, path)?;
+                    let data = step.expected.local.as_ref().ok_or("source")?;
+                    let item = match self.remote.written(path, None, data).await {
+                        Err(code @ ("weak" | "unsafe" | "mismatch" | "response")) => {
+                            frame.state.blocked = true;
+                            self.save(&frame.state)?;
+                            return Err(code);
+                        }
+                        result => result?,
+                    };
+                    let version = strong(&item)?;
+                    if tag.is_some_and(|t| t != version) {
+                        return Err("changed");
+                    }
+                    frame
+                        .state
+                        .versions
+                        .insert(path.clone(), version.to_owned());
+                    frame.view.versions.insert(path.clone(), item);
+                    frame.view.contents.insert(path.clone(), data.clone());
+                    frame
+                        .state
+                        .base
+                        .insert(path.clone(), Checkpoint::Present(data.clone()));
+                    frame.state.disputed.remove(path);
+                    frame.state.awaiting.remove(0);
+                    self.save(&frame.state)?;
+                    out.verified += 1;
+                    guard.check("progress", path)?;
+                }
+            }
         }
         Ok(())
     }
@@ -662,8 +811,15 @@ impl Session {
                 ambiguous = true;
                 out.refresh = true;
                 guard.check("readback", path)?;
-                let after = self.scan(&frame.state)?;
-                let actual = after.files.get(path);
+                let actual = if deletion {
+                    let after = self.scan(&frame.state)?;
+                    if after.files.contains_key(path) {
+                        return Err("mismatch");
+                    }
+                    None
+                } else {
+                    Some(frame.local.readback(&self.local, path)?)
+                };
                 if actual.map(|e| &e.content) != expected.as_ref()
                     || actual.map(|e| &e.id) != next.as_ref()
                 {
@@ -731,6 +887,10 @@ impl Session {
                 frame.state.pending = None;
                 frame.state.disputed.remove(path);
                 if let Some(item) = new {
+                    frame.view.versions.insert(path.clone(), item.clone());
+                    if let Some(content) = expected {
+                        frame.view.contents.insert(path.clone(), content.clone());
+                    }
                     frame
                         .state
                         .versions

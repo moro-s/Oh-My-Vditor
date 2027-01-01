@@ -26,7 +26,7 @@ export type Port = {
   exportNote?:(note:string)=>Promise<{text:string}>;
   endpoints:string[];
   bind(endpoint:string):Promise<void>;
-  preview(progress:Progress):Promise<View>;
+  preview(progress:Progress,images?:boolean):Promise<View>;
   cancel():Promise<void>;
   review(choices:Choices):Promise<Review>;
   confirm(token:string,selection:Selection,progress:Progress,guard:()=>Promise<boolean>):Promise<{
@@ -169,17 +169,18 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
       return !stopping.value;
     };
   }
-  async function compare(save=false){
+  let includeImages=false;
+  async function compare(save=false,images=false){
     const port=ports.get(b.key);
     if(!port||!info.value.endpoint||working.value||w.busy)return;
     if(!visible.value)origin.value=document.activeElement as HTMLElement;
     visible.value=true;
     await guarded(async()=>{
-      clear();record("checking");
+      includeImages=images;clear();record("checking");
       const id=generation, tick=progress();
       session??=syncSession(w,b,{
         open:(epoch,node)=>invoke("open_node",{epoch,id:node}),
-        preview:()=>port.preview(progress()),cancel:()=>port.cancel(),
+        preview:()=>port.preview(progress(),includeImages),cancel:()=>port.cancel(),
         confirm:async(token,selection,stillCurrent)=>{
           const commit=generation;
           // The save queue and preview revisions have already been checked.

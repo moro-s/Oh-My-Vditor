@@ -188,6 +188,8 @@ function bytes(st:Step){
           </template>
         </template>
         <section v-if="skipped.length"><strong>已跳过 {{skipped.length}} 项</strong>
+          <button v-if="s.view.writable&&s.info.endpoint==='WebDAV'&&skipped.some(x=>x.reason==='confirmation')"
+            :disabled="s.working||!!s.review||!!s.view.resume" @click="s.compare(false,true)">纳入笔记引用的同目录图片并重新比较</button>
           <p class="path" v-for="item in skipped" :key="item.side+item.path">{{item.side==="local"?"本机":"远端"}} · {{item.path}} · {{reasons[item.reason]||"已排除"}}</p>
         </section>
       </section>

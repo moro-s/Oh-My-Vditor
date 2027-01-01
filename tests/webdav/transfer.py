@@ -5,6 +5,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import ssl
@@ -68,7 +69,7 @@ def serve(home, port, users):
     print("interrupted replacement retained old bytes and version; exclusive creation rejected")
     reports = []
     errors = []
-    active = None
+    active = secondary = None
     fault = {}
     events = []
     release = threading.Event()
@@ -83,6 +84,9 @@ def serve(home, port, users):
             assert self.headers["Authorization"] in (auth("A"), auth("B"))
             method = self.command
             prefix = f"/R/{active}/"
+            if secondary and (self.path == f"/R/{secondary}" or self.path.startswith(f"/R/{secondary}/")):
+                prefix = f"/R/{secondary}/"
+                assert method in ("OPTIONS", "PROPFIND")
             assert self.path.startswith(prefix) or (self.path == prefix[:-1] and method == "PROPFIND")
             path = unquote(self.path[len(prefix):]).rstrip("/")
             assert ".." not in path.split("/")
@@ -110,6 +114,8 @@ def serve(home, port, users):
             if method == "DELETE":
                 assert condition == "match" and path and not self.path.endswith("/")
             action = fault.get("kind") if (fault.get("method"), fault.get("path")) == (method,path) else None
+            if action and action.startswith("listing-") and self.headers.get("Depth") != "1":
+                action = None
             if (fault.get("kind") == "ignore-probe" and path.startswith(".omv-dav-")
                     and method == "PUT" and data == b"stale" and condition == "match"):
                 action = "ignore"
@@ -138,12 +144,41 @@ def serve(home, port, users):
                 if action == "ignore":
                     del headers["If-Match"]
                 status, response, body = call(method, self.path, headers, data)
+                if action and action.startswith("listing-"):
+                    # Modify only a genuine depth-one multistatus, leaving the
+                    # resource tree and all independent point reads untouched.
+                    rows = re.findall(rb"<(?:\w+:)?response(?:\s[^>]*)?>.*?</(?:\w+:)?response>", body, re.S)
+                    print("inject", action, status, len(rows))
+                    assert status == 207 and len(rows) > 1
+                    member = rows[-1]
+                    if action == "listing-reverse":
+                        body = body.replace(b"".join(rows), b"".join(reversed(rows)))
+                        if body.find(member) > body.find(rows[0]):
+                            body = body.replace(rows[0], b"FIRST_MEMBER").replace(member, rows[0]).replace(b"FIRST_MEMBER", member)
+                        assert body.find(member) < body.find(rows[0])
+                    elif action == "listing-repeat":
+                        body = body.replace(member, member+member.replace(b"200 OK", b"403 Forbidden"))
+                    elif action == "listing-empty":
+                        for row in rows[1:]:
+                            body = body.replace(row, b"")
+                    elif action == "listing-denied":
+                        assert b"200 OK" in member
+                        body = body.replace(member, member.replace(b"200 OK", b"403 Forbidden"))
+                    elif action == "listing-truncated":
+                        body = body[:-20]
+                    elif action == "listing-omit":
+                        body = body.replace(member, b"")
+                    elif action == "listing-root":
+                        body = body.replace(rows[0], rows[0].replace(active.encode(), b"R2"))
+                    elif action == "listing-paged":
+                        response["Link"] = "</R2/>; rel=next"
+                    else:
+                        raise AssertionError("unknown listing fault")
                 if action == "unverified":
                     fault = dict(kind="reject", method="GET", path=path)
                 if action == "weak":
                     fault = dict(kind="weak-props",method="PROPFIND",path=path)
                 if action == "weak-props":
-                    import re
                     body = re.sub(rb'(<[^<]*:?getetag>)(?:W/)?"',rb'\1W/"',body)
                     fault = dict(kind="weak-props",method="PROPFIND",path=path)
             events.append([method,condition,status,len(data),len(body),action])
@@ -152,7 +187,7 @@ def serve(home, port, users):
                 return
             self.send_response(status)
             for name,value in response.items():
-                if name.lower() in ("etag","content-type","content-encoding"):
+                if name.lower() in ("etag","content-type","content-encoding","link"):
                     self.send_header(name,value)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -177,6 +212,7 @@ def serve(home, port, users):
                 op = json.loads(line)
                 if "case" in op:
                     active = str(UUID(op["case"]))
+                    secondary = None
                     root = home/"root/R"/active
                     root.mkdir()
                     fault = {}
@@ -190,6 +226,9 @@ def serve(home, port, users):
                         target.parent.mkdir(exist_ok=True)
                         target.write_bytes(data)
                         os.utime(target,(1700000000,)*2)
+                if "secondary" in op:
+                    secondary = str(UUID(op["secondary"]))
+                    (home/"root/R"/secondary).mkdir()
                 if "fault" in op:
                     fault = op["fault"]
                     if fault["kind"] == "hold":

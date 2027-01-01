@@ -82,6 +82,9 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
       errors.push(r.url().slice(0, 200));
     });
     if(!benchmark) {
+      // The initial tab snapshot runs 500 ms after the last layout change.
+      // Do not abort its IPC by racing the first reload against that timer.
+      await page.waitForTimeout(650);
       await page.reload();
       await page.waitForSelector("#editor .format [data-type=undo], #editor .bookPath, #left [title=重新扫描]");
     }

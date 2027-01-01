@@ -8,7 +8,7 @@ use crate::{images, library::attachments, names, storage};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{Read, Seek},
     path::Path,
@@ -59,6 +59,8 @@ pub(in crate::library) struct Manifest {
     pub skipped: BTreeMap<String, &'static str>,
     pub dirs: BTreeMap<String, storage::Id>,
     pub links: Paths,
+    #[serde(skip)]
+    pub siblings: Paths,
     pub unreferenced: Paths,
 }
 
@@ -79,7 +81,18 @@ pub(in crate::library) fn managed(path: &str) -> bool {
     )
 }
 
-fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths) -> Result<Entry> {
+pub(in crate::library) fn sibling_image(note: &str, target: &str) -> bool {
+    attachments::raster(target).is_some()
+        && !managed(target)
+        && note.rsplit_once('/').map(|x| x.0) == target.rsplit_once('/').map(|x| x.0)
+}
+fn inspect(
+    physical: &Path,
+    path: &str,
+    parent: &storage::Id,
+    links: &mut Paths,
+    siblings: &mut Paths,
+) -> Result<Entry> {
     let (mut file, id) = storage::binary(physical).map_err(|_| "unreadable")?;
     let bytes = file.metadata().map_err(|_| "metadata")?.len();
     let mut hash = Sha256::new();
@@ -110,6 +123,9 @@ fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths)
         for (_, href) in attachments::links(&text) {
             if let Ok(target) = names::target(path, &href) {
                 if attachment(&target) && scope::validate(&target).is_ok() {
+                    if sibling_image(path, &target) {
+                        siblings.insert(target.clone());
+                    }
                     links.insert(target);
                 }
             }
@@ -129,6 +145,33 @@ fn inspect(physical: &Path, path: &str, parent: &storage::Id, links: &mut Paths)
 }
 
 impl Manifest {
+    // Refresh only the just-committed leaf. Keep all pre-existing ancestor
+    // identities pinned and learn new directories from this transaction.
+    pub fn readback(&mut self, root: &Root, path: &str) -> Result<&Entry> {
+        let mut pins = vec![root.pin()?];
+        for (i, _) in path.match_indices('/') {
+            let name = &path[..i];
+            let pin = storage::directory(&root.path.join(name)).map_err(|_| "parent")?;
+            if self
+                .dirs
+                .entry(name.to_owned())
+                .or_insert_with(|| pin.id.clone())
+                != &pin.id
+            {
+                return Err("parent");
+            }
+            pins.push(pin);
+        }
+        let info = inspect(
+            &root.path.join(path),
+            path,
+            &pins.last().ok_or("parent")?.id,
+            &mut self.links,
+            &mut self.siblings,
+        )?;
+        self.files.insert(path.to_owned(), info);
+        self.files.get(path).ok_or("mismatch")
+    }
     pub fn inventory(&self) -> Result<super::compare::Inventory<'_>> {
         super::compare::Inventory::complete(
             self.files
@@ -141,11 +184,18 @@ impl Manifest {
         &mut self,
         root: &Root,
         rel: &str,
+        known: &HashMap<String, storage::Id>,
         names: &mut Names,
         candidates: &mut BTreeMap<String, storage::Id>,
     ) -> Result<()> {
         let dir = root.path.join(rel);
         let parent = storage::directory(&dir).map_err(|_| "directory")?;
+        if known
+            .get(rel)
+            .is_some_and(|expected| expected != &parent.id)
+        {
+            return Err("parent");
+        }
         self.dirs.insert(rel.to_owned(), parent.id.clone());
         for item in fs::read_dir(&dir).map_err(|_| "list")? {
             let item = item.map_err(|_| "list")?;
@@ -170,9 +220,15 @@ impl Manifest {
                 if path.split('/').count() > 64 {
                     return Err("depth");
                 }
-                self.walk(root, &path, names, candidates)?;
+                self.walk(root, &path, known, names, candidates)?;
             } else if !managed(&path) && crate::check_path(&item.path()).is_ok() {
-                let info = inspect(&item.path(), &path, &parent.id, &mut self.links)?;
+                let info = inspect(
+                    &item.path(),
+                    &path,
+                    &parent.id,
+                    &mut self.links,
+                    &mut self.siblings,
+                )?;
                 self.files.insert(path, info);
             } else if attachment(&path) {
                 candidates.insert(path, parent.id.clone());
@@ -183,16 +239,28 @@ impl Manifest {
         Ok(())
     }
     pub fn scan(root: &Root, approved: &Paths, tracked: &Paths) -> Result<Self> {
+        Self::scan_with_images(root, approved, tracked, false, &HashMap::new())
+    }
+    pub fn scan_with_images(
+        root: &Root,
+        approved: &Paths,
+        tracked: &Paths,
+        siblings: bool,
+        known: &HashMap<String, storage::Id>,
+    ) -> Result<Self> {
         let _pin = root.pin()?;
         let mut data = Self::default();
         let mut candidates = BTreeMap::new();
-        data.walk(root, "", &mut Names::default(), &mut candidates)?;
+        data.walk(root, "", known, &mut Names::default(), &mut candidates)?;
         // Sorted siblings share one pinned parent. Keep validating each
         // entry against the identity collected during enumeration.
         let mut pin = None;
         for (path, parent_id) in candidates {
             let linked = data.links.contains(&path);
-            if !managed(&path) && !tracked.contains(&path) && !(approved.contains(&path) && linked)
+            if !managed(&path)
+                && !tracked.contains(&path)
+                && !(approved.contains(&path) && linked)
+                && !(siblings && data.siblings.contains(&path))
             {
                 data.skipped
                     .insert(path, if linked { "confirmation" } else { "unlinked" });
@@ -210,7 +278,13 @@ impl Manifest {
             if pin.as_ref().ok_or("directory")?.1.id != parent_id {
                 return Err("directory");
             }
-            let info = inspect(&physical, &path, &parent_id, &mut data.links)?;
+            let info = inspect(
+                &physical,
+                &path,
+                &parent_id,
+                &mut data.links,
+                &mut data.siblings,
+            )?;
             data.files.insert(path, info);
         }
         for path in tracked {

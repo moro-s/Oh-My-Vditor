@@ -160,7 +160,12 @@ impl Remote {
         self.props("", true, false).await?;
         Ok(())
     }
-    async fn fetch(&self, path: &str, item: &Item) -> Result<Content> {
+    async fn fetch(
+        &self,
+        path: &str,
+        item: &Item,
+        mut linked: Option<&mut Paths>,
+    ) -> Result<Content> {
         let size = item.bytes.ok_or("size")?;
         let version = item.tag.as_deref().filter(|v| strong(v));
         let mut req = self.request("GET", path, false)?;
@@ -184,6 +189,7 @@ impl Remote {
         let mut n = 0;
         let mut header = Vec::new();
         let mut utf8 = Vec::new();
+        let mut note = Vec::new();
         while let Some(chunk) = r.chunk().await.map_err(http::transport)? {
             n += chunk.len() as u64;
             if n > size {
@@ -197,6 +203,9 @@ impl Remote {
             } else {
                 if chunk.contains(&0) {
                     return Err("utf8");
+                }
+                if linked.is_some() {
+                    note.extend_from_slice(&chunk);
                 }
                 utf8.extend_from_slice(&chunk);
                 match std::str::from_utf8(&utf8) {
@@ -217,6 +226,16 @@ impl Remote {
         }
         if kind == Kind::Attachment {
             manifest::validate_header(path, size, &header)?;
+        }
+        if let Some(set) = linked.take() {
+            let text = std::str::from_utf8(&note).map_err(|_| "utf8")?;
+            for (_, href) in crate::library::attachments::links(text) {
+                if let Ok(p) = crate::names::target(path, &href) {
+                    if manifest::sibling_image(path, &p) {
+                        set.insert(p);
+                    }
+                }
+            }
         }
         Ok(Content {
             kind,
@@ -245,6 +264,16 @@ impl Remote {
         base: &Baseline,
         at: &mut String,
     ) -> Result<Preview> {
+        self.compare(local, base, at, None, false).await
+    }
+    pub(super) async fn compare(
+        &self,
+        local: &Manifest,
+        base: &Baseline,
+        at: &mut String,
+        verified: Option<&BTreeMap<String, String>>,
+        siblings: bool,
+    ) -> Result<Preview> {
         self.check_root().await?;
         let mut names = Names::default();
         for p in local.dirs.keys().filter(|p| !p.is_empty()) {
@@ -261,6 +290,7 @@ impl Remote {
         let mut queue = VecDeque::from([String::new()]);
         let mut skipped = BTreeMap::new();
         let mut files = BTreeMap::new();
+        let mut candidates = BTreeMap::new();
         let mut count = 0;
         let mut total = 0;
         while let Some(parent) = queue.pop_front() {
@@ -288,6 +318,10 @@ impl Remote {
                 let bytes = item.bytes.ok_or("size")?;
                 if manifest::attachment(&path) {
                     if !manifest::managed(&path) && !base.contains_key(&path) {
+                        if siblings && crate::library::attachments::raster(&path).is_some() {
+                            candidates.insert(path, item);
+                            continue;
+                        }
                         skipped.insert(path, "confirmation");
                         continue;
                     }
@@ -335,17 +369,59 @@ impl Remote {
         }
         let mut remote = BTreeMap::new();
         let mut weak = Paths::new();
-        let versions = files.clone();
+        let mut versions = files.clone();
+        let mut linked = Paths::new();
+        let collect = !candidates.is_empty();
         for (path, item) in files {
             at.clone_from(&path);
-            let content = self.fetch(&path, &item).await?;
+            // A verified checkpoint may be reused only after a complete
+            // fresh enumeration with the very same strong validator and size.
+            if let Some(old) = base.get(&path).and_then(|c| c.content()) {
+                if !collect
+                    && item.bytes == Some(old.bytes)
+                    && item.tag.as_deref().is_some_and(strong)
+                    && verified.and_then(|m| m.get(&path)) == item.tag.as_ref()
+                {
+                    remote.insert(path, old.clone());
+                    continue;
+                }
+            }
+            let content = self
+                .fetch(&path, &item, collect.then_some(&mut linked))
+                .await?;
             if !item.tag.as_deref().is_some_and(strong) {
-                if content != self.fetch(&path, &item).await? {
+                if content != self.fetch(&path, &item, None).await? {
                     return Err("changed");
                 }
                 weak.insert(path.clone());
             }
             remote.insert(path, content);
+        }
+        for (path, item) in candidates {
+            if !linked.contains(&path) {
+                if local.files.contains_key(&path) {
+                    return Err("occupied");
+                }
+                skipped.insert(path, "unlinked");
+                continue;
+            }
+            if local.skipped.contains_key(&path) {
+                return Err("occupied");
+            }
+            if !item.tag.as_deref().is_some_and(strong) {
+                return Err("weak");
+            }
+            let size = item.bytes.ok_or("size")?;
+            if size > manifest::LIMIT {
+                return Err("oversize");
+            }
+            total = total
+                .checked_add(size)
+                .filter(|n| *n <= MAX_TOTAL)
+                .ok_or("limit")?;
+            at.clone_from(&path);
+            remote.insert(path.clone(), self.fetch(&path, &item, None).await?);
+            versions.insert(path, item);
         }
         let inventory = Inventory::complete(remote.iter().map(|(p, c)| Ok((p.as_str(), c))));
         let plan = compare::plan(base, local.inventory(), inventory)?;

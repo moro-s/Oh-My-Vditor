@@ -8,12 +8,16 @@ import {readFileSync,writeFileSync,readdirSync,unlinkSync} from "node:fs";
 import {join} from "node:path";
 import {createFixture,inventory,content,hash,put,frozen,F} from "../sync/fixtures.mjs";
 
+const delivery=new URL(import.meta.url).searchParams.has("delivery");
 const desktop=new URL(import.meta.url).searchParams.has("workspace");
 const recovery=new URL(import.meta.url).searchParams.has("recovery");
-const group=(desktop?process.env.OMV_DAV06:recovery?process.env.OMV_DAV05:process.env.OMV_DAV04)??"";
-const selected=id=>!group||group.split(",").some(prefix=>id.startsWith(prefix));
+const group=(delivery?process.env.OMV_DAV07:desktop?process.env.OMV_DAV06:recovery?process.env.OMV_DAV05:process.env.OMV_DAV04)??"";
+const selected=id=>{
+  const filter=id.startsWith("DAV07.")?process.env.OMV_DAV07:group;
+  return !filter||filter.split(",").some(prefix=>id.startsWith(prefix));
+};
 const manifest="src-tauri/Cargo.toml";
-const artifacts=execFileSync("cargo",["test","--bin","oh-my-vditor","--manifest-path",manifest,
+const artifacts=execFileSync("cargo",["test",...(desktop&&process.env.OMV_DAV07?.includes("DAV07.size")?["--release","--features","custom-protocol"]:[]),"--bin","oh-my-vditor","--manifest-path",manifest,
   "--locked","--offline","--no-run","--message-format=json-render-diagnostics"],{encoding:"utf8",maxBuffer:16*1024*1024})
   .trim().split(/\r?\n/).map(x=>JSON.parse(x)).filter(r=>r.executable&&r.profile?.test);
 assert.equal(artifacts.length,1);
@@ -41,7 +45,7 @@ const encode=v=>Buffer.from(v).toString("base64");
 const digest=bytes=>({bytes:bytes.length,sha256:hash(bytes)});
 const writes=r=>r.http.filter(s=>/^(PUT|DELETE|MKCOL) /.test(s));
 let setup,passed=0;
-async function example(id,test,{empty=false,edge=false,isolated=false}={}){
+async function example(id,test,{empty=false,edge=false,isolated=false,initial=true}={}){
   if(!selected(id))return;
   console.log("start",id);
   const fixture=await createFixture(),root=s=>join(fixture.home,s),caseId=randomUUID();
@@ -52,7 +56,7 @@ async function example(id,test,{empty=false,edge=false,isolated=false}={}){
     assert.deepEqual(result.errors,[]);
     return result;
   };
-  if(recovery){empty=true;edge=true;}
+  if(recovery||delivery){empty=true;edge=true;}
   const r=await remote({case:caseId,files:empty?{}:seed});
   assert.deepEqual(content(r.files),empty?{}:frozen().files);
   if(!empty)for(const [p,bytes] of Object.entries(F))put(root("B"),p,bytes);
@@ -64,7 +68,7 @@ async function example(id,test,{empty=false,edge=false,isolated=false}={}){
     const call=async data=>{
       p.send(data);
       const res=await p.receive();
-      if(recovery)trace.push({side,action:data.action??data,error:res.error,next:res.next,verified:res.verified,
+      if(recovery||delivery)trace.push({side,action:data.action??data,error:res.error,next:res.next,verified:res.verified,
         pause:res.pause,items:res.items,status:res.status,success:res.last_success});
       return res;
     };
@@ -85,7 +89,7 @@ async function example(id,test,{empty=false,edge=false,isolated=false}={}){
       return res;
     };
     const state=()=>JSON.parse(readFileSync(root("P"+side+"/dav-transfer.json"),"utf8"))[0];
-    return {side,call,preview,confirm,state,kill:p.kill,signal:p.send,
+    return {side,pid:p.child.pid,call,preview,confirm,state,kill:p.kill,signal:p.send,
       sync:async(options)=>confirm(await preview(),options),
       path:p=>join(root(side),p),write:(p,bytes)=>writeFileSync(join(root(side),p),bytes),
       add:(p,bytes)=>put(root(side),p,bytes),remove:p=>unlinkSync(join(root(side),p)),
@@ -93,25 +97,29 @@ async function example(id,test,{empty=false,edge=false,isolated=false}={}){
   }
   try{
     const a=desktop?null:await connect("A"),b=desktop?null:await connect("B");
-    if(recovery){
+    if(recovery||delivery&&initial){
       assert.equal((await a.sync()).verified,5);
       assert.equal((await b.sync()).verified,5);
     }else if(!empty)for(const client of [a,b])assert.equal((await client.sync()).verified,5);
     const third=async(c,path,body)=>{await remote({c,path,body:body&&encode(body)});};
     const fault=async(kind,method,path)=>{await remote({fault:{kind,method,path}});};
     const local=s=>inventory(root(s));
-    const reopened=await test({a,b,third,remote,root,local,fault,connect,trace,...(desktop?{setup,worker,caseId,accounts}:{})});
+    const reopened=await test({a,b,third,remote,root,local,fault,connect,trace,setup,worker,...(desktop?{caseId,accounts}:{})});
     if(!isolated){
       const start=await remote(),before=[await local("A"),await local("B")];
       for(const [i,client] of [reopened?.a??a,reopened?.b??b].entries()){
         for(let loop=0;loop<2;loop++){
           const v=await client.preview();
           assert.deepEqual(v.items,{});
-          if(recovery)assert.equal(v.resume,null);
+          if(recovery||delivery)assert.equal(v.resume,null);
           assert.equal((await client.confirm(v)).verified,0);
         }
         assert.deepEqual(await local(client.side),before[i]);
         assert.deepEqual(content(before[i]),content(start.files));
+      }
+      if(delivery)for(const client of [reopened?.a??a,reopened?.b??b]){
+        const receipt=client.state();
+        assert.ok(!receipt.pending&&!receipt.awaiting?.length&&!receipt.batch&&!receipt.blocked&&!receipt.disputed.length);
       }
       const after=await remote();
       assert.deepEqual(writes(after),writes(start));
@@ -120,8 +128,8 @@ async function example(id,test,{empty=false,edge=false,isolated=false}={}){
     const final=await remote({end:true});
     assert.equal(readFileSync(root("outside/哨兵.md"),"utf8"),"不可读写");
     const evidence={...final,id,binary,trace,A:await local("A"),B:await local("B")};
-    writeFileSync(root(desktop?"evidence/dav06.json":recovery?"evidence/dav05.json":"evidence/dav04.json"),JSON.stringify(evidence,null,2),{flag:"wx"});
-    if(desktop)console.log("PASS",id,fixture.run,"writes",writes(final).length);
+    writeFileSync(root(delivery||id.startsWith("DAV07.")?"evidence/dav07.json":desktop?"evidence/dav06.json":recovery?"evidence/dav05.json":"evidence/dav04.json"),JSON.stringify(evidence,null,2),{flag:"wx"});
+    if(desktop||delivery)console.log("PASS",id,fixture.run,"writes",writes(final).length);
     else console.log("PASS",id,fixture.run,"writes",writes(final).join(","),"A/B",Object.keys(a.state().base).length,Object.keys(b.state().base).length);
     passed++;
   }finally{
@@ -137,6 +145,6 @@ try{
   await run();
   assert.ok(passed>0);
 }finally{await server.end();}
-console.log(desktop?"DAV06 total":recovery?"DAV05 total":"DAV04 total",passed);
+console.log(delivery||process.env.OMV_DAV07?"DAV07 total":desktop?"DAV06 total":recovery?"DAV05 total":"DAV04 total",passed);
 }
 export {example,selected,digest,writes,pipe,encode};

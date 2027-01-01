@@ -22,6 +22,7 @@ struct Grant {
     side: String,
     home: storage::Id,
     profile: storage::Id,
+    parents: std::collections::HashMap<String, storage::Id>,
     local: storage::Id,
     ca: String,
     port: u16,
@@ -85,7 +86,9 @@ impl Grant {
             account: self.side,
             password: Secret::new(self.password.to_string()),
         };
-        Ok((Session::qualified(local, private, remote, self.case)?, pin))
+        let mut session = Session::qualified(local, private, remote, self.case)?;
+        session.folders = self.parents;
+        Ok((session, pin))
     }
 }
 fn send(value: Value) {
@@ -114,6 +117,8 @@ impl Guard for Option<Pause> {
                 Some("continue") => (),
                 Some("cancel") => return Err("cancelled"),
                 Some("stage-error") => return Err("no-space"),
+                Some("truncate") if stage == "stage" => return Err("truncate-test-output"),
+                Some("flush-error") if stage == "stage" => return Err("flush"),
                 _ => return Err("dirty"),
             }
         }
@@ -123,7 +128,10 @@ impl Guard for Option<Pause> {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Request {
-    Preview,
+    Preview {
+        #[serde(default)]
+        images: bool,
+    },
     Interruptible {
         token: Option<Uuid>,
     },
@@ -153,7 +161,10 @@ fn dav04_worker() {
         send(json!({"ready":true}));
         while let Some(req) = receive::<Request>() {
             let result = match req {
-                Request::Preview => session.preview().await,
+                Request::Preview { images } => {
+                    session.siblings = images;
+                    session.preview().await
+                }
                 Request::Interruptible { token } => {
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     std::thread::spawn(move || {

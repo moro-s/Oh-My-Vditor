@@ -62,6 +62,8 @@ await runDesktop(async page => {
   await press("F8");
   assert.equal(await ui("aside:visible").count(), 2);
   await click('[title="切换主题"]');
+  // Let the preceding layout change finish its debounced tab snapshot.
+  await page.waitForTimeout(650);
   const requests = [];
   const track = request => requests.push(request.url());
   page.on("request", track);

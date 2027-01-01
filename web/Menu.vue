@@ -2,7 +2,7 @@
 import { ref, nextTick, onMounted, onUnmounted, type Component } from "vue";
 import { ChevronRight } from "@lucide/vue";
 
-export type Item = { label: string; icon?: Component; run?: () => void; children?: Item[]; key?: string; danger?: boolean };
+export type Item = { label: string; path?: string; icon?: Component; run?: () => void; children?: Item[]; key?: string; danger?: boolean };
 const items = ref<Item[]>([]);
 const children = ref<Item[]>([]);
 const popup = ref<HTMLElement>();
@@ -82,9 +82,11 @@ defineExpose({ show, close });
       </button>
     </template>
   </div>
-  <div id="formats" class="popup" ref="formats" v-if="children.length">
-    <button v-for="item in children" :key="item.label" :disabled="!item.run" @click="choose(item, $event)">
-      <span>{{ item.label }}</span><span class="extension">{{ item.key }}</span>
+  <div id="formats" class="popup" :class="{recentSpaces:children.some(item=>item.path)}" ref="formats" v-if="children.length">
+    <button v-for="item in children" :key="item.path??item.label" :title="item.path" :disabled="!item.run" @click="choose(item, $event)">
+      <span>{{ item.label }}</span>
+      <small v-if="item.path" class="workspacePath"><bdi dir="ltr">{{ item.path }}</bdi></small>
+      <span v-else-if="item.key" class="extension">{{ item.key }}</span>
     </button>
   </div>
 </template>

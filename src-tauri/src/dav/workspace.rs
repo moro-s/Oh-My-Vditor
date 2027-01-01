@@ -67,7 +67,10 @@ impl Bridge {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Status,
-    Preview,
+    Preview {
+        #[serde(default)]
+        images: bool,
+    },
     Review {
         token: Uuid,
         choices: transfer::Choices,
@@ -199,6 +202,13 @@ pub async fn webdav_sync(
         client: http::system()?,
     };
     let mut session = transfer::Session::qualified(local, private, peer, id)?;
+    session.folders = books
+        .lock()
+        .map_err(|_| "local")?
+        .current(&epoch)
+        .map_err(|_| "stale")?
+        .folders
+        .clone();
     if matches!(operation, Operation::Status) {
         let (last, pending) = session.status()?;
         return Ok(json!({"last":last,"pending":pending,"writable":allowed}));
@@ -206,7 +216,10 @@ pub async fn webdav_sync(
     if !allowed
         && !matches!(
             operation,
-            Operation::Preview | Operation::Export { .. } | Operation::Rebuild | Operation::Recover
+            Operation::Preview { .. }
+                | Operation::Export { .. }
+                | Operation::Rebuild
+                | Operation::Recover
         )
     {
         return Err("unsupported");
@@ -221,6 +234,9 @@ pub async fn webdav_sync(
                 .ok_or("stale")?
                 .ticket,
         );
+    }
+    if let Some(t) = &session.ticket {
+        session.siblings = t.siblings;
     }
     let (stop, rx) = oneshot::channel();
     *bridge.running.lock().map_err(|_| "busy")? = Some(Running {
@@ -240,8 +256,9 @@ pub async fn webdav_sync(
             let result = transfer::cancellable(
                 async {
                     match operation {
-                        Operation::Preview if !allowed => session.readonly().await,
-                        Operation::Preview => {
+                        Operation::Preview { .. } if !allowed => session.readonly().await,
+                        Operation::Preview { images } => {
+                            session.siblings = images;
                             let mut v = session.preview().await?;
                             // The WebView only needs pending paths, never backup IDs,
                             // file identities or the server's HTTP validators.

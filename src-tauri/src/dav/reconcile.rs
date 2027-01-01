@@ -45,6 +45,7 @@ impl Session {
             base: Baseline::new(),
             versions: BTreeMap::new(),
             pending: None,
+            awaiting: Vec::new(),
             blocked: false,
             backups: BTreeMap::new(),
             disputed: Paths::new(),
@@ -67,7 +68,8 @@ impl Session {
             return Ok(self.empty());
         }
         let (file, _) = storage::binary(&path).map_err(|_| "state")?;
-        let (state, sum): (State, String) = serde_json::from_reader(file).map_err(|_| "state")?;
+        let (state, sum): (State, String) =
+            serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| "state")?;
         if state.schema != 2
             || state.binding != self.binding
             || hash(serde_json::to_vec(&state).map_err(|_| "state")?) != sum
@@ -181,9 +183,26 @@ impl Session {
         if state.blocked {
             return Err("unsafe");
         }
-        let Some(op) = state.pending.clone() else {
+        if !state.unverified() {
             return Ok(json!({"status":"compare"}));
-        };
+        }
+        // An explicitly approved image may be the first file committed,
+        // before any note links to it. Recover exactly the journalled paths.
+        let mut state = state;
+        let intents = state
+            .pending
+            .iter()
+            .chain(&state.awaiting)
+            .cloned()
+            .collect::<Vec<_>>();
+        for op in &intents {
+            if manifest::attachment(&op.path) && !manifest::managed(&op.path) {
+                state
+                    .base
+                    .entry(op.path.clone())
+                    .or_insert(Checkpoint::Absent);
+            }
+        }
         // Apache can briefly expose a weak tag after a committed PUT.
         // Only repeat the read-only observation, never the interrupted write.
         let mut f = match self.observe(state.clone()).await {
@@ -193,43 +212,51 @@ impl Session {
             }
             other => other?,
         };
-        let p = &op.path;
-        let local = f.local.files.get(p);
-        let remote = f.view.contents.get(p);
-        let tag = f.view.versions.get(p).and_then(|i| i.tag.clone());
-        let (source, target, old) = if op.to_server {
-            (local == op.local.as_ref(), remote, tag == op.version)
-        } else {
-            (
-                remote == op.expected.as_ref() && tag == op.version,
-                local.map(|e| &e.content),
-                local == op.local.as_ref(),
-            )
-        };
-        let _pins = checked(&self.local, &f.local, p)?;
-        self.remote.unchanged(p, f.view.versions.get(p)).await?;
-        let result =
-            if source && target == op.expected.as_ref() && (!op.to_server || tag != op.version) {
-                f.state.base.insert(
-                    p.clone(),
-                    op.expected.map_or(Checkpoint::Absent, Checkpoint::Present),
-                );
-                if let Some(version) = tag {
-                    f.state.versions.insert(p.clone(), version);
-                } else {
-                    f.state.versions.remove(p);
-                }
-                f.state.disputed.remove(p);
-                "verified"
-            } else if source && old && target == op.prior.as_ref() {
-                "reconfirm"
+        let mut result = json!({"status":"compare"});
+        for op in intents {
+            let p = &op.path;
+            let local = f.local.files.get(p);
+            let remote = f.view.contents.get(p);
+            let tag = f.view.versions.get(p).and_then(|i| i.tag.clone());
+            let (source, target, old) = if op.to_server {
+                (local == op.local.as_ref(), remote, tag == op.version)
             } else {
-                f.state.disputed.insert(p.clone());
-                f.state.batch = None;
-                "conflict"
+                (
+                    remote == op.expected.as_ref() && tag == op.version,
+                    local.map(|e| &e.content),
+                    local == op.local.as_ref(),
+                )
             };
+            let _pins = checked(&self.local, &f.local, p)?;
+            self.remote.unchanged(p, f.view.versions.get(p)).await?;
+            let status =
+                if source && target == op.expected.as_ref() && (!op.to_server || tag != op.version)
+                {
+                    f.state.base.insert(
+                        p.clone(),
+                        op.expected.map_or(Checkpoint::Absent, Checkpoint::Present),
+                    );
+                    if let Some(version) = tag {
+                        f.state.versions.insert(p.clone(), version);
+                    } else {
+                        f.state.versions.remove(p);
+                    }
+                    f.state.disputed.remove(p);
+                    "verified"
+                } else if source && old && target == op.prior.as_ref() {
+                    "reconfirm"
+                } else {
+                    f.state.disputed.insert(p.clone());
+                    f.state.batch = None;
+                    "conflict"
+                };
+            if result["status"] != "conflict" {
+                result = json!({"status":status,"path":p,"refresh":!op.to_server});
+            }
+        }
         f.state.pending = None;
+        f.state.awaiting.clear();
         self.save(&f.state)?;
-        Ok(json!({"status":result,"path":p,"refresh":!op.to_server}))
+        Ok(result)
     }
 }
