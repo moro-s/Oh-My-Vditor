@@ -88,6 +88,36 @@ impl State {
     }
 }
 
+// Switching backends must not orphan an operation awaiting verification.
+pub(super) fn can_leave(dir: &std::path::Path) -> Result<()> {
+    if !dir.try_exists().map_err(|_| "state")? {
+        return Ok(());
+    }
+    let _pin = storage::directory(dir).map_err(|_| "state")?;
+    let path = dir.join("dav-transfer.json");
+    if !path.try_exists().map_err(|_| "state")? {
+        return if dir
+            .join("dav-initialized")
+            .try_exists()
+            .map_err(|_| "state")?
+        {
+            Err("state")
+        } else {
+            Ok(())
+        };
+    }
+    let (file, _) = storage::binary(&path).map_err(|_| "state")?;
+    let (state, sum): (State, String) =
+        serde_json::from_reader(std::io::BufReader::new(file)).map_err(|_| "state")?;
+    if state.schema != 2 || hash(serde_json::to_vec(&state).map_err(|_| "state")?) != sum {
+        return Err("state");
+    }
+    if state.unverified() {
+        return Err("pending");
+    }
+    Ok(())
+}
+
 #[derive(PartialEq)]
 struct Frame {
     local: Manifest,

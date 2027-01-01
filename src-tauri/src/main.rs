@@ -189,6 +189,7 @@ fn main() {
             library::begin_workspace_session,
             library::workspaces,
             library::git::git_runtime,
+            library::dav::git_settings::git_settings,
             library::dav::webdav_settings,
             library::dav::webdav_inspect,
             library::dav::workspace::webdav_sync,

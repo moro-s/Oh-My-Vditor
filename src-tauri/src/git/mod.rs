@@ -1,5 +1,5 @@
-//! M5.0 only reads the machine installation's version resource. No subprocess,
-//! repository access, network, user PATH or caller-supplied program name.
+//! Runtime detection and isolated, read-only branch validation.
+pub(super) mod repository;
 use super::Books;
 use serde::{Deserialize, Serialize};
 use std::mem::size_of_val;
@@ -37,7 +37,7 @@ fn describe(version: Option<[u16; 4]>) -> Runtime {
     }
 }
 
-fn installed() -> Option<[u16; 4]> {
+fn install_root() -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let mut bytes = size_of_val(&buf) as u32;
     // SAFETY: input strings are terminated and bytes describes the full output buffer.
@@ -62,12 +62,13 @@ fn installed() -> Option<[u16; 4]> {
     {
         return None;
     }
-    let path: Vec<_> = root
-        .join("cmd/git.exe")
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect();
+    Some(root)
+}
+fn installed() -> Option<[u16; 4]> {
+    version(&install_root()?.join("cmd/git.exe"))
+}
+fn version(file: &std::path::Path) -> Option<[u16; 4]> {
+    let path: Vec<_> = file.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: path is terminated. Version APIs return a borrowed pointer into
     // data, copied while the buffer is alive after checking the fixed block size.
     let info = unsafe {
@@ -98,6 +99,73 @@ fn installed() -> Option<[u16; 4]> {
         (info.dwFileVersionLS >> 16) as u16,
         info.dwFileVersionLS as u16,
     ])
+}
+
+// Use the machine installation's core executable, never a shell or PATH.
+pub(super) fn check_ref(reference: &str) -> Result<(), &'static str> {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    let root = install_root().ok_or("runtime")?;
+    let dir = root.join("mingw64/bin");
+    let exe = dir.join("git.exe");
+    let _pin = crate::storage::directory(&dir).map_err(|_| "runtime")?;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+    };
+    // Git for Windows hard-links git.exe and its builtin aliases. Pin the
+    // installed executable against replacement without relaxing note checks.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(&exe)
+        .map_err(|_| "runtime")?;
+    let info = file.metadata().map_err(|_| "runtime")?;
+    if !info.is_file() || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err("runtime");
+    }
+    if version(&exe).is_none_or(|v| v < MINIMUM) {
+        return Err("runtime");
+    }
+    let mut child = Command::new(exe)
+        .current_dir(&dir)
+        .env_clear()
+        .env(
+            "SystemRoot",
+            std::env::var_os("SystemRoot").ok_or("runtime")?,
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "NUL")
+        .env("GIT_CEILING_DIRECTORIES", &dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["check-ref-format", reference])
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "runtime")?;
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(4) {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err("branch")
+                }
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err("runtime")
 }
 
 fn authorize(label: &str, body: &InvokeBody) -> Result<Check, &'static str> {

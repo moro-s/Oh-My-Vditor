@@ -5,9 +5,11 @@ import {useWorkspace} from "./workspace";
 import {useBooks} from "./books";
 import {useSyncPanel} from "./syncPanel";
 import {invoke} from "./persistence";
+import GitSettings from "./GitSettings.vue";
 import GitRuntime from "./GitRuntime.vue";
 defineEmits<{workspace:[]}>();
 const b=useBooks(),sync=useSyncPanel(),w=useWorkspace();
+const gitEditing=ref(false),davEditing=ref(false);
 const target=ref(sync.info.endpoint),message=ref("");
 async function change(){
   const success=await sync.bind(target.value);
@@ -28,7 +30,8 @@ async function save(){
       <button @click="$emit('workspace')">打开工作区设置</button>
     </template>
     <template v-else-if="!sync.endpoints.length">
-      <WebDavSettings :key="w.book" :epoch="w.book!"/>
+      <WebDavSettings @editing="davEditing=$event" v-show="!gitEditing" v-if="sync.info.endpoint!=='Git'" :key="w.book" :epoch="w.book!"/>
+      <GitSettings v-show="!davEditing" @editing="gitEditing=$event" v-if="w.book&&sync.info.endpoint!=='WebDAV'" :key="'bind-'+w.book" :epoch="w.book"/>
       <GitRuntime v-if="w.book" :key="'git-'+w.book" :epoch="w.book"/>
     </template>
     <template v-else>
@@ -40,7 +43,7 @@ async function save(){
         <button :disabled="sync.working" @click="change">{{target?"确认切换":"断开绑定"}}</button>
       </template>
     </template>
-    <template v-if="sync.endpoints.length||sync.info.endpoint">
+    <template v-if="sync.endpoints.length||sync.info.endpoint==='WebDAV'">
     <div>最近成功<span>{{sync.info.last?new Date(sync.info.last).toLocaleString():"暂无"}}</span></div>
     <div>待处理<span>{{sync.info.pending===null?"未检查":sync.info.pending+" 项"}}</span></div>
     <div>上次错误<span>{{sync.info.error||"无"}}</span></div>

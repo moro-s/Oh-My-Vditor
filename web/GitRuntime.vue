@@ -24,9 +24,9 @@ async function check(){
       <template v-else-if="result">
         {{result.version?"已检测到 Git "+result.version+"。":"未检测到系统级 Git。"}}
         <template v-if="!result.supported">请为所有用户安装或升级 Git for Windows 至 {{result.minimum}} 或更高版本，然后重新检查。本地保存不受影响。</template>
-        <template v-else>版本符合要求。Git 同步尚未开放。</template>
+        <template v-else>版本符合要求。仅支持绑定和只读检查。</template>
       </template>
-      <template v-else>仅检查本机版本，不会连接远端。Git 同步尚未开放。</template>
+      <template v-else>仅检查本机版本，不会连接远端。仅支持绑定和只读检查。</template>
     </p>
   </section>
 </template>
