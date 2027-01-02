@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "test:m6:baseline": "node tests/m6/baseline.mjs",
+    "test:m6:audit": "node tests/m6/audit.mjs",
+    "test:m6:environment": "node tests/m6/environment.mjs",
     "tauri": "tauri",
     "dev": "tauri dev",
     "desktop": "tauri build --debug --no-bundle",

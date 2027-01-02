@@ -46,6 +46,8 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - M5.5 按[恢复与工作区验收](M5.5.md#复现步骤)运行 `npm run test:git:journal` 和 `npm run test:git:recovery`。用 `OMV_GT06` 选择缺证组。人工补验见 [M5 报告](M5.md#人工补验)，设置 `OMV_GT_MANUAL` 为 `entry`、`push` 或 `merge` 后串行运行 `npm run test:git:manual`。只在临时库中检查真实交互，不模拟选词或改变系统缩放。进程中断、文件独占及临时拒写只在脚本创建的隔离目录和子进程执行。不得把用户仓库、凭据或日常配置传给脚本。
 - M5.6 按[综合验收报告](M5.md#复现与审计)串行执行。普通 Windows 优化版与 #15 用于 `npm run test:git:upgrade` 和 `npm run test:git:regression`。双端验证用 `npm run test:git:delivery`，`OMV_GT07` 指定逗号分隔的缺证组，计时组 `time0` 至 `time5` 须独占运行。仅使用脚本自动创建的临时库和虚构凭据。只读核对已留存证据用 `npm run test:git:audit`，缺少原始文件时保留待验，不用旧摘要代替实测。
 
+- M6.0 按[基线报告](M6.0.md#复验入口与局限)准备 #17、W05 基准安装包、NSIS、普通优化版与隔离环境。完整采集用 `npm run test:m6:baseline`，只读核验用 `npm run test:m6:audit -- rc01-2ucPGu`，其他批次替换为实际运行名。M6.1 只补采环境时将 `M0_TEST_EXE` 指向 #17，运行 `npm run test:m6:environment`。仅在脚本创建的临时库和回环服务生成未决样例，不在日常系统安装或卸载。真实系统缩放留到项目完成后统一验收。
+
 ## 实现边界
 
 以下约定用于首个原型。若原型证明某项不可行，在路线图中写明复现步骤、受影响数据和备选方案。

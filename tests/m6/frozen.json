@@ -1,0 +1,82 @@
+{
+  "inputs": "91043cf2fcface15cb595479d8067c9b5584ffa7def87c806248b53899b64b43",
+  "groups": {
+    "F": {
+      "digest": "078a28da68025cc3c6aa62f0e9a79ed77d18645acb2fbd897aee3cf8b0bca56b",
+      "files": 15,
+      "bytes": 2802
+    },
+    "G": {
+      "digest": "167a2b15acf7d4acfa67574aa5084ae489ad0eb588702c03e1830ee847ae3e6b",
+      "files": 2,
+      "bytes": 14
+    },
+    "E": {
+      "digest": "d7901d1951534f88a8abf0a1add99c59d3615c580dac8a32e7997843c3fdf19b",
+      "files": 2,
+      "bytes": 1227810
+    },
+    "P": {
+      "digest": "1399a693de1f45d4b339892c2f26e01555e2b42d4bc544142ebd72f0ecd77820",
+      "files": 1200,
+      "bytes": 21339400
+    },
+    "R": {
+      "digest": "e73280ec177576f5d1dc73624bdb3719ec4baeab46fb4ed563decc373e1b6a1a",
+      "files": 1200,
+      "bytes": 21563232
+    },
+    "I": {
+      "digest": "aba182856b92acec019ea2e870bfa095ec5828f7f111a47526efd8c0229af04c",
+      "files": 102,
+      "bytes": 78576764
+    }
+  },
+  "f": {
+    "summary": {
+      "tags": [
+        "计划"
+      ],
+      "trash": 1,
+      "history": [
+        "b149cfd7ee9ff37109204c6826fde7dddd1383c0ea7744c52dd3260a9d8a8c63"
+      ],
+      "drafts": [
+        "dd445752311af81cb8cf4cf7c65ae26026890b26545935d5065d43834d9b2c37"
+      ],
+      "indexed": 3,
+      "hits": 1
+    },
+    "files": "55534c66281147b682c16ba856eb487e1d229e3b862eb8e3be5e0ee24273e38e",
+    "privateFiles": 7
+  },
+  "g": {
+    "files": "00aede4faeb4f6ae3a0ba02ee3811c11116abacd2b92cc3af6dab845ddc3814e",
+    "count": 2,
+    "dirty": [
+      " M 项目 甲/会议.md",
+      "?? 未跟踪.md"
+    ],
+    "phase": "remote"
+  },
+  "sources": {
+    "tests/performance.mjs": "bd1d1ab387b779b29bfd81775d737a4ff0d034da4f857e07d21737f47ae448f3",
+    "tests/editor-samples.mjs": "ba9f16e288f556cc3fa36dad820dbefbf4d1026b7fa41aeb474041b2783bcd2a",
+    "tests/m2/performance.mjs": "b7bb764a8db96d6bf2648e1656bf8bedc0b8684e5a5288ded0bf57efbf2d9352",
+    "tests/m2/fixtures.mjs": "db81c812840241c17ee744186f6585e229ab495bdc1b0a51e0e026f4bd872088",
+    "tests/references/performance.mjs": "372287444b06c19f125c2673562bd3669a353ecf31c09d10c47872fac485e681",
+    "tests/references/performance-fixture.mjs": "7d6abec0871245e4d36f1e6c4303ce6478dbdcc2b575d59662f0e803ea8ed004",
+    "tests/m6/baseline.json": "682fb0efa29cd95fa380d6ff5ab4dda1bd6b87cf1370cdda90bbde5ae401d905",
+    "tests/m6/fixtures.mjs": "b4168e86bc449c693d7edbf0dce75b746ccfebf7fd35d97c7ccbf4cad57efcdf",
+    "tests/m6/workspace.mjs": "c96b0c7359d708ad83fc1a2f1731b81e7b0b4861a0c4cc1759f6b50442669e59",
+    "tests/m6/backends.mjs": "8eb5e2a7c00015aca4ed11d78456205f605e81ad288e76be7535d2b0db83a878"
+  },
+  "ledger": {
+    "run": "rc01-2ucPGu",
+    "sha256": "4602bb277fea01925aaad69249d1e57f39e2833a2d3b3afa6b70312b7a1b6415"
+  },
+  "editor": {
+    "large.md": "7a8cf3080cbbb04dcfc81b86f8ad79453fa2a9f54e4132b3aa7fe43fc71eab68",
+    "medium.md": "005f6af67e8a3f83d65b6a046257c7308ff955135db8a0c03b149c0a9f8beddd"
+  }
+}

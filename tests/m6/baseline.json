@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "commit": "2bb25ab4180c136e7b21e2837d46c4c3a6b7aa9035a9762876483d9387c1a06f",
+  "run": 53285511295,
+  "artifact": 18461605212,
+  "zip": "eb9f93552b1f248bb60c64f7d501598c2c4f04fe4599de0156dbc5bedcbb5de2",
+  "exe": "71c75b62a9c1d236582a98c1ee67b287599f4e3a256c3fc1abfc95bde3c0d436",
+  "oldInstaller": {
+    "commit": "d072ae188d7ae0f4b7233afc689c3038741ca2205f01a21a38899d77541d776d",
+    "sha256": "51ff6084fb522bb63b81478c9d62875287a9ed498014d4421107250b0253bdef"
+  },
+  "versions": [
+    {"display":"0.0.0","windows":"0.0.0.0"},
+    {"display":"1.0.0-rc.1","windows":"1.0.0.1"},
+    {"display":"1.0.0-rc.2","windows":"1.0.0.2"},
+    {"display":"1.0.0","windows":"1.0.0.65535"}
+  ],
+  "budgets": {
+    "warmups":1,"rounds":5,"medianRatio":1.2,"saveMs":1000,"treeMs":2000,"indexMs":30000,
+    "searchMs":300,"updateMs":2000,"cancelEachMs":2000,"autosaveEachMs":3000,
+    "referencesMs":{"first":30000,"hot":300,"query":300,"update":2000,"cancelEach":2000}
+  }
+}

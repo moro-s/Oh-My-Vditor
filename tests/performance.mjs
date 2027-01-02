@@ -12,19 +12,7 @@ const candidate=process.env.M0_TEST_EXE, baseline=process.env.BASELINE_EXE || pr
 const names=[process.env.BASELINE_NAME || "M0.5", process.env.CANDIDATE_NAME || "M1"];
 assert.notEqual(...names,"Use distinct benchmark labels");
 if(!baseline || !candidate) throw Error("Set BASELINE_EXE and M0_TEST_EXE to the two optimized executables");
-const sample=(await readFile("samples/demo.md","utf8")).split("|")[0].trim().replaceAll("\r\n","\n");
-function generate(count){
-  const sentence=sample.split("\n").at(-1);
-  const row=[sentence,...Array(30).fill(sentence.replaceAll("*",""))].join(" ");
-  const lines=Array.from({length:count},(_,i)=>(i+1)+" "+row);
-  lines.splice(Math.floor(count/2),0,"定位中段");
-  return "# 长文开始\n\n"+lines.join("\n\n")+"\n\n文档结束";
-}
-const medium=generate(Math.round(70000/generate(100).length*100));
-let count=1200, large=generate(count);
-while(Buffer.byteLength(large)>1048576) large=generate(--count);
-while(Buffer.byteLength(generate(count+1))<=1048576) large=generate(++count);
-large=large.replace("文档结束","x".repeat(1048576-Buffer.byteLength(large))+"文档结束");
+import {medium,large} from "./editor-samples.mjs";
 function peak(pid){
   const ps='$all=Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,PeakWorkingSetSize;'+
     '$ids=@('+pid+');for($i=0;$i -lt 5;$i++){$ids+=@($all|Where-Object {$_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids}|ForEach-Object {$_.ProcessId})};'+
