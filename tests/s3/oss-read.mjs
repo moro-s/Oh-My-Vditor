@@ -28,6 +28,6 @@ try{
   });
   const [exit]=await once(child,"exit");
   if(exit!==0)throw Error("OSS worker interrupted");
-  if((await readdir(profile)).some(f=>f.startsWith("dav-v1-")))throw Error("unexpected binding");
+  if((await readdir(profile)).some(f=>/^dav-v1-.*\.json$/.test(f)))throw Error("unexpected binding");
   console.log("OSS no binding");
 }finally{await rm(profile,{recursive:true,force:true,maxRetries:10,retryDelay:250});}

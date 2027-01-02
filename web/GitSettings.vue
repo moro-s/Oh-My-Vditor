@@ -66,7 +66,7 @@ async function run(action:string){
     const revision=state.value?.revision??null;
     if(action==="test"||action==="recheck")request=crypto.randomUUID();
     if(action==="cleanup")await invoke("webdav_settings",{epoch,command:{action:"cleanup"}});
-    const data=await call(action==="cleanup"?"status":action,action==="test"?{...credential.value!.take(),request,draft,revision}:action==="recheck"?{request,revision}:
+    const data=await call(action==="cleanup"?"status":action,action==="test"?{...credential.value!.read(),request,draft,revision}:action==="recheck"?{request,revision}:
       action==="save"?{ticket:ticket.value,confirm_initial:accept.value}:action==="disconnect"?{revision}:{});
     if(!alive)return;
     state.value=data;
@@ -118,7 +118,7 @@ async function run(action:string){
         <label>授权账号<input v-model.trim="draft.account" :disabled="!!ticket" autocomplete="off" placeholder="不填密码或令牌"></label>
         <label>提交署名<input v-model.trim="draft.author" :disabled="!!ticket"></label>
         <label>提交邮箱<input v-model.trim="draft.email" :disabled="!!ticket" type="email"></label>
-        <SyncCredential v-if="!ticket" ref="credential" label="应用令牌"/>
+        <SyncCredential :locked="!!ticket" ref="credential" label="应用令牌"/>
         <p>请核对远端地址。仓库读者可见内容、署名、邮箱和历史，删除文件不会清除历史。</p>
         <label v-if="initial" class="consent"><input type="checkbox" v-model="accept">确认初建分支。本次仅绑定，不创建引用。</label>
         <div class="buttons">

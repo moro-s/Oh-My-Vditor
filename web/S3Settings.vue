@@ -72,7 +72,7 @@ async function run(action:string){
       }
       request=crypto.randomUUID();
     }
-    const result=await call(action,action==="test"?{...credential.value!.take(),target:draft.value,request}:
+    const result=await call(action,action==="test"?{...credential.value!.read(),target:draft.value,request}:
       action==="save"?{ticket:ticket.value}:action==="status"?{}:{revision:state.value?.revision});
     if(!alive)return;
     if(action==="test"){
@@ -127,7 +127,7 @@ onBeforeUnmount(()=>{alive=false;discard();});
               <option :value="true">虚拟主机式</option><option :value="false">路径式</option>
             </select></label>
           </fieldset>
-          <SyncCredential v-if="!ticket" ref="credential" s3 label="Secret Access Key"/>
+          <SyncCredential :locked="!!ticket" ref="credential" s3 label="Secret Access Key"/>
           <p>请使用独立前缀，避开 Joplin 目录。仅支持长期密钥。</p>
           <div class="buttons"><button class="primary" v-if="ticket" @click="run('save')">确认保存绑定</button>
           <button v-else class="primary" :disabled="!draft.endpoint||!draft.bucket||!draft.prefix||!draft.region" @click="run('test')">测试连接</button>

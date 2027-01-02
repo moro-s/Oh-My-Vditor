@@ -17,7 +17,7 @@ export async function audit(dir,keys){
       const bytes=await readFile(path);
       for(const value of [...keys,"X-Amz-Signature=","AWS4-HMAC-SHA256 Credential="]){
         for(const encoding of ["utf8","utf16le"])
-          assert.ok(!bytes.includes(Buffer.from(value,encoding)),"private request in diagnostic data");
+          assert.ok(!bytes.includes(Buffer.from(value,encoding)),"private request in diagnostic data: "+file.name+" marker "+keys.indexOf(value)+" "+encoding);
       }
       count++;
     }

@@ -82,6 +82,7 @@ try{
         await p.locator("dialog.preferences").waitFor({state:"hidden"});
       }
       assert.deepEqual(await configs(),[]);
+      assert.ok((await readdir(profile)).some(f=>/^dav-v1-.*\.lock$/.test(f)));
     };
     await runDesktop(p=>visit(p,true),{args,prepare,privateData:true,beforeRestart:async web=>{
       await new Promise(resolve=>setTimeout(resolve,2000));
@@ -153,25 +154,32 @@ try{
       await inputs.nth(0).fill("https://oss-cn-hangzhou.aliyuncs.com");
       await inputs.nth(1).focus();
       assert.equal(await inputs.nth(1).inputValue(),"oss-cn-hangzhou");
+      await id.fill(keys[0]);
+      await password.fill(keys[1]);
       await inputs.nth(1).fill("wrong");
       await click(p,"测试连接");
       await area.getByText(/需要区域/).waitFor();
+      assert.ok(await id.inputValue()===keys[0]&&await password.inputValue()===keys[1]);
       await inputs.nth(0).fill("https://127.0.0.1:"+setup.port);
       await inputs.nth(1).fill("us-east-1");
       await area.locator("select").selectOption({label:"路径式"});
       for(const [user,key,notice] of [["",keys[1],/ID 格式/],[keys[0],"",/请输入有效/],["ASIA123",keys[1],/临时会话/],[keys[0],"bad key",/请输入有效/]]){
         await test(user,key);
         await area.getByText(notice).waitFor();
-        assert.ok(!await id.inputValue()&&!await password.inputValue());
+        assert.ok(await id.inputValue()===user&&await password.inputValue()===key);
       }
-      await test();
+      // Correct only the invalid secret. Retry with the existing ID.
+      await password.fill(keys[1]);
+      await click(p,"测试连接");
       await area.getByText("确认保存绑定").waitFor();
-      assert.equal(await password.count(),0);
+      assert.ok(await id.inputValue()===keys[0]&&await password.inputValue()===keys[1]);
+      assert.ok(!await id.isEditable()&&!await password.isEditable());
       assert.deepEqual(await configs(),[]);
       await click(p,"取消");
       await area.waitFor({state:"detached"});
       assert.deepEqual(await configs(),[]);
       await picker.selectOption("S3");
+      assert.ok(!await id.inputValue()&&!await password.inputValue());
       for(const [i,v] of ["https://127.0.0.1:"+setup.port,"us-east-1","test-notes","notes"].entries())await inputs.nth(i).fill(v);
       await area.locator("select").selectOption({label:"路径式"});
       await test();

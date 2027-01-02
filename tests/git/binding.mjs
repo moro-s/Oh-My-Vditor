@@ -203,14 +203,15 @@ try{
         assert.ok(!await password.inputValue());
         for(const [i,value] of values.entries())await area.locator("input").nth(i).fill(value);
         assert.ok(await area.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-        await password.fill(randomUUID());
+        const rejected=randomUUID();
+        await password.fill(rejected);
         await button("测试连接");
         await area.getByText(/拒绝访问|认证失败|未通过认证/).waitFor({timeout:10000});
-        assert.ok(!await password.inputValue());
+        assert.ok(await password.inputValue()===rejected&&await password.isEditable());
         await password.fill(secret);
         await button("测试连接");
         await area.getByText("确认保存绑定").waitFor();
-        assert.equal(await password.count(),0);
+        assert.ok(await password.inputValue()===secret&&!await password.isEditable());
         for(const path of await files())assert.deepEqual(JSON.parse(await readFile(path,"utf8")),{binding:null,retired:[]});
         await button("确认保存绑定");
         await area.getByText("断开绑定").waitFor();

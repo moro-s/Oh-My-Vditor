@@ -115,7 +115,7 @@ async function run(action:string){
   try{
     const revision=state.value?.revision;
     if(action==="test"||action==="recheck")request=crypto.randomUUID();
-    const data=await call(action,action==="test"?{...credential.value!.take(),draft,request}:action==="recheck"?{revision,request}:
+    const data=await call(action,action==="test"?{...credential.value!.read(),draft,request}:action==="recheck"?{revision,request}:
       action==="save"?{ticket:ticket.value}:action==="disconnect"?{revision,remove:remove.value}:{});
     if(!alive)return;
     const readable=data.read_only?"服务器报告该账号为只读。":"目录可读，写入权限未验证。";
@@ -162,7 +162,7 @@ onBeforeUnmount(()=>{alive=false;discard();});
           <label>服务地址<input v-model="draft.service" :disabled="!!ticket" placeholder="https://dav.example.com" autocomplete="off" spellcheck="false"/></label>
           <label>专用目录<input v-model="draft.directory" :disabled="!!ticket" placeholder="例如 笔记/工作" autocomplete="off"/></label>
           <label>账号<input v-model="draft.account" :disabled="!!ticket" autocomplete="off" spellcheck="false"/></label>
-          <SyncCredential v-if="!ticket" ref="credential" label="应用密码"/>
+          <SyncCredential :locked="!!ticket" ref="credential" label="应用密码"/>
           <small>启用同步后，服务器可读取正文与附件。</small>
           <small v-if="state.draft">更换服务、目录或账号将隔离旧记录，后续需重新比较。</small>
           <div class="buttons">
