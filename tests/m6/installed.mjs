@@ -1,10 +1,12 @@
 // Run the exact installed payload on a disposable runner, or smoke-test a portable
 // binary with an isolated profile and a fresh copy of F.
 import assert from "node:assert/strict";
-import {execFileSync} from "node:child_process";
+import {execFileSync,spawn} from "node:child_process";
 import {join,resolve} from "node:path";
-import {cpSync,mkdtempSync,readFileSync,writeFileSync} from "node:fs";
+import {cpSync,statSync,existsSync,mkdtempSync,readFileSync,writeFileSync} from "node:fs";
 import {setTimeout as delay} from "node:timers/promises";
+import {once} from "node:events";
+import {prepareSession} from "../session.mjs";
 import {runDesktop} from "../desktop.mjs";
 import {manifest} from "../m2/fixtures.mjs";
 import {register,pick,select} from "../m2/stage24.mjs";
@@ -18,7 +20,7 @@ assert.ok(app);
 const root=installed?resolve(out):mkdtempSync(resolve(".m0-test/rc02-"));
 const library=join(root,"F","甲","中文 库");
 const original=join(kit,"F","甲","中文 库","首页.md");
-const expected=readFileSync(original,"utf8")+"离线已保存";
+const expected=readFileSync(original,"utf8")+(installed?"":"离线已保存");
 const recovery=join(process.env.LOCALAPPDATA,"dev.moros.oh-my-vditor","recovery-v1");
 if(installed) {
   assert.equal(process.env.GITHUB_ACTIONS,"true");
@@ -31,12 +33,16 @@ if(phase!=="reinstall")cpSync(join(kit,"F"),join(root,"F"),{recursive:true,error
 const target=join(library,"首页.md");
 const current=()=>readFileSync(target,"utf8");
 const observed=[];
-async function verify(p,context,pid,edit){
+function environment(pid){
   const info=JSON.parse(execFileSync("pwsh",["-NoProfile","-File","tests/m6/environment.ps1","-ProcessId",String(pid)],{encoding:"utf8",windowsHide:true}));
   assert.equal(resolve(info.path).toLowerCase(),resolve(app).toLowerCase());
   delete info.path;
   if(installed)assert.equal(info.sha256,readFileSync(join(kit,"payload.sha256"),"utf8").trim().toLowerCase());
   assert.ok(parseInt(info.webview)>=120);
+  return info;
+}
+async function verify(p,context,pid,edit){
+  const info=environment(pid);
   const external=[];
   context.on("request",req=>{
     const url=new URL(req.url());
@@ -65,16 +71,50 @@ async function verify(p,context,pid,edit){
   assert.deepEqual(external,[]);
   observed.push({edit,info,external});
 }
-await runDesktop((p,c,id)=>verify(p,c,id,phase!=="reinstall"),{
-  installed,prepare:phase==="reinstall"?undefined:dir=>register(installed?recovery:dir,{a:library}),
-  afterRestart:phase==="reinstall"?undefined:(p,c,id)=>verify(p,c,id,false),
-  replacedImage:/^http:\/\/tauri\.localhost\/(%E5%9B%BE|图)\.png$/i
-});
+if(installed){
+  // Hosted WebView2 may omit the debugging switch. Verify the actual startup
+  // binding via the native catalog, without claiming visual or edit coverage.
+  const catalog=join(recovery,"catalog.json");
+  if(phase==="first"){
+    assert.ok(!existsSync(catalog));
+    await register(recovery,{a:library});
+    await prepareSession(recovery,[{path:target,text:expected}]);
+  }
+  const before=statSync(catalog,{bigint:true}).ino;
+  const previous=JSON.parse(readFileSync(catalog,"utf8"));
+  assert.equal(previous.tabs.length,1);
+  assert.equal(previous.tabs[0].key,previous.recent[0].key);
+  const child=spawn(app,[],{cwd:root,stdio:"inherit",env:{...process.env,
+    WEBVIEW2_USER_DATA_FOLDER:join(root,"WebView-"+phase)}});
+  try {
+    const until=Date.now()+90000;
+    while(statSync(catalog,{bigint:true}).ino===before){
+      assert.equal(child.exitCode,null);
+      assert.ok(Date.now()<until,"No catalog refresh");
+      await delay(250);
+    }
+    await delay(1800);
+    assert.equal(child.exitCode,null);
+    assert.ok(existsSync(join(recovery,"session.lock")));
+    const updated=JSON.parse(readFileSync(catalog,"utf8"));
+    assert.equal(updated.tabs[0].key,previous.tabs[0].key);
+    assert.deepEqual(updated.recent[0].identity,previous.recent[0].identity);
+    observed.push({info:environment(child.pid),catalogRefreshed:true});
+  } finally {
+    if(child.exitCode===null){child.kill();await once(child,"exit");}
+  }
+}else{
+  await runDesktop((p,c,id)=>verify(p,c,id,true),{
+    prepare:dir=>register(dir,{a:library}),
+    afterRestart:(p,c,id)=>verify(p,c,id,false),
+    replacedImage:/^http:\/\/tauri\.localhost\/(%E5%9B%BE|图)\.png$/i
+  });
+}
 const reference=mkdtempSync(join(root,"expected-"));
 createSamples(reference,{onlyF:true});
 writeFileSync(join(reference,"F","甲","中文 库","首页.md"),expected);
 const actual=manifest(join(root,"F"));
 assert.deepEqual(actual,manifest(join(reference,"F")));
-const result={phase,observed,saved:actual.digest};
+const result={phase,observed,manifest:actual.digest};
 console.log(result);
 writeFileSync(join(root,phase+".json"),JSON.stringify(result,null,2),{flag:"wx"});

@@ -20,7 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [internal, baseline]
+        # RC01.2 for the pinned baseline was collected in run 53322496205.
+        source: [internal]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

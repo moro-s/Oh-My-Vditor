@@ -70,7 +70,7 @@ function Test-Editor([string]$Phase){
     node tests/m6/installed.mjs $Phase $kit $root.FullName
     if($LASTEXITCODE){throw "Editor failed $Phase"}
     Copy-Item "$root/$Phase.json" -Destination $evidence
-    Add-Check "F, rendering, runtime, files and sentinel $Phase"
+    Add-Check "F, catalog, runtime, files and sentinel $Phase"
 }
 Add-Check 'clean paths'
 try {
@@ -142,7 +142,7 @@ try {
     if(!(Test-Path "$recovery/workspaces.json")){throw 'Expected real application profile'}
     $markers=@("$recovery/dav-v1-rc02.json","$root/交换副本.md","$root/加密映射.json")
     foreach($marker in $markers){[IO.File]::WriteAllText($marker,'{"fixture":"rc02"}')}
-    $before=Get-FileHash -LiteralPath ($markers+@("$recovery/workspaces.json"))
+    $before=Get-FileHash -LiteralPath ($markers+@("$recovery/workspaces.json","$recovery/catalog.json"))
     Test-Uninstall
     Test-Install
     foreach($item in $before){if((Get-FileHash -LiteralPath $item.Path).Hash -ne $item.Hash){throw 'Lost user data'}}
