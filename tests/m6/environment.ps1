@@ -18,7 +18,7 @@ function Get-InstalledToolVersion([string]$Name) {
 [ordered]@{
   platform=$os.Caption; system=$os.Version; arch=[Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
   client=($os.ProductType -eq 1); hosted=($env:RUNNER_ENVIRONMENT -eq 'github-hosted')
-  elevated=$admin; disk=$drive.DriveFormat; driveType=$drive.DriveType.ToString()
+  elevated=$admin; adminGroup=([Security.Principal.WindowsIdentity]::GetCurrent().Groups.Value -contains 'S-1-5-32-544'); disk=$drive.DriveFormat; driveType=$drive.DriveType.ToString()
   cpu=(Get-CimInstance Win32_Processor | Select-Object -First 1).Name; ramKiB=$os.TotalVisibleMemorySize
   webview=(Get-Item -LiteralPath $runtime.ExecutablePath).VersionInfo.FileVersion
   powershell=$PSVersionTable.PSVersion.ToString(); git=(Get-InstalledToolVersion 'git.exe')

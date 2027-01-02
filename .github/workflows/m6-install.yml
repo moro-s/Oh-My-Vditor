@@ -1,0 +1,50 @@
+name: M6 isolated Windows installation
+on:
+  push:
+    branches: [feature/m6-windows-rc]
+    paths:
+      - '.github/workflows/m6-install.yml'
+      - 'tests/m6/clean-vm.ps1'
+      - 'tests/m6/installed.mjs'
+      - 'tests/m6/download.ps1'
+      - 'tests/m6/internal.json'
+      - 'tests/desktop.mjs'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    if: github.repository == 'moro-s/Oh-My-Vditor'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [internal, baseline]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "26.13.1"
+          cache: npm
+      - name: Check source and download exact archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $commit=(Get-Content tests/m6/internal.json -Raw | ConvertFrom-Json).commit
+          git diff --exit-code $commit HEAD -- src-tauri web scripts package.json package-lock.json .github/workflows/m6-package.yml
+          if ($LASTEXITCODE) {throw 'Rebuild from changed source'}
+          ./tests/m6/download.ps1 -Source ${{ matrix.source }} -Destination "$env:RUNNER_TEMP/kit"
+      - run: npm ci --no-audit --no-fund
+      - name: Collect runtime or verify isolated installation
+        run: ./tests/m6/clean-vm.ps1 -Source ${{ matrix.source }} -CleanDisposableVM
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: M6.1-evidence-${{ matrix.source }}-${{ github.run_attempt }}
+          path: evidence/*.json
+          if-no-files-found: error
+          retention-days: 14

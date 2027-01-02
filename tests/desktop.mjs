@@ -10,18 +10,20 @@ import { tmpdir } from "node:os";
 
 // Run only the prototype with an isolated profile. The proxy blocks external HTTP(S)
 // from the first navigation, without changing the system network configuration.
-export async function runDesktop(test, { replacedImage, afterRestart, beforeRestart, prepare, benchmark, blockedImage, cwd, privateData=false, args=[] } = {}) {
+export async function runDesktop(test, { replacedImage, afterRestart, beforeRestart, prepare, benchmark, blockedImage, cwd, privateData=false, installed=false, args=[] } = {}) {
   await mkdir(".m0-test", { recursive: true });
+  if(installed && (process.env.RUNNER_ENVIRONMENT!=="github-hosted"||process.env.OMV_CLEAN_VM!=="1"||process.env.OMV_TEST_PROFILE))
+    throw Error("Installed profile requires a disposable Windows runner");
   const profile = await mkdtemp(resolve(".m0-test/profile-"));
   const id=randomUUID();
   try {
     if (prepare) await prepare(resolve(tmpdir(),"omv-test-"+id));
-    await runInstance(profile, test, replacedImage,id,benchmark,blockedImage,cwd,privateData,args);
+    await runInstance(profile, test, replacedImage,installed?undefined:id,benchmark,blockedImage,cwd,privateData,args);
     for (const restart of [afterRestart].flat().filter(Boolean)) {
       if(beforeRestart)await beforeRestart(profile);
       // Give WebView2 time to release the previous process's profile and CDP port.
       await delay(1000);
-      await runInstance(profile, restart, replacedImage,id,false,blockedImage,cwd,privateData,args);
+      await runInstance(profile, restart, replacedImage,installed?undefined:id,false,blockedImage,cwd,privateData,args);
     }
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
@@ -40,7 +42,7 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
   const started=performance.now();
   const child = spawn(executable, args, {
     cwd, stdio: "inherit", env: { ...process.env, OMV_TEST_PROFILE:id, WEBVIEW2_USER_DATA_FOLDER: profile,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --proxy-server=http://127.0.0.1:9 --disable-background-networking` },
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${id?"":"--disk-cache-size=1 --disable-application-cache "}--remote-debugging-port=${port} --proxy-server=http://127.0.0.1:9 --disable-background-networking` },
   });
   let browser, page;
   const errors = [];
