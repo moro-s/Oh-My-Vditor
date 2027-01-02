@@ -101,49 +101,73 @@ fn version(file: &std::path::Path) -> Option<[u16; 4]> {
     ])
 }
 
+pub(super) struct RuntimeGit {
+    _dir: crate::storage::Parent,
+    _file: std::fs::File,
+    dir: PathBuf,
+}
+impl RuntimeGit {
+    pub(super) fn open() -> Result<Self, &'static str> {
+        let root = install_root().ok_or("runtime")?;
+        let dir = root.join("mingw64/bin");
+        let exe = dir.join("git.exe");
+        let _pin = crate::storage::directory(&dir).map_err(|_| "runtime")?;
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        // Git for Windows hard-links git.exe and its builtin aliases. Pin the
+        // installed executable against replacement without relaxing note checks.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&exe)
+            .map_err(|_| "runtime")?;
+        let info = file.metadata().map_err(|_| "runtime")?;
+        if !info.is_file() || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("runtime");
+        }
+        if version(&exe).is_none_or(|v| v < MINIMUM) {
+            return Err("runtime");
+        }
+        Ok(Self {
+            _dir: _pin,
+            _file: file,
+            dir,
+        })
+    }
+    pub(super) fn command(&self, cwd: &std::path::Path) -> std::process::Command {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new(self.dir.join("git.exe"));
+        cmd.current_dir(cwd)
+            .env_clear()
+            .env(
+                "SystemRoot",
+                std::env::var_os("SystemRoot").unwrap_or_default(),
+            )
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "NUL")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env("GIT_CEILING_DIRECTORIES", cwd)
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .creation_flags(0x08000000);
+        cmd
+    }
+}
 // Use the machine installation's core executable, never a shell or PATH.
 pub(super) fn check_ref(reference: &str) -> Result<(), &'static str> {
     use std::{
-        os::windows::process::CommandExt,
-        process::{Command, Stdio},
+        process::Stdio,
         time::{Duration, Instant},
     };
-    let root = install_root().ok_or("runtime")?;
-    let dir = root.join("mingw64/bin");
-    let exe = dir.join("git.exe");
-    let _pin = crate::storage::directory(&dir).map_err(|_| "runtime")?;
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-    };
-    // Git for Windows hard-links git.exe and its builtin aliases. Pin the
-    // installed executable against replacement without relaxing note checks.
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(FILE_SHARE_READ)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(&exe)
-        .map_err(|_| "runtime")?;
-    let info = file.metadata().map_err(|_| "runtime")?;
-    if !info.is_file() || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err("runtime");
-    }
-    if version(&exe).is_none_or(|v| v < MINIMUM) {
-        return Err("runtime");
-    }
-    let mut child = Command::new(exe)
-        .current_dir(&dir)
-        .env_clear()
-        .env(
-            "SystemRoot",
-            std::env::var_os("SystemRoot").ok_or("runtime")?,
-        )
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "NUL")
-        .env("GIT_CEILING_DIRECTORIES", &dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
+    let git = RuntimeGit::open()?;
+    let mut child = git
+        .command(&git.dir)
         .args(["check-ref-format", reference])
-        .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

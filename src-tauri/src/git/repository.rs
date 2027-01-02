@@ -13,6 +13,8 @@ pub struct Repository {
     pub format: String,
     pub fingerprint: String,
     pub unborn: bool,
+    #[serde(skip)]
+    pub tip: Option<String>,
     pub author: Option<String>,
 }
 
@@ -356,6 +358,7 @@ pub fn inspect(root: &Root) -> Result<Repository> {
         branch: branch.to_owned(),
         author,
         unborn: tip.is_none(),
+        tip,
         fingerprint: crate::library::dav::hash(identity),
     })
 }

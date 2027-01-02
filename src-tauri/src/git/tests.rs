@@ -139,6 +139,7 @@ fn git02_pending() {
     };
     let id = Uuid::new_v4();
     let b = Binding {
+        observed: None,
         schema: 1,
         id,
         target: target(),
@@ -165,6 +166,7 @@ fn git02_pending() {
     assert!(ensure(&profile.load().unwrap(), Some(id), false).is_ok());
     assert!(ensure(&active, None, false).is_err());
     let expired = Candidate {
+        observed: None,
         epoch: "a".into(),
         revision: Some(id),
         target: target(),
@@ -219,6 +221,7 @@ fn git02_credential_rollback() {
     };
     let id = Uuid::new_v4();
     let b = Binding {
+        observed: None,
         schema: 1,
         id,
         target: target(),
@@ -231,6 +234,7 @@ fn git02_credential_rollback() {
     };
     profile.write(&cfg).unwrap();
     let p = Candidate {
+        observed: None,
         epoch: "a".into(),
         revision: Some(id),
         target: target(),

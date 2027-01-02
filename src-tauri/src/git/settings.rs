@@ -1,6 +1,7 @@
 //! Authorize exactly one configured HTTPS endpoint in one pinned workspace.
 //! Share the WebDAV profile lock and journal so switching cannot leave two owners.
 mod advertisement;
+pub mod preview;
 use super::{
     credentials, hash, http, locked_profile, with_profile, Books, Config, Profile, Result, Secret,
     Store, Windows, TTL,
@@ -80,12 +81,18 @@ pub(super) struct Binding {
     target: Target,
     // Only a matching, authenticated read of the original branch can clear this guard.
     pending: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observed: Option<String>,
 }
 impl Binding {
     pub(super) fn valid(&self, scope: &str) -> bool {
         self.schema == 1
             && self.scope == scope
             && self.target.valid()
+            && self
+                .observed
+                .as_ref()
+                .is_none_or(|v| advertisement::oid(v, &self.target.format))
             && self
                 .pending
                 .as_ref()
@@ -180,6 +187,7 @@ struct Input {
     command: Command,
 }
 struct Candidate {
+    observed: Option<String>,
     epoch: String,
     revision: Option<Uuid>,
     target: Target,
@@ -192,6 +200,7 @@ struct Candidate {
 pub(super) struct Session {
     request: Option<Uuid>,
     candidate: Option<Candidate>,
+    preview: Option<preview::Session>,
 }
 fn ensure(cfg: &Config, revision: Option<Uuid>, verify: bool) -> Result<()> {
     if cfg.binding.is_some() {
@@ -221,6 +230,7 @@ fn commit(
             scope: profile.scope.clone(),
             id: Uuid::new_v4(),
             target: c.target,
+            observed: c.observed,
             pending: None,
         };
         let slot = binding.slot();
@@ -335,6 +345,7 @@ pub async fn git_settings(
         *session()? = Session {
             request: Some(id),
             candidate: None,
+            preview: None,
         };
         root
     };
@@ -415,6 +426,7 @@ pub async fn git_settings(
         let ticket = Uuid::new_v4();
         result.ticket = Some(ticket);
         state.candidate = Some(Candidate {
+            observed: head,
             epoch,
             revision,
             target,

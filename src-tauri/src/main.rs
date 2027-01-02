@@ -190,6 +190,7 @@ fn main() {
             library::workspaces,
             library::git::git_runtime,
             library::dav::git_settings::git_settings,
+            library::dav::git_settings::preview::git_preview,
             library::dav::webdav_settings,
             library::dav::webdav_inspect,
             library::dav::workspace::webdav_sync,

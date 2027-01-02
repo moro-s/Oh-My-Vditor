@@ -13,7 +13,8 @@ import threading
 import uuid
 import winreg
 
-assert __debug__ and not sys.argv[1:]
+assert __debug__ and sys.argv[1:] in ([], ["preview"])
+preview = bool(sys.argv[1:])
 with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\GitForWindows") as k:
     install = Path(winreg.QueryValueEx(k, "InstallPath")[0])
 git = install / "mingw64/bin/git.exe"
@@ -78,6 +79,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if mode == "hold":
             release.wait(6)
+        if preview and mode == "vanished" and path == "/R.git/info/refs":
+            path = "/Empty.git/info/refs"
         cgi = dict(env, GIT_PROJECT_ROOT=str(root), GIT_HTTP_EXPORT_ALL="1",
                    REQUEST_METHOD="GET", PATH_INFO=path, QUERY_STRING=query,
                    REMOTE_USER="demo", REMOTE_ADDR="127.0.0.1")
@@ -92,8 +95,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        events.append("unexpected")
-        self.send_error(405)
+        if not preview or self.path not in ("/R.git/git-upload-pack", "/R2.git/git-upload-pack"):
+            events.append("unexpected")
+            return self.send_error(405)
+        if self.headers.get("Authorization") not in allowed:
+            return self.send_error(401)
+        length = int(self.headers["Content-Length"])
+        assert 0 < length < 256
+        data = self.rfile.read(length)
+        name = self.path.split("/")[1]
+        expected, body = packs[name]
+        assert data == expected
+        events.append("pack")
+        if mode == "truncated":
+            body = body[:-12]
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-git-upload-pack-result")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 with tempfile.TemporaryDirectory(prefix="omv-gt02-") as home:
@@ -117,6 +137,14 @@ with tempfile.TemporaryDirectory(prefix="omv-gt02-") as home:
         ctx.load_cert_chain(cert, key)
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
         origin = f"https://127.0.0.1:{server.server_port}"
+        if preview:
+            from preview import exercise
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                exercise(root, origin, cert, secret, run, git, env, events, globals())
+            finally:
+                server.shutdown()
+            sys.exit(0)
         for local, remote, fmt in [("A", "R.git", "sha1"), ("B", "R2.git", "sha256")]:
             seed = root / ("seed" + local)
             run("init", "-b", "notes", "--object-format=" + fmt, seed)

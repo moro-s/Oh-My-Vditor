@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,reactive,ref} from "vue";
 import {invoke} from "./persistence";
+import GitPreview from "./GitPreview.vue";
 import {useSyncPanel} from "./syncPanel";
 
 type Repo={remotes:Record<string,string>;branch:string;format:string;fingerprint:string;unborn:boolean;author:string|null};
@@ -117,6 +118,7 @@ async function run(action:string){
         <strong>Git · 已绑定</strong>
         <p>{{state.remote}} · {{state.url}}</p><p>{{state.reference}}</p>
         <p>授权账号 {{state.identity}} · 提交署名 {{state.author}} &lt;{{state.email}}&gt;</p>
+        <GitPreview v-if="!state.pending&&!confirming" :key="state.revision" :epoch="epoch" :revision="state.revision"/>
         <p v-if="state.pending">上次推送尚未核验，请先检查原连接。</p>
         <button v-if="state.cleanup&&!confirming" @click="run('cleanup')">清理已停用的 Git 和 WebDAV 凭据</button>
         <template v-if="confirming">

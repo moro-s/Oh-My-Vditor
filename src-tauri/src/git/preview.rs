@@ -1,0 +1,505 @@
+//! Read-only Git comparison. Even the one-shot verification never applies a plan.
+mod isolated;
+mod tree;
+use super::{
+    advertisement, hash, http, locked_profile, repository, Binding, Books, Result, Root, Secret,
+    Store, Target, Windows, TTL,
+};
+use crate::{
+    library::sync::{
+        manifest::{Manifest, Paths},
+        scope::Names,
+    },
+    storage,
+};
+use isolated::Private;
+use oh_my_vditor::compare::{self, Baseline, Inventory, Plan};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fs, io::Read, time::Instant};
+use tree::Tree;
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    epoch: String,
+    revision: Uuid,
+    request: Uuid,
+    command: Command,
+}
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+    Compare {
+        #[serde(default)]
+        approved: Paths,
+    },
+    Verify {
+        ticket: Uuid,
+    },
+    Cancel {},
+}
+#[derive(Serialize)]
+pub struct Preview {
+    local: Option<String>,
+    remote: Option<String>,
+    tree: Option<String>,
+    staged: Vec<String>,
+    unpushed: Vec<String>,
+    blocked: Option<&'static str>,
+    local_skipped: BTreeMap<String, &'static str>,
+    remote_skipped: BTreeMap<String, &'static str>,
+    unreferenced: Paths,
+    plan: Option<Plan>,
+    ticket: Option<Uuid>,
+    verified: bool,
+}
+struct Ticket {
+    token: Uuid,
+    at: Instant,
+    digest: String,
+    approved: Paths,
+}
+pub(super) struct Session {
+    request: Uuid,
+    revision: Uuid,
+    epoch: String,
+    ticket: Option<Ticket>,
+}
+impl Session {
+    fn matches(&self, input: &Input) -> bool {
+        self.request == input.request
+            && self.revision == input.revision
+            && self.epoch == input.epoch
+    }
+    fn consume(&mut self, input: &Input, token: Uuid) -> Result<Ticket> {
+        if !self.matches(input) {
+            return Err("stale");
+        }
+        let ticket = self.ticket.take().ok_or("stale")?;
+        if ticket.token != token || ticket.at.elapsed() >= TTL {
+            return Err("stale");
+        }
+        Ok(ticket)
+    }
+}
+async fn fetch(target: &Target, secret: &Secret, id: &str) -> Result<Vec<u8>> {
+    // No haves, thin packs or sideband. Require one complete self-contained pack.
+    let want = format!("want {id}\n");
+    let payload = format!("{:04x}{want}00000009done\n", want.len() + 4);
+    let mut response = http::system()?
+        .post(format!("{}/git-upload-pack", target.url))
+        .header("Content-Type", "application/x-git-upload-pack-request")
+        .header("Accept", "application/x-git-upload-pack-result")
+        .basic_auth(&target.account, Some(secret.as_str()))
+        .body(payload)
+        .send()
+        .await
+        .map_err(http::transport)?;
+    match response.status().as_u16() {
+        200 => (),
+        300..=399 => return Err("redirect"),
+        401 => return Err("auth"),
+        403 => return Err("denied"),
+        _ => return Err("objects"),
+    }
+    if response
+        .headers()
+        .get("content-type")
+        .and_then(|h| h.to_str().ok())
+        != Some("application/x-git-upload-pack-result")
+    {
+        return Err("response");
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(http::transport)? {
+        if bytes.len() + chunk.len() > 512 * 1024 * 1024 {
+            return Err("limit");
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if !bytes.starts_with(b"0008NAK\nPACK") {
+        return Err("objects");
+    }
+    Ok(bytes.split_off(8))
+}
+
+struct Local {
+    tip: Option<String>,
+    index: Vec<u8>,
+    manifest: Manifest,
+    ignored: Paths,
+}
+fn local(root: &Root, target: &Target, approved: &Paths) -> Result<Local> {
+    let _pin = root.pin()?;
+    let repo = repository::inspect(root)?;
+    if !target.matches(&repo) {
+        return Err("stale");
+    }
+    let git = root.path.join(".git");
+    let _pin = storage::directory(&git).map_err(|_| "repository")?;
+    for (name, reason) in [
+        ("index.lock", "locked"),
+        ("HEAD.lock", "locked"),
+        ("packed-refs.lock", "locked"),
+        ("rebase-apply", "rebase"),
+        ("rebase-merge", "rebase"),
+        ("CHERRY_PICK_HEAD", "cherry"),
+        ("REVERT_HEAD", "cherry"),
+        ("sequencer", "cherry"),
+        ("MERGE_HEAD", "merge"),
+        ("BISECT_LOG", "bisect"),
+    ] {
+        match fs::symlink_metadata(git.join(name)) {
+            Ok(_) => return Err(reason),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err("repository"),
+        }
+    }
+    let index = git.join("index");
+    let index = if index.try_exists().map_err(|_| "index")? {
+        let raw = isolated::read(&index, 64 * 1024 * 1024)?;
+        if !raw.starts_with(b"DIRC") {
+            return Err("index");
+        }
+        raw
+    } else if repo.unborn {
+        vec![]
+    } else {
+        return Err("index");
+    };
+    let manifest = Manifest::scan(root, approved, &Paths::new())?;
+    for (path, entry) in &manifest.files {
+        let full = root.path.join(path);
+        let parent = storage::directory(full.parent().ok_or("parent")?).map_err(|_| "parent")?;
+        let (mut file, id) = storage::binary(&full).map_err(|_| "unreadable")?;
+        if parent.id != entry.parent
+            || id != entry.id
+            || storage::revision(&file)? != entry.revision
+        {
+            return Err("changed");
+        }
+        let mut start = [0; 64];
+        let len = file.read(&mut start).map_err(|_| "read")?;
+        tree::check_pointer(&start[..len])?;
+    }
+    let db = Private::new(&target.format)?;
+    let paths = manifest.files.keys().cloned().collect::<Vec<_>>();
+    let ignored = db
+        .ignores(root, &paths, manifest.dirs.keys().cloned())?
+        .into_iter()
+        .collect();
+    Ok(Local {
+        tip: repo.tip,
+        index,
+        manifest,
+        ignored,
+    })
+}
+impl Local {
+    fn stamp(&self) -> Result<String> {
+        Ok(hash(
+            serde_json::to_vec(&(&self.tip, hash(&self.index), &self.manifest, &self.ignored))
+                .map_err(|_| "local")?,
+        ))
+    }
+}
+fn local_tree(
+    root: &Root,
+    local: &Local,
+    format: &str,
+    names: &mut Names,
+) -> Result<(Tree, Vec<String>)> {
+    let db = Private::new(format)?;
+    let _pin = root.pin()?;
+    let _git = storage::directory(&root.path.join(".git")).map_err(|_| "repository")?;
+    let _objects = storage::directory(&root.path.join(".git/objects")).map_err(|_| "objects")?;
+    if let Some(id) = &local.tip {
+        db.objects(root)?;
+        // Validate historical objects as well as the tip, without user refs or index.
+        db.run(
+            &[
+                "fsck",
+                "--strict",
+                "--no-reflogs",
+                "--no-dangling",
+                "--no-progress",
+                id,
+            ],
+            &[],
+        )?;
+    }
+    let tree = Tree::load(&db, local.tip.as_deref(), format, names, false)?;
+    if !local.index.is_empty() {
+        db.index(&local.index)?
+    }
+    let staged = tree::staged(&db, &tree)?;
+    Ok((tree, staged))
+}
+fn inventory<'a>(files: &'a tree::Files) -> Result<Inventory<'a>> {
+    Inventory::complete(files.iter().map(|(p, c)| Ok((p.as_str(), c))))
+}
+fn compare_trees(
+    mut input: Local,
+    ours: Tree,
+    mut theirs: Tree,
+    head: Option<String>,
+    staged: Vec<String>,
+    prior: Option<&str>,
+    base: &Baseline,
+) -> Result<Preview> {
+    let remote_ids = theirs
+        .ancestors
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    let unpushed = ours
+        .ancestors
+        .iter()
+        .filter(|id| !remote_ids.contains(id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut blocked = if !staged.is_empty() {
+        Some("staged")
+    } else if !ours.ancestors.is_empty()
+        && !theirs.ancestors.is_empty()
+        && unpushed.len() == ours.ancestors.len()
+    {
+        Some("unrelated")
+    } else if !unpushed.is_empty() {
+        Some("unpushed")
+    } else if prior.is_some_and(|p| !theirs.ancestors.iter().any(|v| v == p)) {
+        Some("rewritten")
+    } else {
+        None
+    };
+    let data = &mut input.manifest;
+    for p in input.ignored {
+        if !ours.entries.contains_key(&p) {
+            data.files.remove(&p);
+            data.skipped.insert(p.clone(), "ignored");
+        }
+    }
+    // An excluded path on either side is never treated as an absent file.
+    for (p, why) in &data.skipped {
+        if theirs.files.remove(p).is_some() {
+            theirs.skipped.insert(p.clone(), why);
+        }
+    }
+    for (p, why) in &theirs.skipped {
+        if data.files.remove(p).is_some() {
+            data.skipped.insert(p.clone(), why);
+        }
+    }
+    for p in base.keys() {
+        if data.skipped.contains_key(p) || theirs.skipped.contains_key(p) {
+            blocked = Some("excluded-tracked")
+        }
+    }
+    data.unreferenced.retain(|p| data.files.contains_key(p));
+    theirs.unreferenced.retain(|p| theirs.files.contains_key(p));
+    let plan = if blocked.is_none() {
+        Some(compare::plan(
+            base,
+            data.inventory(),
+            inventory(&theirs.files),
+        )?)
+    } else {
+        None
+    };
+    Ok(Preview {
+        local: input.tip,
+        remote: head,
+        tree: theirs.id,
+        staged,
+        unpushed,
+        blocked,
+        local_skipped: input.manifest.skipped,
+        remote_skipped: theirs.skipped,
+        unreferenced: input
+            .manifest
+            .unreferenced
+            .union(&theirs.unreferenced)
+            .cloned()
+            .collect(),
+        plan,
+        ticket: None,
+        verified: false,
+    })
+}
+fn build(
+    root: &Root,
+    b: &Binding,
+    input: Local,
+    head: Option<String>,
+    pack: Option<Vec<u8>>,
+    prior: Option<String>,
+) -> Result<Preview> {
+    let format = &b.target.format;
+    let mut names = Names::default();
+    for path in input.manifest.dirs.keys().filter(|p| !p.is_empty()) {
+        names.register(path, true)?
+    }
+    for path in input
+        .manifest
+        .files
+        .keys()
+        .chain(input.manifest.skipped.keys())
+    {
+        if !path.split('/').any(crate::library::sync::scope::excluded) {
+            names.register(path, false)?
+        }
+    }
+    let (ours, staged) = local_tree(root, &input, format, &mut names)?;
+    let db = Private::new(format)?;
+    if let Some(bytes) = pack {
+        db.unpack(&bytes)?
+    }
+    let theirs = Tree::load(&db, head.as_deref(), format, &mut names, true)?;
+    // Binding and preview observations are not verified file checkpoints.
+    compare_trees(
+        input,
+        ours,
+        theirs,
+        head,
+        staged,
+        prior.as_deref(),
+        &Baseline::new(),
+    )
+}
+async fn work<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|_| "local")?
+}
+
+#[tauri::command]
+pub async fn git_preview(
+    window: tauri::WebviewWindow,
+    books: tauri::State<'_, Books>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<Preview>> {
+    let tauri::ipc::InvokeBody::Json(value) = request.body() else {
+        return Err("denied");
+    };
+    if window.label() != "main" {
+        return Err("denied");
+    }
+    let input: Input = serde_json::from_value(value.clone()).map_err(|_| "denied")?;
+    let gate = &books.1;
+    let session = || gate.git.lock().map_err(|_| "busy");
+    if matches!(input.command, Command::Cancel {}) {
+        let mut s = session()?;
+        if s.preview.as_ref().is_some_and(|p| p.matches(&input)) {
+            s.preview = None
+        }
+        return Ok(None);
+    }
+    let _run = gate.running.try_lock().map_err(|_| "busy")?;
+    let (profile, root, _lock) = locked_profile(&books, &input.epoch)?;
+    let binding = profile
+        .load()?
+        .git
+        .filter(|b| b.id == input.revision)
+        .ok_or("stale")?;
+    if binding.pending.is_some() {
+        return Err("pending");
+    }
+    let (expected, approved) = {
+        let mut s = session()?;
+        match input.command {
+            Command::Compare { ref approved } => {
+                s.preview = Some(Session {
+                    request: input.request,
+                    epoch: input.epoch.clone(),
+                    revision: input.revision,
+                    ticket: None,
+                });
+                (None, approved.clone())
+            }
+            Command::Verify { ticket } => {
+                let old = s.preview.as_mut().ok_or("stale")?.consume(&input, ticket)?;
+                (Some(old.digest), old.approved)
+            }
+            Command::Cancel {} => unreachable!(),
+        }
+    };
+    let active = || {
+        if session()?
+            .preview
+            .as_ref()
+            .is_some_and(|s| s.matches(&input))
+        {
+            Ok(())
+        } else {
+            Err("cancelled")
+        }
+    };
+    let path = profile
+        .dir
+        .join(format!("git-seen-{}-{}.json", profile.scope, binding.id));
+    let prior = if path.try_exists().map_err(|_| "local")? {
+        let id: String = crate::vault::load(&path).map_err(|_| "local")?;
+        if !advertisement::oid(&id, &binding.target.format) {
+            return Err("local");
+        }
+        Some(id)
+    } else {
+        binding.observed.clone()
+    };
+    let (r, t) = (root.clone(), binding.target.clone());
+    let selected = approved.clone();
+    let snapshot = work(move || local(&r, &t, &selected)).await?;
+    let stamp = snapshot.stamp()?;
+    active()?;
+    let secret = Windows.read(&profile.key(&binding.slot()))?;
+    let target = &binding.target;
+    let head = advertisement::read(target, &secret).await?;
+    if prior.is_some() && head.is_none() {
+        return Err("vanished");
+    }
+    active()?;
+    let pack = match &head {
+        Some(id) => Some(fetch(target, &secret, id).await?),
+        None => None,
+    };
+    active()?;
+    let (r, b, h) = (root.clone(), binding.clone(), head.clone());
+    let mut view = work(move || build(&r, &b, snapshot, h, pack, prior)).await?;
+    active()?;
+    if advertisement::read(target, &secret).await? != head {
+        return Err("changed");
+    }
+    let t = target.clone();
+    let selected = approved.clone();
+    if work(move || local(&root, &t, &selected)).await?.stamp()? != stamp {
+        return Err("changed");
+    }
+    let digest = hash(serde_json::to_vec(&(&stamp, &view)).map_err(|_| "local")?);
+    let mut state = session()?;
+    let s = state
+        .preview
+        .as_mut()
+        .filter(|s| s.matches(&input))
+        .ok_or("cancelled")?;
+    if let Some(prior) = expected {
+        if prior != digest || view.blocked.is_some() {
+            return Err("stale");
+        }
+        view.verified = true;
+    } else if view.blocked.is_none() {
+        if let Some(id) = head {
+            crate::vault::store(&path, &id).map_err(|_| "local")?
+        }
+        let token = Uuid::new_v4();
+        view.ticket = Some(token);
+        s.ticket = Some(Ticket {
+            token,
+            at: Instant::now(),
+            digest,
+            approved,
+        });
+    }
+    Ok(Some(view))
+}
+#[cfg(test)]
+mod tests;
