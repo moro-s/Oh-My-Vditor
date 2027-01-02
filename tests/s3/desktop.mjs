@@ -9,6 +9,7 @@ import {resolve,join} from "node:path";
 import {register,pick,menu} from "../m2/stage24.mjs";
 import {runDesktop} from "../desktop.mjs";
 
+const compatible=process.argv.includes("--compatible");
 const upgrade=process.argv.includes("--upgrade");
 const inline=process.argv.includes("--inline"),fit=process.argv.includes("--fit");
 const privacy=process.argv.includes("--privacy");
@@ -233,6 +234,54 @@ try{
       await picker.selectOption("");
       assert.equal(await p.locator(".methods").count(),0);
       console.log("Changing methods invalidates unsaved S3 confirmation OK");
+      return;
+    }
+    if(compatible){
+      console.log("S3 compatibility: binding isolated test profile");
+      const answer=choice=>execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/probe-dialog.ps1",
+        "-ProcessId",String(pid),"-Answer",choice,"-S3Compatible"],{windowsHide:true,timeout:18000});
+      const inspect=async()=>{
+        server.stdin.write(JSON.stringify({mode:"no-conditions"})+"\n");
+        return JSON.parse((await lines.next()).value);
+      };
+      await inspect();
+      await test();
+      await click(p,"确认保存绑定");
+      try{
+        await area.getByText("启用兼容同步",{exact:true}).waitFor();
+        await click(p,"启用兼容同步");
+        answer("No");
+        await area.getByText(/已取消/).waitFor();
+        assert.equal((await inspect()).writes,0);
+        await click(p,"启用兼容同步");
+        answer("Yes");
+        await area.getByText("恢复只读",{exact:true}).waitFor();
+        await click(p,"比较变更");
+        const dialog=p.locator("#syncDialog");
+        await dialog.getByText(/兼容同步 ·/).waitFor();
+        assert.equal((await inspect()).writes,0);
+        await dialog.getByText("确认同步",{exact:true}).click();
+        await p.locator('#syncDialog[aria-label="同步完成"]').waitFor({timeout:15000});
+        await dialog.getByText("关闭",{exact:true}).click();
+        const result=await inspect();
+        assert.equal(result.writes,1);
+        assert.ok(result.files["notes/本地.md"]);
+        await click(p,"恢复只读");
+        await click(p,"只读比较");
+        await dialog.getByText(/只读比较/).first().waitFor();
+        assert.equal(await dialog.getByText("确认同步",{exact:true}).count(),0);
+        await dialog.getByText("取消",{exact:true}).click();
+        assert.equal((await inspect()).writes,1);
+      }catch(e){
+        console.error("Compatible fixture failed at", e.stack?.match(/desktop[.]mjs:\d+/)?.[0],e.name);
+        throw e;
+      }finally{
+        if(await p.locator("#syncDialog").isVisible())await p.keyboard.press("Escape");
+        await click(p,"断开绑定");
+        await click(p,"确认断开");
+        await p.locator("#syncMethod:enabled").waitFor();
+      }
+      console.log("S3 compatibility: consent, read-only preview, write and revoke OK");
       return;
     }
     if(layout){

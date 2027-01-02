@@ -868,7 +868,11 @@ impl Session {
                 return Ok(version.cloned());
             }
             let response_tag = if let Some(bucket) = &peer.s3 {
-                let prior = version.map(strong).transpose()?;
+                let prior = match (version, remote.as_deref()) {
+                    (Some(item), Some(content)) => Some((strong(item)?, content)),
+                    (None, None) => None,
+                    _ => return Err("stale"),
+                };
                 ambiguous = true;
                 let result = bucket
                     .change(

@@ -91,6 +91,8 @@ async function run(action:string){
     if((result.revision&&action!=="status")||action==="disconnect")await sync.connect(epoch,result.revision,false,!!result.revision);
     if(action==="save")message.value="已保存。点击「同步」比较已保存的文件。";
     if(action==="disconnect")message.value="已断开，笔记和远端对象保持不变。";
+    if(action==="enable_compatible")message.value="已启用本次兼容同步。请先比较变更。";
+    if(action==="read_only")message.value="已恢复只读比较。";
     if(action==="probe")message.value="条件写入检查通过，请重新比较。";
   }catch(e){
     if(action==="save")request="";
@@ -144,10 +146,12 @@ onBeforeUnmount(()=>{alive=false;discard();});
             <button @click="run('disconnect')">确认断开</button><button @click="confirming=false">取消</button>
           </template>
           <template v-else>
-            <p v-if="!state.admitted">此部署尚未通过写入验收，目前只允许比较。</p>
+            <p v-if="!state.admitted">{{sync.davWritable?"本次兼容同步已启用。":"当前只读，可为本次会话启用兼容同步。"}}写入前会复核并备份原内容。多端同时写入仍可能覆盖或删除新修改，请错开操作并独立备份。</p>
             <div class="buttons">
               <button class="primary" @click="sync.compare()">{{sync.davWritable?"比较变更":"只读比较"}}</button>
-              <button v-if="state.admitted" @click="run('probe')">检查写入能力</button>
+              <button v-if="sync.davWritable" @click="run('read_only')">恢复只读</button>
+              <button v-else-if="!state.admitted" @click="run('enable_compatible')">启用兼容同步</button>
+              <button v-else @click="run('probe')">检查写入能力</button>
               <button @click="reset(true)">更新凭据</button><button @click="confirming=true">断开绑定</button>
             </div>
           </template>

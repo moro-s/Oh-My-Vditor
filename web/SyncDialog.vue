@@ -160,7 +160,8 @@ function bytes(st:Step){
     <template v-else-if="s.stage==='preview' && s.view">
       <div class="summary" role="status">{{changes||"两端内容一致"}}<span class="spacer"/>预计传输 {{s.view.plan.transfer_bytes}} B</div>
       <section class="body">
-        <p v-if="!s.view.writable">只读比较 · 尚未核验部署或写入能力，不能应用变更。</p>
+        <p v-if="s.view.compatible">兼容同步 · 请勿同时在其他设备同步，否则可能覆盖或删除新修改。</p>
+        <p v-else-if="!s.view.writable">只读比较 · {{s.info.endpoint==="S3"?"可在全局设置 → 同步中启用写入。":"尚未核验部署或写入能力，不能应用变更。"}}</p>
         <template v-if="resolving">
           <p>本次仅处理冲突及关联引用，其他变更需重新比较后确认。</p>
           <p class="path" v-for="item in s.view.resume?.targets" :key="item.path">继续核验　{{item.path}}</p>

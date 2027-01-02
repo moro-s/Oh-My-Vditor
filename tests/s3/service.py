@@ -26,6 +26,7 @@ service = None
 key_id, secret = str(uuid.uuid4()), str(uuid.uuid4())
 
 def tag(data):
+    if mode=="fixed-tag": return '"reused"'
     return '"' + hashlib.sha256(data).hexdigest()[:32] + '"'
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -103,6 +104,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if mode=="race" and verb in ("PUT","DELETE"):
             objects[k]=data=b"C"
             mode=""
+        if mode=="no-conditions" and (match or self.headers.get("if-none-match")):
+            return self.reply(400)
         if mode=="reject-condition" and verb in ("PUT","DELETE") and (match or self.headers.get("if-none-match")):
             return self.reply(501)
         if mode!="ignore":

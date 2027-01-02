@@ -40,18 +40,59 @@ struct Completed {
 }
 
 impl Bucket {
+    // Compare against the verified bytes retained before recording the intent.
+    // This is the last read before PUT, DELETE or CompleteMultipartUpload. It
+    // cannot prevent a competing writer between this read and the mutation.
+    async fn recheck(
+        &self,
+        client: &Client,
+        path: &str,
+        prior: Option<(&str, &[u8])>,
+    ) -> Result<()> {
+        if self.mode != Mode::Compatible {
+            return Ok(());
+        }
+        let Some((tag, mut expected)) = prior else {
+            return match self.head(client, path).await {
+                Err("missing") => Ok(()),
+                Ok(_) => Err("changed"),
+                Err(e) => Err(e),
+            };
+        };
+        let mut response = self.get(client, path, tag).await?;
+        if response.status() == 404 {
+            return Err("changed");
+        }
+        remote::status(&response, &[200])?;
+        remote::original(&response)?;
+        if etag(&response)? != tag {
+            return Err("changed");
+        }
+        while let Some(part) = response.chunk().await.map_err(http::transport)? {
+            expected = expected.strip_prefix(part.as_ref()).ok_or("changed")?;
+        }
+        if !expected.is_empty() {
+            return Err("changed");
+        }
+        Ok(())
+    }
+
     pub(in crate::library::dav) async fn change(
         &self,
         client: &Client,
         path: &str,
-        prior: Option<&str>,
+        prior: Option<(&str, &[u8])>,
         body: Option<Vec<u8>>,
         mut record: impl FnMut(&Upload) -> Result<()>,
     ) -> Result<Option<String>> {
-        if !self.writable {
+        if self.mode == Mode::ReadOnly {
             return Err("unsupported");
         }
-        let condition = Some(prior.map_or(("if-none-match", "*"), |v| ("if-match", v)));
+        let condition = (self.mode == Mode::Conditional)
+            .then(|| prior.map_or(("if-none-match", "*"), |(v, _)| ("if-match", v)));
+        if body.as_ref().is_none_or(|data| data.len() <= PART) {
+            self.recheck(client, path, prior).await?;
+        }
         let Some(data) = body else {
             prior.ok_or("missing")?;
             let r = self
@@ -98,6 +139,7 @@ impl Bucket {
             record(&task)?;
         }
         complete.push_str("</CompleteMultipartUpload>");
+        self.recheck(client, path, prior).await?;
         let r = self
             .send(
                 client,

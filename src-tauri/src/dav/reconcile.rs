@@ -201,7 +201,7 @@ impl Session {
                     .remote
                     .s3
                     .as_ref()
-                    .filter(|b| b.writable && op.to_server)
+                    .filter(|b| b.mode != crate::library::dav::s3::Mode::ReadOnly && op.to_server)
                     .ok_or("unsupported")?;
                 let size = op.expected.as_ref().ok_or("state")?.bytes;
                 bucket

@@ -84,10 +84,16 @@ impl Lab {
         Bucket {
             target: self.target.clone(),
             login: self.login.clone(),
-            writable: true,
+            mode: Mode::Conditional,
         }
     }
     fn session(&self, side: &str) -> Session {
+        self.with_mode(side, Mode::Conditional)
+    }
+    fn compatible(&self, side: &str) -> Session {
+        self.with_mode(side, Mode::Compatible)
+    }
+    fn with_mode(&self, side: &str, mode: Mode) -> Session {
         let dir = |name: &str| {
             let path = self.home.path().join(name);
             fs::create_dir_all(&path).unwrap();
@@ -102,7 +108,10 @@ impl Lab {
                 root: self.target.root().unwrap(),
                 account: "fake".into(),
                 password: Secret::default(),
-                s3: Some(self.bucket()),
+                s3: Some(Bucket {
+                    mode,
+                    ..self.bucket()
+                }),
             },
             Uuid::nil(),
         )
@@ -393,9 +402,15 @@ fn s3_races() {
                 .and_then(|item| item.tag);
             lab.control(json!({"mode":"race"}));
             assert_eq!(
-                b.change(&lab.client, "a.md", tag.as_deref(), body, |_| Ok(()))
-                    .await
-                    .unwrap_err(),
+                b.change(
+                    &lab.client,
+                    "a.md",
+                    tag.as_deref().map(|v| (v, b"old".as_slice())),
+                    body,
+                    |_| Ok(())
+                )
+                .await
+                .unwrap_err(),
                 "changed"
             );
             assert_eq!(lab.control(json!({}))["files"]["notes/a.md"], hash(b"C"));
@@ -514,7 +529,7 @@ fn s3_disk_pages() {
         let expected = before["files"].as_object().unwrap();
         assert_eq!(expected.len(), 1004);
         let mut b = lab.bucket();
-        b.writable = false;
+        b.mode = Mode::ReadOnly;
         let list = b.inventory(&lab.client).await;
         let probe = lab.control(json!({"disk":"inspect"}));
         println!(
@@ -551,12 +566,12 @@ fn s3_disk_changes() {
     tauri::async_runtime::block_on(async {
         let mut lab = Lab::new(true);
         let mut b = lab.bucket();
-        b.writable = false;
+        b.mode = Mode::ReadOnly;
         let before = lab.control(json!({"disk":"initial"}));
         let client = &lab.client.clone();
         assert!(b.inventory(&http::system().unwrap()).await.is_err());
         let mut alternate = lab.bucket();
-        alternate.writable = false;
+        alternate.mode = Mode::ReadOnly;
         alternate.target.region = "eu-west-1".into();
         println!(
             "S301 alternative region {:?}",
@@ -605,7 +620,7 @@ fn s3_disk_interrupted() {
         let mut lab = Lab::new(true);
         let before = lab.control(json!({"disk":"seed","mode":"cut-page"}));
         let mut b = lab.bucket();
-        b.writable = false;
+        b.mode = Mode::ReadOnly;
         let error = b.inventory(&lab.client).await.unwrap_err();
         let after = lab.control(json!({"disk":"inspect"}));
         let requests = after["pages"].as_array().unwrap();
@@ -655,4 +670,127 @@ fn s3_oss_regional_aliases() {
         assert_eq!(t.oss_region(), None);
         assert!(!t.matches_region("oss-cn-beijing"));
     }
+}
+
+struct Rival<'a> {
+    lab: &'a mut Lab,
+    stage: &'static str,
+}
+impl transfer::Guard for Rival<'_> {
+    fn check(&mut self, stage: &str, path: &str) -> Result<()> {
+        if self.stage == stage {
+            self.lab
+                .control(json!({"mode":"fixed-tag","put":{(path):"new"}}));
+            self.stage = "";
+        }
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore]
+fn s3_compatible_recheck() {
+    tauri::async_runtime::block_on(async {
+        for action in ["create", "overwrite", "delete", "multipart"] {
+            let mut lab = Lab::new(false);
+            let name = if action == "multipart" {
+                "_attachments/test.txt"
+            } else {
+                "test.md"
+            };
+            let local = lab.home.path().join("A").join(name);
+            let mut a = lab.compatible("A");
+            if action != "create" {
+                lab.control(json!({"mode":"fixed-tag","put":{(name):"old"}}));
+                apply(&mut a).await;
+            }
+            match action {
+                "delete" => fs::remove_file(&local).unwrap(),
+                "multipart" => fs::write(&local, vec![b'x'; 8 * 1024 * 1024 + 1]).unwrap(),
+                _ => fs::write(&local, "mine").unwrap(),
+            }
+            let id = ticket(&mut a).await;
+            let mut approval = Approval {
+                updates: true,
+                ..Default::default()
+            };
+            if action == "delete" {
+                approval.confirm_deletes.insert(name.into());
+            }
+            let mut rival = Rival {
+                lab: &mut lab,
+                stage: if action == "multipart" {
+                    "part"
+                } else {
+                    "submit"
+                },
+            };
+            let result = a.confirm(id, approval, &mut rival).await;
+            assert_eq!(rival.stage, "");
+            assert_eq!(result.error, Some("changed"), "{action}");
+            if action == "multipart" {
+                assert!(a.status().unwrap().1);
+                a = lab.compatible("A");
+                a.recover().await.unwrap();
+            }
+            let state = lab.control(json!({"mode":"fixed-tag"}));
+            assert_eq!(state["files"][format!("notes/{name}")], hash("new"));
+            assert_eq!(state["writes"], 0);
+            assert_eq!(state["uploads"], 0);
+            assert!(!a.status().unwrap().1);
+            if action != "create" {
+                assert!(fs::read_dir(lab.home.path().join("private-A"))
+                    .unwrap()
+                    .flatten()
+                    .any(|f| f.path().extension().is_some_and(|ext| ext == "bak")
+                        && fs::read(f.path()).unwrap() == b"old"));
+            }
+        }
+    })
+}
+
+#[test]
+#[ignore]
+fn s3_compatible_recovery() {
+    tauri::async_runtime::block_on(async {
+        let mut lab = Lab::new(false);
+        let mut a = lab.compatible("A");
+        let dir = lab.home.path().join("A");
+        fs::create_dir(dir.join("_attachments")).unwrap();
+        let bytes = vec![b'x'; 8 * 1024 * 1024 + 1];
+        fs::write(dir.join("_attachments/item.txt"), &bytes).unwrap();
+        lab.control(json!({"mode":"no-conditions"}));
+        apply(&mut a).await;
+        assert_eq!(
+            lab.control(json!({}))["files"]["notes/_attachments/item.txt"],
+            hash(&bytes)
+        );
+        fs::write(dir.join("note.md"), "mine").unwrap();
+        let id = ticket(&mut a).await;
+        lab.control(json!({"mode":"lost"}));
+        let result = a.confirm(id, Approval::default(), &mut Stop(99)).await;
+        assert!(result.error.is_some());
+        let before = lab.control(json!({}))["writes"].clone();
+        a = lab.compatible("A");
+        assert_eq!(a.recover().await.unwrap()["status"], "verified");
+        apply(&mut a).await;
+        assert_eq!(lab.control(json!({}))["writes"], before);
+        let mut bucket = lab.bucket();
+        bucket.mode = Mode::ReadOnly;
+        assert_eq!(
+            bucket
+                .change(&lab.client, "other.md", None, Some(vec![1]), |_| Ok(()))
+                .await,
+            Err("unsupported")
+        );
+        bucket.mode = Mode::Conditional;
+        lab.control(json!({"mode":"reject-condition"}));
+        assert_eq!(
+            bucket
+                .change(&lab.client, "other.md", None, Some(vec![1]), |_| Ok(()))
+                .await,
+            Err("unsupported")
+        );
+        assert_eq!(lab.control(json!({}))["writes"], before);
+    })
 }

@@ -4,6 +4,7 @@ use super::{
     credentials::{Store, Windows},
     hash, http, locked_profile,
     remote::Remote,
+    s3::Mode,
     slot, transfer, Books, Result, TTL,
 };
 use crate::{library::sync::scope::Root, storage};
@@ -29,14 +30,14 @@ struct Running {
 }
 #[derive(Default)]
 pub(super) struct Bridge {
-    grant: Mutex<Option<(String, String)>>,
+    grant: Mutex<Option<(String, String, Mode)>>,
     plan: Arc<Mutex<Option<Plan>>>,
     running: Arc<Mutex<Option<Running>>>,
 }
 impl Bridge {
-    pub(super) fn authorize_s3(&self, peer: &Remote, revision: Uuid) -> Result<()> {
+    pub(super) fn authorize_s3(&self, peer: &Remote, revision: Uuid, mode: Mode) -> Result<()> {
         *self.grant.lock().map_err(|_| "busy")? =
-            Some((revision.to_string(), hash(peer.root.as_str())));
+            Some((revision.to_string(), hash(peer.root.as_str()), mode));
         Ok(())
     }
     pub(super) fn discard(&self) {
@@ -61,8 +62,11 @@ impl Bridge {
                 && peer.root.host_str() == Some("127.0.0.1")
                 && std::env::var("OMV_TEST_DAV_ROOT").as_deref() == Ok(peer.root.as_str()));
         if admitted {
-            *self.grant.lock().map_err(|_| "busy")? =
-                Some((revision.to_owned(), hash(peer.root.as_str())));
+            *self.grant.lock().map_err(|_| "busy")? = Some((
+                revision.to_owned(),
+                hash(peer.root.as_str()),
+                Mode::Conditional,
+            ));
         }
         Ok(())
     }
@@ -213,10 +217,16 @@ pub async fn webdav_sync(
         path,
         id: dir.id.clone(),
     };
-    let allowed = bridge.grant.lock().map_err(|_| "busy")?.as_ref()
-        == Some(&(revision.clone(), hash(peer.root.as_str())));
+    let mode = bridge
+        .grant
+        .lock()
+        .map_err(|_| "busy")?
+        .as_ref()
+        .filter(|(rev, root, _)| rev == &revision && root == &hash(peer.root.as_str()))
+        .map_or(Mode::ReadOnly, |(_, _, mode)| *mode);
+    let allowed = mode != Mode::ReadOnly;
     if let Some(bucket) = &mut peer.s3 {
-        bucket.writable = allowed;
+        bucket.mode = mode;
     }
     let mut session = transfer::Session::qualified(local, private, peer, id)?;
     session.folders = books
@@ -287,6 +297,7 @@ pub async fn webdav_sync(
                                 }
                             }
                             v["writable"] = json!(true);
+                            v["compatible"] = json!(mode == Mode::Compatible);
                             Ok(v)
                         }
                         Operation::Review { token, choices } => {

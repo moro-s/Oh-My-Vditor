@@ -48,7 +48,7 @@ impl Binding {
             s3: Some(Bucket {
                 target: self.target.clone(),
                 login,
-                writable: false,
+                mode: Mode::ReadOnly,
             }),
         })
     }
@@ -83,6 +83,12 @@ pub enum Command {
         ticket: Uuid,
     },
     Disconnect {
+        revision: Uuid,
+    },
+    EnableCompatible {
+        revision: Uuid,
+    },
+    ReadOnly {
         revision: Uuid,
     },
     Probe {
@@ -281,11 +287,11 @@ pub async fn s3_settings(
             let bucket = Bucket {
                 target,
                 login,
-                writable: false,
+                mode: Mode::ReadOnly,
             };
             #[cfg(test)]
             if crate::oss_write_fixture() {
-                oss_fixture::confirm(&window, bucket, &http::system()?).await?;
+                oss_fixture::confirm(Some(&window), bucket, &http::system()?).await?;
                 return Ok(state);
             }
             let inventory = bucket.inventory(&http::system()?).await;
@@ -325,6 +331,34 @@ pub async fn s3_settings(
             });
             Ok(state)
         }
+        Command::ReadOnly { revision } => {
+            // The gate reset above invalidates grants and any preview for this workspace.
+            check(&cfg, Some(revision))?;
+            Ok(state)
+        }
+        Command::EnableCompatible { revision } => {
+            use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
+            let b = cfg.s3.filter(|b| b.revision == revision).ok_or("stale")?;
+            if b.admitted() {
+                return Err("unsupported");
+            }
+            let peer = b.peer(&profile, false)?;
+            let choice = AsyncMessageDialog::new().set_parent(&window)
+                .set_title("S3 · 启用兼容同步")
+                .set_description(format!("仅对本次会话中的以下目标启用读写：
+{}
+
+应用会在写入前复核并备份原内容，但服务端不保证条件写入。最后一次复核后，其他设备的新修改仍可能被覆盖或删除。请错开同步，并保留独立备份。
+
+启用后仍需逐次预览和确认。是否继续？", peer.root))
+                .set_buttons(MessageButtons::YesNo).show().await;
+            if choice != MessageDialogResult::Yes {
+                return Err("cancelled");
+            }
+            gate.workspace
+                .authorize_s3(&peer, revision, Mode::Compatible)?;
+            Ok(state)
+        }
         Command::Probe { revision } => {
             use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
             let b = cfg.s3.filter(|b| b.revision == revision).ok_or("stale")?;
@@ -339,7 +373,8 @@ pub async fn s3_settings(
                 return Err("cancelled");
             }
             peer.s3.as_ref().ok_or("stale")?.probe(&peer.client).await?;
-            gate.workspace.authorize_s3(&peer, revision)?;
+            gate.workspace
+                .authorize_s3(&peer, revision, Mode::Conditional)?;
             Ok(state)
         }
         _ => Err("stale"),

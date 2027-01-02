@@ -136,8 +136,15 @@ impl Target {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    ReadOnly,
+    Conditional,
+    Compatible,
+}
+
 pub(super) struct Bucket {
-    pub(super) writable: bool,
+    pub(super) mode: Mode,
     target: Target,
     // Transient test credentials or a saved Windows credential, never part of Target.
     login: Secret,
@@ -238,7 +245,7 @@ impl Bucket {
             "GET",
             path,
             &[],
-            Some(("if-match", version)),
+            (self.mode == Mode::Conditional).then_some(("if-match", version)),
             vec![],
         )
         .await

@@ -10,7 +10,7 @@ type Content = {bytes:number;sha256:string;kind:string};
 export type Step = {reason?:string;path:string;action:"upload"|"download"|"delete_local"|"delete_remote"|"conflict"|"align";
   expected:{local?:Content;remote?:Content}};
 type Side = {skipped:Record<string,string>};
-export type View = {resume?:{targets:{path:string}[]}|null;token:string;writable:boolean;items:Record<string,string>;local:Side;remote:Side;
+export type View = {compatible?:boolean;resume?:{targets:{path:string}[]}|null;token:string;writable:boolean;items:Record<string,string>;local:Side;remote:Side;
   plan:{steps:Step[];transfer_bytes:number};progress:{last_success:number|null;error:string|null;quarantine:string|null;done:string[]}};
 export type Decision = "keep_local"|"keep_remote"|"preserve"|{merge:string};
 type Choices = {decisions:Record<string,Decision>;picks:Record<string,string>};

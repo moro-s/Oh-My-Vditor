@@ -158,7 +158,10 @@ fn oss_fixture() -> bool {
 #[cfg(test)]
 fn oss_write_fixture() -> bool {
     std::env::var_os("OMV_OSS_READ_ONLY").is_none()
-        && std::env::var("OMV_OSS_TEST_WRITE").as_deref() == Ok("omv-test")
+        && matches!(
+            std::env::var("OMV_OSS_TEST_WRITE").as_deref(),
+            Ok("omv-test" | "omv-test-pair")
+        )
 }
 
 fn main() {
