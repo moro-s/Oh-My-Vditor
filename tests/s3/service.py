@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 import xml.etree.ElementTree as ET
 
+pages = []
 objects = {"outside/control": b"unchanged"}
 uploads = {}
 writes = 0
@@ -70,6 +71,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if "AWS4-HMAC-SHA256 " not in self.headers.get("authorization","") or self.headers.get("x-amz-content-sha256")!=hashlib.sha256(body).hexdigest():
             return self.reply(403)
         if service:
+            if verb not in ("GET","HEAD"):
+                writes+=1
+            if q.get("list-type")==["2"]:
+                pages.append(bool(q.get("continuation-token")))
+                if mode=="cut-page" and q.get("continuation-token"):
+                    self.close_connection=True
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return
             c=http.client.HTTPConnection("127.0.0.1",port,timeout=5)
             try:
                 c.request(verb,self.path,body,dict(self.headers))
@@ -167,6 +176,31 @@ with tempfile.TemporaryDirectory(prefix="omv-s3-") as d:
         for line in sys.stdin:
             req=json.loads(line)
             mode=req.get("mode","")
+            if req.get("disk") and service:
+                bucket=folder/"test-notes"
+                if req["disk"]=="initial":
+                    (bucket/"outside").mkdir()
+                    (bucket/"outside/control").write_bytes(b"sentinel")
+                    (bucket/"notes").mkdir()
+                    (bucket/"notes"/"中文 +#.md").write_bytes(b"first")
+                    (bucket/"notes"/"remove.md").write_bytes(b"gone")
+                if req["disk"]=="change":
+                    (bucket/"notes"/"中文 +#.md").write_bytes(b"later")
+                    (bucket/"notes"/"remove.md").unlink()
+                if req["disk"]=="ambiguous":
+                    (bucket/"notes"/"e\u0301.md").write_bytes(b"left")
+                    (bucket/"notes"/"é.md").write_bytes(b"right")
+                if req["disk"]=="seed":
+                    (bucket/"outside").mkdir()
+                    (bucket/"outside/control").write_bytes(b"sentinel")
+                    (bucket/"notes").mkdir()
+                    for n in range(1002):
+                        (bucket/"notes"/f"{n:04}.md").write_bytes(f"page-{n:04}".encode())
+                    (bucket/"notes"/"资料 +#&.md").write_bytes(b"end")
+                files={p.relative_to(bucket).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in bucket.rglob("*") if p.is_file()}
+                print(json.dumps(dict(files=files,writes=writes,pages=pages)),flush=True)
+                continue
             if req.get("reset"):
                 objects={"outside/control":b"unchanged"}
                 uploads.clear()

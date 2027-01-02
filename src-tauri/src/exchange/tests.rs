@@ -343,3 +343,218 @@ fn je_local_selection_limits() {
     output.insert(".omv-joplin/info.json".into(), vec![0; 1024 * 1024 + 1]);
     assert_eq!(disk::check_output(&output), Err(LIMIT));
 }
+
+// Remove only our temporary logical drive during the write. This does not
+// unmount any volume or simulate exhaustion of a physical device.
+#[test]
+#[ignore]
+fn je_drive_loss() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DefineDosDeviceW, QueryDosDeviceW, DDD_EXACT_MATCH_ON_REMOVE, DDD_NO_BROADCAST_SYSTEM,
+        DDD_REMOVE_DEFINITION,
+    };
+    struct Alias {
+        name: Vec<u16>,
+        target: Vec<u16>,
+    }
+    impl Drop for Alias {
+        fn drop(&mut self) {
+            // SAFETY: both strings are live and NUL terminated. Only remove the
+            // exact mapping that we created, even if another mapping appeared.
+            let ok = unsafe {
+                DefineDosDeviceW(
+                    DDD_EXACT_MATCH_ON_REMOVE | DDD_REMOVE_DEFINITION | DDD_NO_BROADCAST_SYSTEM,
+                    self.name.as_ptr(),
+                    self.target.as_ptr(),
+                )
+            };
+            assert_ne!(ok, 0, "failed to remove fixture alias");
+        }
+    }
+    let tmp = tempfile::Builder::new()
+        .prefix("je-drive-")
+        .tempdir()
+        .unwrap();
+    let root = tmp.path();
+    let source = root.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("sentinel"), b"unchanged").unwrap();
+    let mount = |parent: &Path| {
+        let target: Vec<_> = parent.as_os_str().encode_wide().chain([0]).collect();
+        for letter in (b'G'..=b'Z').rev() {
+            let name = vec![letter as u16, 58, 0];
+            let mut buf = [0u16; 1024];
+            // SAFETY: the name is NUL terminated and buf has 1024 code units.
+            let used = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), 1024) };
+            if used != 0 || std::io::Error::last_os_error().raw_os_error() != Some(2) {
+                continue;
+            }
+            // SAFETY: both paths are valid NUL terminated UTF-16 strings.
+            let ok = unsafe {
+                DefineDosDeviceW(DDD_NO_BROADCAST_SYSTEM, name.as_ptr(), target.as_ptr())
+            };
+            assert_ne!(ok, 0);
+            let alias = Alias { name, target };
+            let drive = PathBuf::from(format!("{}:\\", char::from(letter)));
+            assert_eq!(
+                storage::directory(parent).unwrap().id,
+                storage::directory(&drive).unwrap().id
+            );
+            return (drive, alias);
+        }
+        panic!("no free drive for fixture");
+    };
+    for export in [false, true] {
+        let parent = root.join(export.to_string());
+        let dest = parent.join("empty");
+        fs::create_dir_all(&dest).unwrap();
+        let (drive, alias) = mount(&parent);
+        let mut alias = Some(alias);
+        let files = Files::from([
+            ("a.md".into(), b"fixture".to_vec()),
+            ("b.md".into(), vec![7; 1024]),
+        ]);
+        let result = disk::publish(&source, &drive.join("empty"), export, &files, |i| {
+            if i == 1 {
+                drop(alias.take());
+            }
+            Ok(())
+        });
+        assert!(alias.is_none());
+        assert!(result.is_err());
+        let staged = fs::read_dir(&dest).unwrap().next().unwrap().unwrap().path();
+        assert!(staged.join(".incomplete").is_file());
+        assert!(staged.join("a.md").is_file());
+        assert!(!staged.join("b.md").exists());
+        fs::rename(staged, parent.join("isolated")).unwrap();
+        let (drive, _alias) = mount(&parent);
+        let published =
+            disk::publish(&source, &drive.join("empty"), export, &files, |_| Ok(())).unwrap();
+        assert_eq!(disk::read(&published).unwrap(), files);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+        assert_eq!(fs::read(source.join("sentinel")).unwrap(), b"unchanged");
+    }
+}
+
+// A separate elevated helper owns only the disposable VHDX. Application I/O
+// stays in the normal Windows session. No drive or paths are supplied by IPC.
+#[test]
+#[ignore]
+fn je_virtual_volume() {
+    use std::time::{Duration, Instant};
+    let id = uuid::Uuid::new_v4().to_string();
+    let base = std::env::temp_dir().join(format!("je09-{id}"));
+    fs::create_dir(&base).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("tests/joplin/volume.ps1");
+    assert!(script.is_file());
+    let mut helper=std::process::Command::new("pwsh.exe")
+        .args(["-NoProfile","-NonInteractive","-Command",r#"$ErrorActionPreference='Stop'; $h=Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -ArgumentList @('-NoProfile','-NonInteractive','-File',('"'+$env:OMV_JE_HELPER+'"'),'-Run',$env:OMV_JE_RUN) -Verb RunAs -WindowStyle Hidden -PassThru -Wait; exit $h.ExitCode"#])
+        .env("OMV_JE_HELPER",script).env("OMV_JE_RUN",&id).spawn().unwrap();
+    struct Signal(PathBuf);
+    impl Drop for Signal {
+        fn drop(&mut self) {
+            let _ = fs::File::create_new(self.0.join("stop"));
+        }
+    }
+    let stop = Signal(base.clone());
+    let wait = |name: String| {
+        let start = Instant::now();
+        loop {
+            if let Ok(e) = fs::read_to_string(base.join("error")) {
+                panic!("VHD error {e}");
+            }
+            if let Ok(v) = fs::read_to_string(base.join(&name)) {
+                if !v.is_empty() {
+                    return v;
+                }
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(180),
+                "VHD timeout {name}"
+            );
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    };
+    let volume = |i: usize| {
+        let letter = wait(format!("ready-{i}"));
+        assert!(letter.len() == 1 && letter.as_bytes()[0].is_ascii_uppercase());
+        let dir = PathBuf::from(format!(r"{letter}:\je09-{id}"));
+        assert_eq!(fs::read_to_string(dir.join("nonce")).unwrap(), id);
+        dir
+    };
+    let signal = |s: String| {
+        fs::File::create_new(base.join(s)).unwrap();
+    };
+    let source = base.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("original"), b"safe").unwrap();
+    println!("JE09 waiting for UAC");
+    while !base.join("ready-0").exists() && !base.join("error").exists() {
+        assert!(
+            helper.try_wait().unwrap().is_none(),
+            "VHD helper unavailable"
+        );
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let mut drive = volume(0);
+    for (i, export) in [false, true].into_iter().enumerate() {
+        let dest = drive.join(format!("output-{i}"));
+        fs::create_dir(&dest).unwrap();
+        let large = Files::from([
+            ("_resources/one".into(), vec![1; 56 << 20]),
+            ("_resources/two".into(), vec![2; 56 << 20]),
+        ]);
+        assert_eq!(
+            disk::publish(&source, &dest, export, &large, |_| Ok(())).unwrap_err(),
+            "目标磁盘可用空间不足"
+        );
+        drop(large);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+        println!("JE09 volume free space refused oversized output {i}");
+        let small = Files::from([
+            ("a.md".into(), b"one".to_vec()),
+            ("b.md".into(), b"two".to_vec()),
+        ]);
+        let result = disk::publish(&source, &dest, export, &small, |n| {
+            if n == 1 {
+                signal(format!("cut-{i}"));
+                wait(format!("detached-{i}"));
+                assert!(!dest.exists());
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        signal(format!("retry-{i}"));
+        drive = volume(i + 1);
+        let dest = drive.join(format!("output-{i}"));
+        let entries = fs::read_dir(&dest)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        let residue = entries[0].path();
+        assert!(residue.join(".incomplete").is_file());
+        assert!(residue.join("a.md").is_file());
+        assert!(!residue.join("b.md").exists());
+        fs::rename(residue, drive.join(format!("quarantine-{i}"))).unwrap();
+        let out = disk::publish(&source, &dest, export, &small, |_| Ok(())).unwrap();
+        assert_eq!(disk::read(&out).unwrap(), small);
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 1);
+        assert_eq!(fs::read(source.join("original")).unwrap(), b"safe");
+        println!("JE09 detach, remount and recovery passed {i}");
+    }
+    signal("done".into());
+    assert!(helper.wait().unwrap().success());
+    wait("finished".into());
+    drop(stop);
+    fs::remove_file(source.join("original")).unwrap();
+    fs::remove_dir(source).unwrap();
+    for entry in fs::read_dir(&base).unwrap() {
+        fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    fs::remove_dir(base).unwrap();
+}

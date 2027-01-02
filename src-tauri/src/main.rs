@@ -150,10 +150,24 @@ async fn clear_history(state: Data<'_>, key: String) -> Result<(), String> {
     data(&state)?.clear_history(&key)
 }
 
+#[cfg(test)]
+fn oss_read_only() -> bool {
+    std::env::var_os("OMV_OSS_READ_ONLY").is_some()
+}
+
 fn main() {
     let builder = tauri::Builder::default();
     #[cfg(test)]
-    let builder = builder.any_thread();
+    let builder = builder.any_thread().on_page_load(|webview, payload| {
+        if oss_read_only()
+            && webview.label() == "main"
+            && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
+        {
+            webview
+                .eval(include_str!("../../tests/s3/oss-open.js"))
+                .expect("open isolated settings");
+        }
+    });
     builder
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?.join("recovery-v1");

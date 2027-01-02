@@ -9,6 +9,10 @@ import {resolve,join} from "node:path";
 import {register,pick,menu} from "../m2/stage24.mjs";
 import {runDesktop} from "../desktop.mjs";
 
+const upgrade=process.argv.includes("--upgrade");
+const inline=process.argv.includes("--inline"),fit=process.argv.includes("--fit");
+const privacy=process.argv.includes("--privacy");
+const manual=process.argv.includes("--manual");
 const layout=process.argv.includes("--layout"),switchOnly=process.argv.includes("--switch");
 const build=execFileSync("cargo",["test","--offline","--locked","--bin","oh-my-vditor",
   "--manifest-path","src-tauri/Cargo.toml","--no-run","--message-format=json-render-diagnostics"],
@@ -16,13 +20,13 @@ const build=execFileSync("cargo",["test","--offline","--locked","--bin","oh-my-v
 process.env.M0_TEST_EXE=build.trim().split(/\r?\n/).map(x=>JSON.parse(x)).find(x=>x.profile?.test&&x.executable).executable;
 const args=["--ignored","--exact","library::dav::tests::dav02_desktop_worker","--nocapture"];
 await mkdir(".m0-test",{recursive:true});
-const home=await mkdtemp(resolve(".m0-test/s3-")),a=layout?await mkdtemp(join(tmpdir(),"omv-s3-甲")):join(home,"甲"),b=join(home,"乙");
+const home=await mkdtemp(resolve(".m0-test/s3-")),a=layout||privacy?await mkdtemp(join(tmpdir(),"omv-s3-甲")):join(home,"甲"),b=join(home,"乙");
 console.log("S3 fixture",home);
 for(const path of [a,b]){
   await mkdir(path,{recursive:true});
   await writeFile(join(path,"本地.md"),"离线笔记\n");
 }
-if(layout){
+if(layout||privacy){
   const options={cwd:a,windowsHide:true,env:{...process.env,GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"NUL"}};
   execFileSync("git",["init","--quiet","-b","notes"],options);
   execFileSync("git",["remote","add","origin","https://example.invalid/demo.git"],options);
@@ -43,7 +47,7 @@ const open=async p=>{
 const click=(p,label)=>p.locator("#s3").getByRole("button",{name:label,exact:true}).click();
 async function snapshot(p,name){
   assert.ok(await p.locator("#syncPrefs").evaluate(el=>[el,el.closest("#settingsPane")].every(e=>e.scrollWidth<=e.clientWidth+1)));
-  assert.equal(await p.locator('#syncPrefs input[type="password"]').count(),0);
+  assert.ok(await p.locator('#syncPrefs input[type="password"]').evaluateAll(list=>list.every(e=>!e.value)));
   await p.locator("dialog.preferences").screenshot({path:join(home,name+".png")});
 }
 async function compare(p,viaMenu){
@@ -53,7 +57,43 @@ async function compare(p,viaMenu){
   await p.locator("#syncDialog").getByText("取消",{exact:true}).click();
 }
 try{
-  await runDesktop(async(p,ctx,pid)=>{
+  if(privacy){
+    const {audit}=await import("./upgrade.mjs");
+    const visit=async(p,enter)=>{
+      await pick(p,0);
+      await open(p);
+      const picker=p.locator("#syncMethod:enabled");
+      for(const method of ["Git","WebDAV","S3"]){
+        await picker.selectOption(method);
+        const password=p.locator("#syncPrefs input[type=password]");
+        assert.ok(!await password.inputValue());
+        if(enter)await password.fill(keys[1]);
+      }
+      const area=p.locator("#s3"),id=area.getByLabel("Access Key ID");
+      assert.ok(!await id.inputValue());
+      if(enter){
+        await id.fill(keys[0]);
+        for(const [i,v] of ["https://127.0.0.1:"+setup.port,"us-east-1","test-notes","notes"].entries())
+          await area.locator("input").nth(i).fill(v);
+        await area.locator("select").selectOption({label:"路径式"});
+        await click(p,"测试连接");
+        await area.getByText("确认保存绑定").waitFor();
+        await p.keyboard.press("Escape");
+        await p.locator("dialog.preferences").waitFor({state:"hidden"});
+      }
+      assert.deepEqual(await configs(),[]);
+    };
+    await runDesktop(p=>visit(p,true),{args,prepare,privateData:true,beforeRestart:async web=>{
+      await new Promise(resolve=>setTimeout(resolve,2000));
+      console.log("S304 inspected files",await audit(profile,keys),await audit(web,keys));
+    },afterRestart:p=>visit(p,false)});
+    server.stdin.write("{}\n");
+    assert.equal(JSON.parse((await lines.next()).value).writes,0);
+    console.log("S304 unconfirmed credentials after closing and restarting OK");
+  }else if(upgrade){
+    const {exercise}=await import("./upgrade.mjs");
+    await exercise({args,prepare,configs,open,click,setup,keys,a,server,lines});
+  }else await runDesktop(async(p,ctx,pid)=>{
     p.setDefaultTimeout(7000);
     await pick(p,0);
     await open(p);
@@ -86,8 +126,77 @@ try{
     await area.locator("select").selectOption({label:"路径式"});
     await snapshot(p,"s3");
     assert.equal(await p.locator(".methods>section:not(#gitRuntime)").count(),1);
-    const prompt=(step,cancel=false)=>execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/prompt.ps1","-ProcessId",String(pid),"-S3",String(step),...(cancel?["-Cancel"]:[])],
-      {input:keys[step-1]+"\n",windowsHide:true,timeout:20000});
+    if(fit){
+      assert.ok(await area.evaluate(el=>{
+        const pane=el.closest("#settingsPane").getBoundingClientRect();
+        const button=el.querySelector("button.primary").getBoundingClientRect();
+        return button.bottom<=pane.bottom+1&&button.top>=pane.top&&
+          [...el.querySelectorAll("label")].every(l=>l.scrollWidth<=l.clientWidth+1&&l.offsetHeight<50);
+      }));
+      console.log("S3 settings fields and action row fit");
+      return;
+    }
+    const id=area.getByLabel("Access Key ID"),password=area.getByLabel("Secret Access Key");
+    async function test(user=keys[0],key=keys[1]){
+      await id.fill(user);
+      await password.fill(key);
+      await click(p,"测试连接");
+    }
+    if(manual){
+      console.log("S304 在设置页输入虚构 ID 和密钥后点取消，不要测试连接");
+      await area.waitFor({state:"detached",timeout:300000});
+      assert.deepEqual(await configs(),[]);
+      return;
+    }
+    if(inline){
+      assert.equal(await password.getAttribute("type"),"password");
+      await inputs.nth(0).fill("https://oss-cn-hangzhou.aliyuncs.com");
+      await inputs.nth(1).focus();
+      assert.equal(await inputs.nth(1).inputValue(),"oss-cn-hangzhou");
+      await inputs.nth(1).fill("wrong");
+      await click(p,"测试连接");
+      await area.getByText(/需要区域/).waitFor();
+      await inputs.nth(0).fill("https://127.0.0.1:"+setup.port);
+      await inputs.nth(1).fill("us-east-1");
+      await area.locator("select").selectOption({label:"路径式"});
+      for(const [user,key,notice] of [["",keys[1],/ID 格式/],[keys[0],"",/请输入有效/],["ASIA123",keys[1],/临时会话/],[keys[0],"bad key",/请输入有效/]]){
+        await test(user,key);
+        await area.getByText(notice).waitFor();
+        assert.ok(!await id.inputValue()&&!await password.inputValue());
+      }
+      await test();
+      await area.getByText("确认保存绑定").waitFor();
+      assert.equal(await password.count(),0);
+      assert.deepEqual(await configs(),[]);
+      await click(p,"取消");
+      await area.waitFor({state:"detached"});
+      assert.deepEqual(await configs(),[]);
+      await picker.selectOption("S3");
+      for(const [i,v] of ["https://127.0.0.1:"+setup.port,"us-east-1","test-notes","notes"].entries())await inputs.nth(i).fill(v);
+      await area.locator("select").selectOption({label:"路径式"});
+      await test();
+      await click(p,"确认保存绑定");
+      await area.getByText("断开绑定").waitFor();
+      try{
+        const text=(await configs()).join("")+await p.content()+await p.evaluate(()=>JSON.stringify(localStorage));
+        assert.ok(keys.every(k=>!text.includes(k)));
+        await click(p,"更新凭据");
+        assert.ok(!await id.inputValue()&&!await password.inputValue());
+        await test();
+        await click(p,"确认保存绑定");
+        await area.getByText("断开绑定").waitFor();
+      }finally{
+        await click(p,"断开绑定");
+        await click(p,"确认断开");
+        await picker.waitFor({state:"visible"});
+      }
+      await p.locator("#syncMethod:enabled").waitFor();
+      assert.deepEqual(JSON.parse((await configs())[0]),{binding:null,retired:[]});
+      server.stdin.write("{}\n");
+      assert.equal(JSON.parse((await lines.next()).value).writes,0);
+      console.log("S304 inline input, validation, cancellation, rotation, cleanup, zero writes OK");
+      return;
+    }
     if(switchOnly){
       await p.evaluate(()=>{
         const original=window.fetch;
@@ -104,7 +213,7 @@ try{
           return response;
         };
       });
-      await click(p,"测试连接");prompt(1);prompt(2);
+      await test();
       await area.getByText("确认保存绑定").waitFor();
       assert.equal(await p.evaluate(()=>typeof window.retry),"function");
       await picker.selectOption("WebDAV");
@@ -119,7 +228,7 @@ try{
       return;
     }
     if(layout){
-      await click(p,"测试连接");prompt(1);prompt(2);
+      await test();
       await click(p,"确认保存绑定");
       try{
         await area.getByText("断开绑定").waitFor();
@@ -128,7 +237,7 @@ try{
         assert.equal(await p.locator(".workspaceSummary span").innerText(),"只读比较");
         const prior=JSON.parse((await configs())[0]).s3;
         await click(p,"更新凭据");
-        await click(p,"测试连接");prompt(1);prompt(2);
+        await test();
         await click(p,"确认保存绑定");
         await area.getByText("断开绑定").waitFor();
         const after=JSON.parse((await configs())[0]).s3;
@@ -147,10 +256,8 @@ try{
       console.log("Three methods, appearance, credential rotation and settings preview OK");
       return;
     }
-    await click(p,"测试连接");prompt(1,true);
-    await area.getByText(/已取消/).waitFor();
     assert.deepEqual(await configs(),[]);
-    await click(p,"测试连接");prompt(1);prompt(2);
+    await test();
     await area.getByText("确认保存绑定").waitFor();
     assert.deepEqual(await configs(),[]);
     await click(p,"确认保存绑定");
@@ -183,9 +290,9 @@ try{
     server.stdin.write("{}\n");
     assert.equal(JSON.parse((await lines.next()).value).writes,0);
     console.log("S3 desktop OK");
-  },{args,prepare});
+  },{args,prepare,privateData:true});
 }finally{
   server.stdin.end();
   await done;
-  if(layout)await rm(a,{recursive:true,force:true});
+  if(layout||privacy)await rm(a,{recursive:true,force:true});
 }

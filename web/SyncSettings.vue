@@ -90,6 +90,8 @@ async function save(){
   </section>
 </template>
 <style>
+.preferences #content:has(#syncPrefs){height:min(628px,76vh)}
+.denseUI .preferences #content:has(#syncPrefs){height:min(564px,76vh)}
 #syncPrefs{padding:0;overflow:visible;min-width:0;overflow-wrap:anywhere}
 #syncPrefs .workspaceSummary{display:flex;align-items:center;gap:9px;background:var(--soft);padding:10px 12px;border-radius:var(--radius)}
 #syncPrefs .workspaceSummary strong{min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
@@ -106,6 +108,9 @@ async function save(){
 #syncPrefs .line span,#syncPrefs .syncStatus>div span{max-width:70%;text-align:right;overflow-wrap:anywhere;color:var(--muted)}
 #syncPrefs .syncStatus{border-top:1px solid var(--line);margin-top:16px;padding-top:10px}
 #syncPrefs .methods label:not(:has(input[type=checkbox])){display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center;margin-bottom:6px}
+@media(min-width:701px){
+  #syncPrefs:has(#s3) .syncPicker,#syncPrefs .methods #s3 label{grid-template-columns:10em minmax(0,1fr)}
+}
 #syncPrefs .methods label:has(input[type=checkbox]){justify-content:flex-start}
 #syncPrefs .methods input[type=checkbox]{width:16px;height:16px;flex-shrink:0}
 #content #syncPrefs .methods :is(input:not([type=checkbox]),select){width:100%;box-sizing:border-box;min-width:0;background:var(--soft);color:inherit;border:1px solid var(--line);padding:6px 9px;border-radius:5px}

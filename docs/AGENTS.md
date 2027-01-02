@@ -31,7 +31,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 
 - M4.0 先构建普通优化版。按 [M4.0 报告](M4.0.md)准备 #14、非 root 的 Ubuntu 24.04 WSL 和固定摘要的离线包。比较器用 `npm run test:webdav:compare`，普通版隔离和升级用 `npm run test:webdav:desktop`，Windows 原生能力用 `npm run test:webdav:windows`，真实服务探测和固定清单分别用 `npm run test:webdav:probe`、`npm run test:webdav:fixture`。桌面测试需空闲交互桌面，凭据框自动取消，不输入内容。不得传入个人账号、现用服务或笔记目录。
 
-- M4.1 按 [绑定验证](M4.1.md)准备隔离环境。运行 `npm run test:webdav:binding`，单独运行 `npm run test:webdav:manual` 人工输入虚构值。普通优化构建后用 `npm run test:webdav:settings` 检查设置与重启。交互测试串行运行。测试 CA 仅在隔离的 Rust 测试程序中使用，不能导入系统信任库。
+- M4.1 按 [绑定验证](M4.1.md)准备隔离环境。运行 `npm run test:webdav:binding`，`npm run test:webdav:manual` 仅用于旧版原生框测试，当前设置页使用下方 inline 分组。普通优化构建后用 `npm run test:webdav:settings` 检查设置与重启。交互测试串行运行。测试 CA 仅在隔离的 Rust 测试程序中使用，不能导入系统信任库。
 - M4.2 按 [远端读取验证](M4.2.md)使用同一套固定包。`npm run test:webdav:reading` 只运行 DAV03。先构建普通优化版，再单独运行 `npm run test:webdav:preview`。仅在测试进程和临时服务确认随机探测，禁止指定日常远端或导入测试 CA。
 - M4.3 按 [传输与竞争验证](M4.3.md)准备普通优化版和隔离环境后运行 `npm run test:webdav:transfer`。每个新服务实例先验证并发条件和中断行为，失败即停。`OMV_DAV04` 可按场景名前缀筛选，仅用于补测。禁止把单请求工作线程之外的配置视为已通过，不允许用真实端点替换测试目标。
 - M4.4 按[冲突与恢复验证](M4.4.md)准备普通优化版、非 root WSL 与隔离服务，运行 `npm run test:webdav:recovery`。仅补测时按场景名前缀设置 `OMV_DAV05`，结束后移除。故障代理、进程强退、目录禁写和索引只读仅作用于自动创建的测试副本。
@@ -39,7 +39,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - M4.6 按[综合验收记录](M4.md)准备 #14 和隔离服务。新增入口为 `npm run test:webdav:delivery`、`npm run test:webdav:handoff`、`npm run test:webdav:throughput`、`npm run test:webdav:regression` 和 `npm run test:webdav:audit`。先核对本地证据，再补未过项。正式计时独占机器，原始记录留在临时库，提交前只保留脱敏清单。
 
 - M5.0 按 [Git 方案验证](M5.0.md#复现步骤)准备系统 Git 与测试专用 Python 环境。新增 Rust 检查用 `npm run test:git:runtime`，优化版检查用 `npm run test:git:desktop`，隔离服务比较与竞争用 `npm run test:git:lab`。只测试脚本新建的仓库和回环服务，不传入外部路径、账号或地址，不改变系统信任。
-- M5.1 见[绑定与认证验收](M5.1.md#复现步骤)。仅运行新增 Rust 检查用 `npm run test:git:binding`。构建本机优化版后，用 `npm run test:git:settings` 检查临时克隆、Windows 授权、绑定和后端互斥。只允许向测试进程自己的凭据窗口输入脚本生成的虚构值。
+- M5.1 见[绑定与认证验收](M5.1.md#复现步骤)。仅运行新增 Rust 检查用 `npm run test:git:binding`。构建本机优化版后，用 `npm run test:git:settings` 检查临时克隆、令牌输入、绑定和后端互斥。设置 `OMV_GT02` 为 `inline` 可单测 WebDAV 和 Git 的设置页凭据输入。只使用脚本生成的虚构值。
 - M5.2 见[获取与预览验收](M5.2.md#复现步骤)。用 `npm run test:git:preview` 单测对象、路径、操作状态和复核票据。构建本机优化版后，用 `npm run test:git:inspection` 验证回环 HTTPS 预览和用户仓库不变性。可用 `OMV_GT03` 筛选未过组，只用脚本生成的测试库、临时证书和虚构凭据。
 - M5.3 按[提交与传输验收](M5.3.md#复现步骤)执行 `npm run test:git:commit` 和 `npm run test:git:transfer`。需要支持 NTFS 事务的本地临时目录。只能使用脚本新建的工作区和开启禁止删除及非快进保护的临时裸库。不得将测试写入权限用于其他仓库。
 - M5.4 按[冲突与历史验收](M5.4.md#复现步骤)运行 `npm run test:git:review` 和 `npm run test:git:conflicts`。双端桌面测试需要本机优化构建和独立配置。只允许在脚本新建的临时裸库注入拒推、第三方更新和历史改写。用 `OMV_GT05` 筛选缺证组。
@@ -48,9 +48,9 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 
 - M6.0 按[基线报告](M6.0.md#复验入口与局限)准备 #17、W05 基准安装包、NSIS、普通优化版与隔离环境。完整采集用 `npm run test:m6:baseline`，只读核验用 `npm run test:m6:audit -- rc01-2ucPGu`，其他批次替换为实际运行名。M6.1 只补采环境时将 `M0_TEST_EXE` 指向 #17，运行 `npm run test:m6:environment`。仅在脚本创建的临时库和回环服务生成未决样例，不在日常系统安装或卸载。真实系统缩放留到项目完成后统一验收。
 
-- S3 专项按[本地报告](S3.md)准备 Python、OpenSSL、隔离测试程序及可选的独立服务。用 `npm run test:s3` 验证本地场景，`npm run test:s3:service` 验证固定版本的独立服务。构建静态资源后串行执行 `npm run test:s3:desktop` 及其 `-- --layout`、`-- --switch` 分组。只允许在本机回环与脚本新建的临时桶、临时库和测试进程的原生窗口使用随机凭据。不得向系统导入测试 CA 或在普通构建设置 S3 写入准入摘要。真实服务验证需独立授权与隔离资源。
+- S3 专项按[本地报告](S3.md)准备 Python、OpenSSL、隔离测试程序及可选的独立服务。用 `npm run test:s3` 验证本地场景，`npm run test:s3:service` 验证固定版本的独立服务。构建静态资源后串行执行 `npm run test:s3:desktop` 及其 `-- --layout`、`-- --switch` 分组。自动化仅使用本机回环、脚本新建的临时桶、临时库和随机凭据。不得向系统导入测试 CA 或在普通构建设置 S3 写入准入摘要。真实服务验证需独立授权与隔离资源。用户明确授权的 OSS 私有测试桶只读接入见[只读补验](S3.md#阿里云-oss-只读补验)。独立服务的分页、续页中断与清单变化可分别用 `npm run test:s3:pages`、`npm run test:s3:interrupted`、`npm run test:s3:changes`。设置页凭据与布局分别用 `npm run test:s3:desktop -- --inline` 和 `npm run test:s3:desktop -- --fit`。使用 `-- --privacy` 检查未确认凭据在关闭与重启后的残留。手工观察用 `npm run test:s3:desktop -- --manual`，仅填写虚构值后取消。升级回退用 `npm run test:s3:desktop -- --upgrade`，需已核验的 #17 程序，路径可用 `BASELINE_EXE` 指定。
 
-- 按 [Joplin 加密交换报告](Joplin.md)准备隔离的官方 CLI。仅运行本地故障检查用 `npm run test:joplin:local`。官方双向回读、密钥切换和异常分组分别用 `npm run test:joplin`、`npm run test:joplin:history` 和 `npm run test:joplin:faults`。构建静态资源后用 `npm run test:joplin:desktop` 检查独立入口。测试不接受个人资料目录、真实凭据或远端。不要手动执行子脚本、在命令行传密码或提交交换副本。
+- 按 [Joplin 加密交换报告](Joplin.md)准备隔离的官方 CLI。仅运行本地故障检查用 `npm run test:joplin:local`。官方双向回读、密钥切换和异常分组分别用 `npm run test:joplin`、`npm run test:joplin:history` 和 `npm run test:joplin:faults`。构建静态资源后用 `npm run test:joplin:desktop` 检查独立入口。非提权 Windows 会话中可用 `npm run test:joplin:drive` 只为临时目录创建并撤销测试盘符。需要实际挂载时，经用户确认后执行 `npm run test:joplin:volume`，只允许 Hyper-V 辅助脚本对它新建的临时 VHDX 提权，应用仍使用普通权限。串行运行 `npm run test:joplin:privacy` 或 `npm run test:joplin:manual`，后者需要人工取消、输错再输入弹窗给出的一次性虚构值。只核对剪贴板序号，不读取或替换剪贴板。测试不接受个人资料目录、真实凭据或远端。不要手动执行子脚本、在命令行传密码或提交交换副本。
 
 ## 实现边界
 

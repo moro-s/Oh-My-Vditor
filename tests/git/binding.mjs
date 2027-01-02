@@ -13,7 +13,7 @@ import {register,pick,invoke} from "../m2/stage24.mjs";
 
 const {regular,worker}=compile();
 const group=process.env.OMV_GT02;
-assert.ok(!group||["release","binding","backend","switch","address","manual","upgrade"].includes(group));
+assert.ok(!group||["release","binding","backend","switch","address","inline","manual","upgrade"].includes(group));
 const server=spawn("python",["-X","utf8","-B","-u","tests/git/binding.py"],{stdio:["pipe","pipe","inherit"],windowsHide:true});
 const done=once(server,"exit"),stream=createInterface({input:server.stdout})[Symbol.asyncIterator]();
 const read=async()=>JSON.parse((await stream.next()).value);
@@ -35,20 +35,15 @@ const open=async(p,name="A")=>{
   return epoch(p);
 };
 const files=async()=>(await readdir(profile)).filter(s=>/^dav-v1-.*\.json$/.test(s)).map(s=>join(profile,s));
-const prompt=(pid,kind="git",value=secret)=>{
-  execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/prompt.ps1","-ProcessId",String(pid),
-    ...kind==="dav"?[]:["-Git"],...kind==="cancel"?["-Cancel"]:[]],
-    {input:value+"\n",timeout:18000,windowsHide:true});
+const submit=async p=>{
+  await ui(p).getByLabel("应用令牌").fill(secret);
+  await click(p,"测试连接");
 };
 const draft=(repo,account="demo",branch="notes")=>({remote:"origin",fingerprint:repo.fingerprint,
   branch,account,author:"Fixture",email:"fixture@example.invalid"});
-async function test(p,pid,e,d,revision=null,kind="git",value=secret){
+async function test(p,e,d,revision=null,value=secret){
   const request=randomUUID();
-  const result=git(p,e,"test",{request,revision,draft:d}).then(data=>({data}),error=>({error:String(error)}));
-  await p.waitForTimeout(160);
-  prompt(pid,kind,value);
-  const {data,error}=await result;
-  if(error)throw Error(error);
+  const data=await git(p,e,"test",{request,revision,draft:d,secret:value});
   return {...data,request};
 }
 const save=(p,e,ticket,confirm_initial=false)=>git(p,e,"save",{ticket,confirm_initial});
@@ -58,7 +53,17 @@ const args=["--ignored","--exact","library::dav::tests::dav02_desktop_worker","-
 function audit(p){
   const seen=[];
   p.on("console",m=>seen.push(m.text()));
-  p.on("request",r=>seen.push(r.url(),r.postData()??""));
+  p.on("request",r=>{
+    seen.push(r.url());
+    const body=r.postData()??"";
+    if(!body.includes(secret)){seen.push(body);return;}
+    // Only the dedicated test request may carry the raw synthetic credential.
+    if(/\/(git|webdav)_settings$/.test(r.url())){
+      const args=JSON.parse(body);
+      if(args.command.action==="test"&&args.command.secret===secret)delete args.command.secret;
+      seen.push(JSON.stringify(args));
+    }else seen.push(body);
+  });
   p.on("response",r=>{if(r.url().endsWith("/git_settings"))r.text().then(t=>seen.push(t)).catch(()=>{});});
   return async()=>{
     for(const path of await files())seen.push(await readFile(path,"utf8"));
@@ -89,8 +94,7 @@ try{
     await runDesktop(async(p,ctx,pid)=>{
       await pick(p,a);
       const e=await epoch(p);
-      const probe=dav(p,e,"test",{draft:{service:origin,directory:"notes",account:"demo"},request:randomUUID()});
-      await p.waitForTimeout(180);prompt(pid,"dav");
+      const probe=dav(p,e,"test",{secret,draft:{service:origin,directory:"notes",account:"demo"},request:randomUUID()});
       revision=(await dav(p,e,"save",{ticket:(await probe).ticket})).revision;
       count=await control("status");
     },{args,prepare,beforeRestart:async()=>{
@@ -135,20 +139,19 @@ try{
     }]});
   }
   if(group==="manual"){
-    // Dedicated GT02.3 supplement. The user observes the real window and cancels.
+    // Only use invented input in this isolated profile.
     process.env.M0_TEST_EXE=regular;
     await runDesktop(async p=>{
       const e=await open(p);
       await p.locator("#syncMethod").selectOption("Git");
       for(const [i,value] of ["notes","demo","Fixture","fixture@example.invalid"].entries())
         await ui(p).locator("input").nth(i).fill(value);
-      console.log("GT02.3 观察 Windows 授权窗口，核对 Git、回环地址和 demo，无需输入，点取消。");
-      await click(p,"测试连接");
-      await ui(p).getByText(/已取消授权/).waitFor({timeout:300000});
+      console.log("GT02.3 在设置页核对 Git、回环地址和 demo，输入虚构令牌后点取消，不要测试连接。");
+      await ui(p).waitFor({state:"detached",timeout:300000});
       assert.equal((await git(p,e,"status")).revision,null);
       assert.deepEqual(await control("status"),[]);
       assert.deepEqual(await files(),[]);
-      console.log("取消已记录，窗口外观需观察者确认。");
+      console.log("取消已记录，表单外观需观察者确认。");
     },{prepare});
   }
   if(!group||group==="release"){
@@ -165,10 +168,10 @@ try{
       await ui(p).getByText("refs/heads/notes",{exact:true}).waitFor();
       for(const [i,value] of ["notes","demo","Fixture","fixture@example.invalid"].entries())await ui(p).locator("input").nth(i).fill(value);
       assert.ok(await ui(p).evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-      assert.equal(await ui(p).locator('input[type="password"]').count(),0);
-      await click(p,"测试连接");prompt(pid,"cancel");
-      await ui(p).getByText(/已取消授权/).waitFor();
-      await click(p,"测试连接");prompt(pid);
+      assert.equal(await ui(p).locator('input[type="password"]').count(),1);
+      await click(p,"测试连接");
+      await ui(p).getByText(/请输入有效的应用令牌/).waitFor();
+      await submit(p);
       await ui(p).getByText(/无法验证服务器证书/).waitFor();
       assert.deepEqual(await control("status"),[]);
       assert.deepEqual(await files(),[]);
@@ -178,35 +181,77 @@ try{
         await pick(p,root+"\\"+name);
         await assert.rejects(git(p,await epoch(p),"inspect"),/unsupported|repository/);
       }
-      console.log("PASS GT02 regular: isolated clone, worktrees, IPC, cancel, untrusted TLS");
+      console.log("PASS GT02 regular: isolated clone, worktrees, IPC, empty token, untrusted TLS");
     },{prepare});
   }
   process.env.M0_TEST_EXE=worker;
   process.env.OMV_TEST_DAV_CA=setup.ca;
+  if(group==="inline"){
+    await runDesktop(async p=>{
+      const verify=audit(p);
+      await open(p);
+      const method=p.locator("#syncMethod");
+      for(const [backend,selector,values] of [["WebDAV","#dav",[origin,"notes","demo"]],
+          ["Git","#gitSettings",["notes","demo","Fixture","fixture@example.invalid"]]]){
+        const area=p.locator(selector),password=area.locator("input[type=password]");
+        const button=name=>area.getByRole("button",{name,exact:true}).click();
+        await method.selectOption(backend);
+        await password.fill(secret);
+        await button("取消");
+        await area.waitFor({state:"detached"});
+        await method.selectOption(backend);
+        assert.ok(!await password.inputValue());
+        for(const [i,value] of values.entries())await area.locator("input").nth(i).fill(value);
+        assert.ok(await area.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await password.fill(randomUUID());
+        await button("测试连接");
+        await area.getByText(/拒绝访问|认证失败|未通过认证/).waitFor({timeout:10000});
+        assert.ok(!await password.inputValue());
+        await password.fill(secret);
+        await button("测试连接");
+        await area.getByText("确认保存绑定").waitFor();
+        assert.equal(await password.count(),0);
+        for(const path of await files())assert.deepEqual(JSON.parse(await readFile(path,"utf8")),{binding:null,retired:[]});
+        await button("确认保存绑定");
+        await area.getByText("断开绑定").waitFor();
+        try{
+          await button("检查已存连接");
+          await area.getByText(/连接正常|目录可读/).waitFor();
+          await verify();
+        }finally{
+          await button("断开绑定");
+          await button("确认断开");
+          await p.locator("#syncMethod:enabled").waitFor();
+        }
+        assert.deepEqual(JSON.parse(await readFile((await files())[0],"utf8")),{binding:null,retired:[]});
+        console.log(backend,"inline cancellation, failed authentication, saved recheck and removal OK");
+      }
+    },{args,prepare,privateData:true});
+  }
   if(!group||group==="binding"){
     let revision;
     await runDesktop(async(p,ctx,pid)=>{
       const verify=audit(p),e=await open(p);
       const {repo}=await git(p,e,"inspect");
       const d=draft(repo);
-      await assert.rejects(git(p,e,"test",{request:randomUUID(),draft:{...d,branch:"../bad"}}),/invalid/);
+      await assert.rejects(git(p,e,"test",{secret,request:randomUUID(),draft:{...d,branch:"../bad"}}),/invalid/);
       for(const [mode,expected] of [["normal",/auth/],["deny",/denied/],["redirect",/redirect/]]){
         const count=(await control(mode)).length;
-        await assert.rejects(test(p,pid,e,d,null,"git",mode==="normal"?randomUUID():secret),expected);
+        await assert.rejects(test(p,e,d,null,mode==="normal"?randomUUID():secret),expected);
         assert.equal((await control("status")).length,count+1);
       }
       await control("normal");
-      const init=await test(p,pid,e,draft(repo,"demo","tag-only"));
+      const init=await test(p,e,draft(repo,"demo","tag-only"));
       assert.ok(init.initial);
       await assert.rejects(save(p,e,init.ticket),/initial/);
-      const cancel=await test(p,pid,e,d);
+      const cancel=await test(p,e,d);
       await git(p,e,"discard",{request:cancel.request});
       await assert.rejects(save(p,e,cancel.ticket),/stale/);
       assert.deepEqual(await files(),[]);
       console.log("PASS GT02 errors, initial confirmation, discarded ticket");
       await p.locator("#syncMethod").selectOption("Git");
       for(const [i,value] of ["notes","demo","Fixture","fixture@example.invalid"].entries())await ui(p).locator("input").nth(i).fill(value);
-      await click(p,"测试连接");prompt(pid);
+      await submit(p);
       await click(p,"确认保存绑定");
       await ui(p).getByText("断开绑定").waitFor();
       assert.equal(await p.locator("#syncStatus").innerText(),"Git 已绑定");
@@ -214,7 +259,7 @@ try{
       assert.equal(s.identity,"d***");assert.equal(s.reference,"refs/heads/notes");
       revision=s.revision;
       assert.ok(revision);
-      await assert.rejects(dav(p,e,"test",{draft:{service:origin,directory:"notes",account:"demo"},request:randomUUID()}),/backend/);
+      await assert.rejects(dav(p,e,"test",{secret,draft:{service:origin,directory:"notes",account:"demo"},request:randomUUID()}),/backend/);
       await control("expired");
       await assert.rejects(check(p,e,revision),/auth/);
       await control("normal");
@@ -226,14 +271,14 @@ try{
       const before=await readFile(config,"utf8");
       try{
         const {repo}=await git(p,e,"inspect");
-        const c=await test(p,pid,e,draft(repo,"other"),revision);
+        const c=await test(p,e,draft(repo,"other"),revision);
         await writeFile(config,before.replace("/R.git","/renamed.git"));
         await assert.rejects(save(p,e,c.ticket),/stale/);
         await assert.rejects(check(p,e,revision),/stale/);
       }finally{await writeFile(config,before);}
       assert.equal((await check(p,e,revision)).revision,revision);
       const {repo}=await git(p,e,"inspect");
-      const c=await test(p,pid,e,draft(repo,"other"),revision);
+      const c=await test(p,e,draft(repo,"other"),revision);
       const next=await save(p,e,c.ticket);
       assert.notEqual(next.revision,revision);
       assert.equal(next.identity,"o***");
@@ -259,12 +304,11 @@ try{
       const verify=audit(p),e=await open(p);
       const {repo}=await git(p,e,"inspect");
       const request=randomUUID();
-      const probe=dav(p,e,"test",{draft:{service:origin,directory:"notes",account:"demo"},request});
-      await p.waitForTimeout(160);prompt(pid,"dav");
+      const probe=dav(p,e,"test",{secret,draft:{service:origin,directory:"notes",account:"demo"},request});
       const davBound=await dav(p,e,"save",{ticket:(await probe).ticket});
-      await assert.rejects(git(p,e,"test",{draft:draft(repo),request:randomUUID()}),/backend/);
+      await assert.rejects(git(p,e,"test",{secret,draft:draft(repo),request:randomUUID()}),/backend/);
       await dav(p,e,"disconnect",{revision:davBound.revision,remove:true});
-      const rebound=await save(p,e,(await test(p,pid,e,draft(repo))).ticket);
+      const rebound=await save(p,e,(await test(p,e,draft(repo))).ticket);
       assert.notEqual(rebound.revision,davBound.revision);
       const [file]=await files();
       await disconnect(p,e,rebound.revision);
@@ -278,7 +322,7 @@ try{
       const verify=audit(p),e=await open(p);
       const original=await readFile(config,"utf8");
       const {repo}=await git(p,e,"inspect");
-      const originalBinding=await save(p,e,(await test(p,pid,e,draft(repo))).ticket);
+      const originalBinding=await save(p,e,(await test(p,e,draft(repo))).ticket);
       await p.keyboard.press("Escape");
       await p.locator("#syncStatus").click();
       try{
@@ -286,7 +330,7 @@ try{
         await click(p,"更改绑定");
         await ui(p).getByText(origin+"/Empty.git",{exact:true}).waitFor();
         await ui(p).locator("input").nth(1).fill("other");
-        await click(p,"测试连接");prompt(pid);
+        await submit(p);
         const accept=ui(p).locator("input[type=checkbox]");
         await accept.waitFor();
         assert.equal(await ui(p).locator("input").nth(1).inputValue(),"o***");
@@ -320,7 +364,7 @@ try{
     await runDesktop(async(p,ctx,pid)=>{
       await pick(p,root+"\\A");
       const first=await epoch(p),{repo}=await git(p,first,"inspect");
-      const held=await test(p,pid,first,draft(repo));
+      const held=await test(p,first,draft(repo));
       const rev=(await save(p,first,held.ticket)).revision;
       const count=(await control("hold")).length;
       const late=check(p,first,rev).then(()=>"accepted",e=>String(e));
@@ -334,7 +378,7 @@ try{
       assert.equal(other.repo.format,"sha256");
       assert.equal(other.revision,null);
       await assert.rejects(check(p,second,rev),/stale/);
-      const bTest=await test(p,pid,second,draft(other.repo));
+      const bTest=await test(p,second,draft(other.repo));
       await pick(p,root+"\\A");
       const current=await epoch(p);
       await assert.rejects(save(p,current,bTest.ticket),/stale/);
@@ -343,10 +387,10 @@ try{
       await pick(p,root+"\\Unborn");
       const empty=await epoch(p),s=await git(p,empty,"inspect");
       assert.ok(s.repo.unborn);
-      const c=await test(p,pid,empty,draft(s.repo));
+      const c=await test(p,empty,draft(s.repo));
       assert.ok(c.initial);
       await disconnect(p,empty,(await save(p,empty,c.ticket,true)).revision);
-      const last=await test(p,pid,empty,draft(s.repo));
+      const last=await test(p,empty,draft(s.repo));
       const backup=join(root,"prior");
       await rename(u,backup);
       try{

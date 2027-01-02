@@ -64,7 +64,8 @@ async function desktop(id,test,options={}){
       const system=(script,extra=[],input)=>execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/"+script+".ps1","-ProcessId",String(pid),...extra],{input,windowsHide:true,timeout:18000});
       await p.locator("#syncMethod").selectOption("WebDAV");
       for(const [i,value] of [service,directory,"A"].entries())await ui.locator("input").nth(i).fill(value);
-      await click("测试连接");system("prompt",[],accounts.A+"\n");
+      await ui.getByLabel("应用密码").fill(accounts.A);
+      await click("测试连接");
       await click("确认保存绑定");
       await ui.getByText("断开绑定").waitFor();
       const settings=async()=>{await p.locator("#syncStatus").click();await ui.waitFor();};

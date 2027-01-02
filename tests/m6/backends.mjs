@@ -58,10 +58,7 @@ export async function backends(root,worker,exe){
       await pick(p,dav);
       const epoch=await getEpoch(p);
       const call=(action,data)=>invoke(p)("webdav_settings",{epoch,command:{action,...data}});
-      const probe=call("test",{draft:{service:origin,directory:"notes",account:"demo"},request:randomUUID()});
-      await p.waitForTimeout(180);
-      execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/prompt.ps1","-ProcessId",String(pid)],
-        {input:secret+"\n",timeout:18000,windowsHide:true});
+      const probe=call("test",{secret,draft:{service:origin,directory:"notes",account:"demo"},request:randomUUID()});
       const {revision}=await call("save",{ticket:(await probe).ticket});
       try{
         assert.ok(revision);

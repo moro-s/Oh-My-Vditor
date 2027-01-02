@@ -70,11 +70,24 @@ pub(in crate::library::dav) struct Session {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Status {},
-    Test { target: Target, request: Uuid },
-    Discard { request: Uuid },
-    Save { ticket: Uuid },
-    Disconnect { revision: Uuid },
-    Probe { revision: Uuid },
+    Test {
+        target: Target,
+        request: Uuid,
+        access_key_id: credentials::Input,
+        secret: credentials::Input,
+    },
+    Discard {
+        request: Uuid,
+    },
+    Save {
+        ticket: Uuid,
+    },
+    Disconnect {
+        revision: Uuid,
+    },
+    Probe {
+        revision: Uuid,
+    },
 }
 #[derive(Serialize)]
 pub struct Status {
@@ -159,14 +172,8 @@ fn commit(
     }
     Ok(status(&cfg))
 }
-fn prompt(owner: isize, target: &Target) -> Result<Secret> {
-    let address = format!("{} · {}", target.root()?, target.region);
-    let mut id = credentials::prompt_for(
-        owner,
-        "Access Key ID",
-        &address,
-        "Oh-My-Vditor · S3 · 1/2 访问密钥 ID",
-    )?;
+fn login(id: credentials::Input, key: credentials::Input) -> Result<Secret> {
+    let id = id.take().map_err(|_| "account")?;
     if id.starts_with("ASIA") {
         return Err("temporary");
     }
@@ -177,15 +184,15 @@ fn prompt(owner: isize, target: &Target) -> Result<Secret> {
     {
         return Err("account");
     }
-    let key = credentials::prompt_for(
-        owner,
-        "Secret Access Key",
-        &address,
-        "Oh-My-Vditor · S3 · 2/2 私密访问密钥",
-    )?;
-    id.push('\n');
-    id.push_str(&key);
-    Ok(id)
+    let key = key.take()?;
+    if !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("secret");
+    }
+    let mut pair = Secret::new(String::with_capacity(id.len() + 1 + key.len()));
+    pair.push_str(&id);
+    pair.push('\n');
+    pair.push_str(&key);
+    Ok(pair)
 }
 #[tauri::command]
 pub async fn s3_settings(
@@ -196,6 +203,20 @@ pub async fn s3_settings(
 ) -> Result<Status> {
     if window.label() != "main" {
         return Err("denied");
+    }
+    #[cfg(test)]
+    if crate::oss_read_only() {
+        match &command {
+            Command::Status {} => {
+                window
+                    .set_title("Oh-My-Vditor · OSS 只读验证")
+                    .map_err(|_| "oss")?;
+            }
+            Command::Discard { .. } => (),
+            Command::Test { target, .. }
+                if target.virtual_host && target.oss_region().is_some() => {}
+            _ => return Err("oss"),
+        }
     }
     let gate = &books.1;
     let session = || gate.s3.lock().map_err(|_| "busy");
@@ -232,7 +253,12 @@ pub async fn s3_settings(
             *session()? = Default::default();
             commit(&profile, cfg, Some(revision), None, &Windows)
         }
-        Command::Test { target, request } => {
+        Command::Test {
+            target,
+            request,
+            access_key_id,
+            secret,
+        } => {
             check(&cfg, state.revision)?;
             target.url()?;
             if state.target.as_ref().is_some_and(|t| t != &target) {
@@ -242,14 +268,7 @@ pub async fn s3_settings(
                 request: Some(request),
                 pending: None,
             };
-            let owner = window.hwnd().map_err(|_| "credentials")?.0 as isize;
-            let input = target.clone();
-            let login = tauri::async_runtime::spawn_blocking(move || prompt(owner, &input))
-                .await
-                .map_err(|_| "credentials")??;
-            if session()?.request != Some(request) {
-                return Err("cancelled");
-            }
+            let login = login(access_key_id, secret)?;
             if cfg.s3.as_ref().is_some_and(|b| {
                 Some(b.identity.clone()) != login.split_once('\n').map(|p| hash(p.0))
             }) {
@@ -260,7 +279,18 @@ pub async fn s3_settings(
                 login,
                 writable: false,
             };
-            bucket.inventory(&http::system()?).await?;
+            let inventory = bucket.inventory(&http::system()?).await;
+            #[cfg(test)]
+            if crate::oss_read_only() {
+                // Never issue a binding ticket, even if the UI asks for one.
+                println!(
+                    "OSS result {}",
+                    inventory.as_ref().err().copied().unwrap_or("success")
+                );
+                inventory?;
+                return Ok(state);
+            }
+            inventory?;
             let mut active = session()?;
             if active.request != Some(request) {
                 return Err("cancelled");

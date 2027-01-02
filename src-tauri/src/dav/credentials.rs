@@ -10,6 +10,27 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
 }
 
+// Only the test command accepts this transient input. Never serialize or debug it.
+#[derive(serde::Deserialize)]
+#[serde(from = "String")]
+pub struct Input(Secret);
+
+impl From<String> for Input {
+    fn from(value: String) -> Self {
+        Self(Secret::new(value))
+    }
+}
+
+impl Input {
+    pub(super) fn take(self) -> Result<Secret> {
+        if self.0.trim().is_empty() || self.0.len() > 1024 || self.0.chars().any(char::is_control) {
+            return Err("secret");
+        }
+        Ok(self.0)
+    }
+}
+
+#[cfg(test)]
 pub(super) fn prompt(owner: isize, account: &str, url: &str) -> Result<Secret> {
     prompt_for(owner, account, url, "Oh-My-Vditor · WebDAV")
 }
@@ -22,8 +43,6 @@ pub(in crate::library) fn prompt_for(
     let title = wide(caption);
     let message = if caption.ends_with("· Joplin") {
         wide("仅在本机解密所选副本。请输入该副本的 Joplin 主密码，不会保存密码。")
-    } else if caption.contains("· S3 ·") {
-        wide(&format!("确认目标后，请在密码框中输入 {account}。\n{url}"))
     } else {
         wide(&format!(
             "仅向以下目录测试连接，确认地址后输入应用密码。\n{url}"
@@ -43,7 +62,7 @@ pub(in crate::library) fn prompt_for(
         hbmBanner: null_mut(),
     };
     let target = wide(&format!("Oh-My-Vditor/Prompt/{}", uuid::Uuid::new_v4()));
-    // Credentials never enter the WebView. Windows must not persist a prompt.
+    // Native prompts are used for Joplin. Windows must not persist a prompt.
     let code = unsafe {
         CredUIPromptForCredentialsW(
             &info,
@@ -142,4 +161,17 @@ impl Store for Windows {
         }
         Ok(())
     }
+}
+
+#[test]
+fn inline_sync_credentials() {
+    for invalid in ["", " ", "a\nb", "a\0b", "a\rb", &"a".repeat(1025)] {
+        assert!(Input::from(invalid.to_owned()).take().is_err());
+    }
+    let fixture = " test+/=应用密码 ";
+    assert!(Input::from(fixture.to_owned()).take().unwrap().as_str() == fixture);
+    let status = r#"{"action":"status","secret":"fixture"}"#;
+    assert!(serde_json::from_str::<super::Command>(status).is_err());
+    assert!(serde_json::from_str::<super::git_settings::Command>(status).is_err());
+    assert!(serde_json::from_str::<super::s3::settings::Command>(status).is_err());
 }

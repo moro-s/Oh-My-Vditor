@@ -504,3 +504,155 @@ fn s3_independent_conditions() {
         assert!(refused < 3, "deployment changed: re-evaluate independently");
     })
 }
+
+#[test]
+#[ignore]
+fn s3_disk_pages() {
+    tauri::async_runtime::block_on(async {
+        let mut lab = Lab::new(true);
+        let before = lab.control(json!({"disk":"seed"}));
+        let expected = before["files"].as_object().unwrap();
+        assert_eq!(expected.len(), 1004);
+        let mut b = lab.bucket();
+        b.writable = false;
+        let list = b.inventory(&lab.client).await;
+        let probe = lab.control(json!({"disk":"inspect"}));
+        println!(
+            "S305 pages with continuation {:?}, inventory {:?}",
+            probe["pages"],
+            list.as_ref().map(|m| m.len())
+        );
+        assert_eq!(probe["files"], before["files"]);
+        assert_eq!(probe["writes"], 0);
+        let rows = list.expect("independent pagination");
+        assert_eq!(rows.len(), expected.len() - 1);
+        assert_eq!(probe["pages"], json!([false, true]));
+        for (path, item) in rows {
+            let key = format!("notes/{path}");
+            let data = limited(
+                b.get(&lab.client, &path, item.tag.as_deref().unwrap())
+                    .await
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(expected[&key], hash(&data));
+        }
+        let after = lab.control(json!({"disk":"inspect"}));
+        assert_eq!(after["files"], before["files"]);
+        assert_eq!(after["writes"], 0);
+        println!("S303/S305 disk manifest, 1003 downloads, outside sentinel, zero writes OK");
+    })
+}
+
+#[test]
+#[ignore]
+fn s3_disk_changes() {
+    tauri::async_runtime::block_on(async {
+        let mut lab = Lab::new(true);
+        let mut b = lab.bucket();
+        b.writable = false;
+        let before = lab.control(json!({"disk":"initial"}));
+        let client = &lab.client.clone();
+        assert!(b.inventory(&http::system().unwrap()).await.is_err());
+        let mut alternate = lab.bucket();
+        alternate.writable = false;
+        alternate.target.region = "eu-west-1".into();
+        println!(
+            "S301 alternative region {:?}",
+            alternate.inventory(client).await.map(|m| m.len())
+        );
+        let path = "中文 +#.md";
+        let old = b.inventory(client).await.unwrap();
+        assert_eq!(old.len(), 2);
+        assert!(old.contains_key("remove.md"));
+        let first = old[path].tag.as_deref().unwrap();
+        let data = limited(b.get(client, path, first).await.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(hash(&data), before["files"]["notes/中文 +#.md"]);
+        let changed = lab.control(json!({"disk":"change"}));
+        let latest = b.inventory(client).await.unwrap();
+        assert_eq!(latest.len(), 1);
+        let last = latest[path].tag.as_deref().unwrap();
+        assert_eq!(old[path].bytes, latest[path].bytes);
+        assert_ne!(first, last);
+        let data = limited(b.get(client, path, last).await.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(hash(&data), changed["files"]["notes/中文 +#.md"]);
+        assert_ne!(
+            before["files"]["notes/中文 +#.md"],
+            changed["files"]["notes/中文 +#.md"]
+        );
+        let duplicate = lab.control(json!({"disk":"ambiguous"}));
+        assert_eq!(b.inventory(client).await.unwrap_err(), "collision");
+        let after = lab.control(json!({"disk":"inspect"}));
+        assert_eq!(after["files"], duplicate["files"]);
+        assert_eq!(
+            after["files"]["outside/control"],
+            before["files"]["outside/control"]
+        );
+        assert_eq!(after["writes"], 0);
+        println!("S301 untrusted CA; S303 normalization; S306 same length, remote removal, zero writes OK");
+    })
+}
+
+#[test]
+#[ignore]
+fn s3_disk_interrupted() {
+    tauri::async_runtime::block_on(async {
+        let mut lab = Lab::new(true);
+        let before = lab.control(json!({"disk":"seed","mode":"cut-page"}));
+        let mut b = lab.bucket();
+        b.writable = false;
+        let error = b.inventory(&lab.client).await.unwrap_err();
+        let after = lab.control(json!({"disk":"inspect"}));
+        let requests = after["pages"].as_array().unwrap();
+        assert_eq!(requests.first(), Some(&json!(false)));
+        assert!((2..=4).contains(&requests.len()));
+        assert!(requests[1..].iter().all(|v| v == true));
+        assert_eq!(after["files"], before["files"]);
+        assert_eq!(after["writes"], 0);
+        println!("S305 continuation dropped, inventory refused ({error}), {} page requests, disk unchanged",requests.len());
+    })
+}
+
+#[test]
+fn s3_oss_regional_aliases() {
+    let mut t = Target {
+        endpoint: "https://oss-cn-beijing.aliyuncs.com".into(),
+        region: "oss-cn-beijing".into(),
+        bucket: "test-notes".into(),
+        prefix: "notes".into(),
+        virtual_host: true,
+    };
+    for endpoint in [
+        "https://oss-cn-beijing.aliyuncs.com",
+        "https://s3.oss-cn-beijing.aliyuncs.com/",
+    ] {
+        t.endpoint = endpoint.into();
+        for region in ["cn-beijing", "oss-cn-beijing"] {
+            t.region = region.into();
+            assert!(t.url().is_ok());
+            assert_eq!(t.oss_region(), Some("cn-beijing"));
+            assert!(t.matches_region("cn-beijing") && t.matches_region("oss-cn-beijing"));
+            assert!(!t.matches_region("cn-hangzhou") && !t.matches_region("oss-cn-hangzhou"));
+        }
+        t.region = "cn-hangzhou".into();
+        assert!(t.url().is_err());
+    }
+    t.region = "cn-beijing".into();
+    t.virtual_host = false;
+    assert!(t.url().is_err());
+    t.virtual_host = true;
+    for host in [
+        "s3.amazonaws.com",
+        "oss-cn-beijing.aliyuncs.com.example.org",
+        "oss-cn-beijing.example.aliyuncs.com",
+    ] {
+        t.endpoint = format!("https://{host}");
+        assert_eq!(t.oss_region(), None);
+        assert!(!t.matches_region("oss-cn-beijing"));
+    }
+}

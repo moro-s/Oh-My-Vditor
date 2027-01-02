@@ -1,5 +1,5 @@
 //! Explicit account checks and previews. The separate workspace module handles confirmed transfers. Configuration is local to the pinned root.
-//! No command accepts a password, credential key, request headers or file path.
+//! Only Test accepts new credentials. Saved credentials never return to the WebView.
 pub(super) mod credentials;
 #[path = "../git/settings.rs"]
 pub mod git_settings;
@@ -109,11 +109,25 @@ pub(super) struct Gate {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Status {},
-    Test { draft: Draft, request: String },
-    Recheck { revision: String, request: String },
-    Discard { request: String },
-    Save { ticket: String },
-    Disconnect { revision: String, remove: bool },
+    Test {
+        draft: Draft,
+        request: String,
+        secret: credentials::Input,
+    },
+    Recheck {
+        revision: String,
+        request: String,
+    },
+    Discard {
+        request: String,
+    },
+    Save {
+        ticket: String,
+    },
+    Disconnect {
+        revision: String,
+        remove: bool,
+    },
     Cleanup {},
 }
 pub(super) fn hash(bytes: impl AsRef<[u8]>) -> String {
@@ -364,6 +378,9 @@ pub async fn webdav_settings(
     epoch: String,
     command: Command,
 ) -> Result<Status> {
+    if window.label() != "main" {
+        return Err("denied");
+    }
     let gate = &books.1;
     match command {
         Command::Status {} => return with_profile(&books, &epoch, |_, cfg| Ok(cfg.status())),
@@ -374,8 +391,12 @@ pub async fn webdav_settings(
         _ => (),
     }
     let _run = gate.running.try_lock().map_err(|_| "busy")?;
-    let (draft, request, old) = match command {
-        Command::Test { draft, request } => (draft, request, None),
+    let (draft, request, old, secret) = match command {
+        Command::Test {
+            draft,
+            request,
+            secret,
+        } => (draft, request, None, secret.take()?),
         Command::Recheck { revision, request } => {
             let (binding, secret) = with_profile(&books, &epoch, |profile, cfg| {
                 let b = cfg
@@ -385,7 +406,7 @@ pub async fn webdav_settings(
                 let value = Windows.read(&profile.key(&slot(&b.draft, &b.credential)))?;
                 Ok((b.draft, value))
             })?;
-            (binding, request, Some((revision, secret)))
+            (binding, request, Some(revision), secret)
         }
         Command::Save { ticket } => {
             *gate.s3.lock().map_err(|_| "busy")? = Default::default();
@@ -434,20 +455,9 @@ pub async fn webdav_settings(
         pending: None,
     };
     let save = old.is_none();
-    let secret = match old {
-        Some((id, value)) if Some(&id) == revision.as_ref() => value,
-        Some(_) => return Err("stale"),
-        None => {
-            let owner = window.hwnd().map_err(|_| "credentials")?.0 as isize;
-            let address = url.to_string();
-            let account = draft.account.clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                credentials::prompt(owner, &account, &address)
-            })
-            .await
-            .map_err(|_| "credentials")??
-        }
-    };
+    if old.is_some() && old != revision {
+        return Err("stale");
+    }
     if gate.state.lock().map_err(|_| "busy")?.request.as_ref() != Some(&request)
         || with_profile(&books, &epoch, |_, cfg| Ok(cfg.status().revision))? != revision
     {

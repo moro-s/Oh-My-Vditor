@@ -16,7 +16,8 @@ await suite(async()=>{
       await click("修改配置或密码");
       await ui.locator("input").nth(1).fill("R/"+dir);
       await ui.getByText(/隔离旧记录/).waitFor();
-      await click("测试连接");system("prompt",[],accounts.A+"\n");
+      await ui.getByLabel("应用密码").fill(accounts.A);
+      await click("测试连接");
       await click("确认保存绑定");
       await ui.getByText("断开绑定").waitFor();
       await p.waitForFunction(()=>panel.info.last===null&&!panel.davWritable);
@@ -38,7 +39,7 @@ await suite(async()=>{
     try{
       const result=await p.evaluate(async()=>{
         const send=command=>window.__TAURI__.core.invoke("webdav_settings",{epoch:space.book,command});
-        try{await send({action:"test",request:crypto.randomUUID(),draft:{service:"",account:"",directory:""}});}
+        try{await send({action:"test",secret:"fixture",request:crypto.randomUUID(),draft:{service:"",account:"",directory:""}});}
         catch(e){return String(e);}
       });
       assert.equal(result,"busy");

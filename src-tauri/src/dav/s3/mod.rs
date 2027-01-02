@@ -40,6 +40,36 @@ fn key(text: &str) -> String {
     text.split('/').map(encode).collect::<Vec<_>>().join("/")
 }
 impl Target {
+    // OSS can report the location as oss-cn-... while AWS SDK region IDs
+    // use cn-... . Only allow aliases for the exact regional OSS host.
+    fn oss_region(&self) -> Option<&str> {
+        let host = self
+            .endpoint
+            .trim_end_matches('/')
+            .strip_prefix("https://")?
+            .strip_suffix(".aliyuncs.com")?;
+        let region = host
+            .strip_prefix("s3.")
+            .unwrap_or(host)
+            .strip_prefix("oss-")?;
+        if region.ends_with("-internal")
+            || !region.contains('-')
+            || !region
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        {
+            return None;
+        }
+        Some(region)
+    }
+    fn matches_region(&self, reported: &str) -> bool {
+        self.region == reported
+            || self.oss_region().is_some_and(|region| {
+                self.virtual_host
+                    && self.region.strip_prefix("oss-").unwrap_or(&self.region) == region
+                    && reported.strip_prefix("oss-").unwrap_or(reported) == region
+            })
+    }
     fn url(&self) -> Result<Url> {
         let mut u = Url::parse(&self.endpoint).map_err(|_| "invalid")?;
         let host = u.host_str().ok_or("invalid")?.to_owned();
@@ -76,6 +106,13 @@ impl Target {
             return Err("invalid");
         }
         scope::validate(&self.prefix)?;
+        if let Some(region) = self.oss_region() {
+            if !self.virtual_host
+                || self.region.strip_prefix("oss-").unwrap_or(&self.region) != region
+            {
+                return Err("oss");
+            }
+        }
         if self.virtual_host {
             if u.domain().is_none() || self.bucket.contains('.') {
                 return Err("invalid");
@@ -100,7 +137,7 @@ impl Target {
 pub(super) struct Bucket {
     pub(super) writable: bool,
     target: Target,
-    // Both fields come from the native credential store, never from IPC.
+    // Transient test credentials or a saved Windows credential, never part of Target.
     login: Secret,
 }
 impl Bucket {
@@ -146,7 +183,7 @@ impl Bucket {
         let params = v4::SigningParams::builder()
             .identity(&identity)
             .name("s3")
-            .region(&self.target.region)
+            .region(self.target.oss_region().unwrap_or(&self.target.region))
             .time(SystemTime::now())
             .settings(settings)
             .build()
@@ -182,8 +219,12 @@ impl Bucket {
         }
         if response
             .headers()
-            .get("x-amz-bucket-region")
-            .is_some_and(|r| r != self.target.region.as_str())
+            .get_all("x-amz-bucket-region")
+            .iter()
+            .any(|r| {
+                !r.to_str()
+                    .is_ok_and(|value| self.target.matches_region(value))
+            })
         {
             return Err("region");
         }

@@ -1,7 +1,7 @@
 // DAV02: local release UI, then isolated test executable with an ephemeral CA.
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import {execFileSync,spawn} from "node:child_process";
+import {spawn} from "node:child_process";
 import {once} from "node:events";
 import {createInterface} from "node:readline";
 import {mkdtemp,mkdir,writeFile,readFile,readdir} from "node:fs/promises";
@@ -29,7 +29,7 @@ async function open(p){
 async function configure(p,service,folder,user){
   await p.locator("#syncMethod").selectOption("WebDAV");
   for(const [i,value] of [service,folder,user].entries())await ui(p).locator("input").nth(i).fill(value);
-  assert.equal(await p.locator('input[type="password"]').count(),0);
+  assert.equal(await p.locator('input[type="password"]').count(),1);
   assert.ok(await ui(p).evaluate(el=>el.scrollWidth<=el.clientWidth+1));
 }
 const prepare=dir=>register(dir,{a,b});
@@ -66,6 +66,7 @@ if(!process.env.OMV_SKIP_LOCAL){
     await configure(p,"https://dav.example.com","笔记/工作","demo");
     await p.locator("dialog.preferences").screenshot({path:join(home,"settings.png")});
     await ui(p).locator("input").first().fill("http://127.0.0.1");
+    await ui(p).getByLabel("应用密码").fill(randomUUID());
     await button(p,"测试连接");
     await ui(p).getByText(/请使用 HTTPS/).waitFor();
     await button(p,"取消");
@@ -89,9 +90,8 @@ try{
     await pick(p,"\\甲");
     await open(p);
     await configure(p,"https://127.0.0.1:"+setup.port,"R/项目 甲","A");
+    await ui(p).getByLabel("应用密码").fill(fake.A);
     await button(p,"测试连接");
-    execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/prompt.ps1","-ProcessId",String(pid)],
-      {input:fake.A+"\n",windowsHide:true,timeout:21000});
     await ui(p).getByText("确认保存绑定").waitFor();
     assert.deepEqual(await configs(),[]);
     await button(p,"确认保存绑定");

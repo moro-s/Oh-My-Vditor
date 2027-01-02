@@ -1,5 +1,4 @@
 import {randomUUID} from "node:crypto";
-import {execFileSync} from "node:child_process";
 import {pick,invoke} from "../m2/stage24.mjs";
 
 export const getEpoch=p=>p.evaluate(()=>document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s.get("workspace").book);
@@ -13,12 +12,7 @@ export async function connect(p,pid,path,secret){
     if(!secret)throw Error("missing test binding");
     const request=randomUUID(),draft={remote:"origin",fingerprint:repo.fingerprint,
       branch:"notes",account:"demo",author:"Fixture",email:"fixture@example.invalid"};
-    const pending=git("test",{draft,request}).then(data=>({data}),e=>({error:String(e)}));
-    await p.waitForTimeout(160);
-    execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/prompt.ps1","-ProcessId",String(pid),"-Git"],
-      {input:secret+"\n",timeout:18000,windowsHide:true});
-    const {data,error}=await pending;
-    if(error)throw Error(error);
+    const data=await git("test",{draft,request,secret});
     revision=(await git("save",{ticket:data.ticket,confirm_initial:data.initial})).revision;
   }
   let request;

@@ -54,8 +54,8 @@ try{
       const system=(script,extra=[],input)=>execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/"+script+".ps1","-ProcessId",String(pid),...extra],{input,windowsHide:true,timeout:18000});
       await p.locator("#syncMethod").selectOption("WebDAV");
       for(const [i,value] of ["https://127.0.0.1:"+setup.port,"R",user].entries())await ui.locator("input").nth(i).fill(value);
+      await ui.getByLabel("应用密码").fill(fake[user]);
       await click("测试连接");
-      system("prompt",[],fake[user]+"\n");
       await click("确认保存绑定");
       await ui.getByText("断开绑定").waitFor();
       try{

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import {watch} from "vue";
-import {onBeforeUnmount,onMounted,ref} from "vue";
+import SyncCredential from "./SyncCredential.vue";
+import {watch,nextTick,onBeforeUnmount,onMounted,ref} from "vue";
 import {invoke} from "./persistence";
 import {useSyncPanel} from "./syncPanel";
+
+const credential=ref<InstanceType<typeof SyncCredential>>();
 
 const {epoch}=defineProps<{epoch:string}>();
 const emit=defineEmits<{editing:[boolean];busy:[boolean];cancel:[]}>();
@@ -11,10 +13,13 @@ const empty=()=>({endpoint:"",region:"us-east-1",bucket:"",prefix:"",virtual_hos
 type State={target:ReturnType<typeof empty>|null;revision:string|null;identity:string|null;
   admitted:boolean;cleanup:boolean;ticket:string|null};
 const state=ref<State>(),draft=ref(empty()),edit=ref(false),confirming=ref(false),busy=ref(false);
+const feedback=ref<HTMLElement>();
 const message=ref(""),ticket=ref("");
 const messages:Record<string,string>={
   invalid:"请核对 HTTPS 服务地址、区域、桶和专用前缀。地址不含桶名、路径或认证信息。",
   path:"请填写相对前缀，去掉首尾斜杠。",credentials:"无法读取或保存 Windows 凭据。",
+  secret:"请输入有效的 Secret Access Key，不能含空格或换行。",oss:"请核对 OSS 公网端点、区域和虚拟主机式寻址。",
+  offline:"无法连接服务，请检查地址和网络。",timeout:"连接超时，请稍后重试。",auth:"身份验证失败，请核对访问密钥和区域。",
   temporary:"暂不支持临时会话凭据。",account:"访问密钥 ID 格式不正确。",
   denied:"无法访问该前缀，请检查凭据和列举权限。",missing:"找不到存储桶，请检查端点和桶名。",
   region:"服务返回的区域与配置不一致。",redirect:"已阻止跳转，请检查区域和 HTTPS 地址。",
@@ -26,6 +31,18 @@ const messages:Record<string,string>={
 };
 let request="",alive=true;
 const call=(action:string,data:object={})=>invoke<State>("s3_settings",{epoch,command:{action,...data}});
+function ossRegion(){
+  if(draft.value.endpoint.includes("-internal."))return;
+  return /^https:\/\/(?:s3\.)?oss-([a-z]{2}-[a-z0-9]+(?:-[a-z0-9]+)*)\.aliyuncs\.com\/?$/.exec(draft.value.endpoint)?.[1];
+}
+function endpointChanged(){
+  const region=ossRegion();
+  if(region){
+    draft.value.region="oss-"+region;
+    draft.value.virtual_host=true;
+  }
+  message.value="";
+}
 function discard(){
   if(request)void call("discard",{request}).catch(()=>{});
   request=ticket.value="";
@@ -47,12 +64,24 @@ async function run(action:string){
       await invoke("webdav_settings",{epoch,command:{action:"cleanup"}});
       action="status";
     }
-    if(action==="test")request=crypto.randomUUID();
-    const result=await call(action,action==="test"?{target:draft.value,request}:
+    if(action==="test"){
+      const region=ossRegion();
+      if(region&&(region!==draft.value.region.replace(/^oss-/,"")||!draft.value.virtual_host)){
+        message.value="该 OSS 端点需要区域 oss-"+region+" 和虚拟主机式寻址。";
+        return;
+      }
+      request=crypto.randomUUID();
+    }
+    const result=await call(action,action==="test"?{...credential.value!.take(),target:draft.value,request}:
       action==="save"?{ticket:ticket.value}:action==="status"?{}:{revision:state.value?.revision});
     if(!alive)return;
     if(action==="test"){
-      ticket.value=result.ticket!;
+      if(!result.ticket){
+        request="";
+        message.value="清单可读。本次只读验证已结束，未保存绑定。";
+        return;
+      }
+      ticket.value=result.ticket;
       message.value="清单可读，请在两分钟内确认保存。";
       return;
     }
@@ -74,7 +103,10 @@ async function run(action:string){
         if(latest.revision)await sync.connect(epoch,latest.revision,false,true);
       }catch{state.value=undefined;}
     }
-  }finally{busy.value=false;}
+  }finally{
+    busy.value=false;
+    if(alive&&message.value)void nextTick(()=>feedback.value?.scrollIntoView({block:"nearest"}));
+  }
 }
 watch(busy,value=>emit("busy",value));
 onMounted(()=>run("status"));
@@ -87,7 +119,7 @@ onBeforeUnmount(()=>{alive=false;discard();});
       <fieldset :disabled="busy||sync.working">
         <template v-if="edit">
           <fieldset :disabled="!!ticket||!!state.target">
-            <label>服务端点<input v-model.trim="draft.endpoint" placeholder="https://s3.us-east-1.amazonaws.com" spellcheck="false"></label>
+            <label>服务端点<input v-model.trim="draft.endpoint" @change="endpointChanged" placeholder="https://s3.us-east-1.amazonaws.com" spellcheck="false"></label>
             <label>区域<input v-model.trim="draft.region" spellcheck="false"></label>
             <label>存储桶<input v-model.trim="draft.bucket" placeholder="my-notes" spellcheck="false"></label>
             <label>专用前缀<input v-model.trim="draft.prefix" placeholder="notes/workspace" spellcheck="false"></label>
@@ -95,7 +127,8 @@ onBeforeUnmount(()=>{alive=false;discard();});
               <option :value="true">虚拟主机式</option><option :value="false">路径式</option>
             </select></label>
           </fieldset>
-          <p>请勿使用 Joplin 目录。依次在 Windows 窗口输入密钥 ID 和私密访问密钥，暂不支持临时令牌。</p>
+          <SyncCredential v-if="!ticket" ref="credential" s3 label="Secret Access Key"/>
+          <p>请使用独立前缀，避开 Joplin 目录。仅支持长期密钥。</p>
           <div class="buttons"><button class="primary" v-if="ticket" @click="run('save')">确认保存绑定</button>
           <button v-else class="primary" :disabled="!draft.endpoint||!draft.bucket||!draft.prefix||!draft.region" @click="run('test')">测试连接</button>
           <button @click="reset();emit('cancel')">取消</button></div>
@@ -123,6 +156,6 @@ onBeforeUnmount(()=>{alive=false;discard();});
       </fieldset>
     </template>
     <button v-if="!busy&&!state" @click="run('status')">重新读取</button>
-    <p role="status" v-if="busy||message">{{busy?"正在检查…":message}}</p>
+    <p ref="feedback" role="status" v-if="busy||message">{{busy?"正在检查…":message}}</p>
   </section>
 </template>

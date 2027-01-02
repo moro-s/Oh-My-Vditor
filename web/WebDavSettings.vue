@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import {watch} from "vue";
-import {nextTick,onBeforeUnmount,onMounted,reactive,ref} from "vue";
+import SyncCredential from "./SyncCredential.vue";
+import {watch,nextTick,onBeforeUnmount,onMounted,reactive,ref} from "vue";
 import {invoke} from "./persistence";
 import {useSyncPanel} from "./syncPanel";
+
+const credential=ref<InstanceType<typeof SyncCredential>>();
 
 const emit=defineEmits<{editing:[boolean];busy:[boolean];cancel:[]}>();
 type Draft={service:string;directory:string;account:string};
@@ -15,7 +17,7 @@ const messages:Record<string,string>={
   auth:"账号或应用密码未通过认证。",denied:"服务器拒绝访问该目录，请检查权限。",
   missing:"找不到远端目录，请先在服务器创建。",file:"目标是文件，请改用目录。",
   credentials:"无法使用 Windows 凭据。请检查系统凭据服务或重新输入应用密码。",
-  empty:"未收到应用密码，请在 Windows 密码框输入后再确定。",
+  secret:"请输入有效的应用密码。",
   account:"账号发生变化，请先在设置中修改账号。",local:"无法读写本机绑定记录，请检查权限和备份。",
   stale:"工作区或测试结果已变化，请重新打开设置并测试。",busy:"正在处理其他请求，请稍后重试。",
   timeout:"连接超时，请稍后重试。",offline:"无法连接服务，请检查地址和网络。",
@@ -113,7 +115,7 @@ async function run(action:string){
   try{
     const revision=state.value?.revision;
     if(action==="test"||action==="recheck")request=crypto.randomUUID();
-    const data=await call(action,action==="test"?{draft,request}:action==="recheck"?{revision,request}:
+    const data=await call(action,action==="test"?{...credential.value!.take(),draft,request}:action==="recheck"?{revision,request}:
       action==="save"?{ticket:ticket.value}:action==="disconnect"?{revision,remove:remove.value}:{});
     if(!alive)return;
     const readable=data.read_only?"服务器报告该账号为只读。":"目录可读，写入权限未验证。";
@@ -160,7 +162,7 @@ onBeforeUnmount(()=>{alive=false;discard();});
           <label>服务地址<input v-model="draft.service" :disabled="!!ticket" placeholder="https://dav.example.com" autocomplete="off" spellcheck="false"/></label>
           <label>专用目录<input v-model="draft.directory" :disabled="!!ticket" placeholder="例如 笔记/工作" autocomplete="off"/></label>
           <label>账号<input v-model="draft.account" :disabled="!!ticket" autocomplete="off" spellcheck="false"/></label>
-          <small>点击“测试连接”后，在 Windows 窗口输入应用密码。</small>
+          <SyncCredential v-if="!ticket" ref="credential" label="应用密码"/>
           <small>启用同步后，服务器可读取正文与附件。</small>
           <small v-if="state.draft">更换服务、目录或账号将隔离旧记录，后续需重新比较。</small>
           <div class="buttons">

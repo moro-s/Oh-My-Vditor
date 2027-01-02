@@ -200,6 +200,7 @@ pub enum Command {
     Status {},
     Inspect {},
     Test {
+        secret: credentials::Input,
         request: Uuid,
         draft: Draft,
         revision: Option<Uuid>,
@@ -354,7 +355,8 @@ pub async fn git_settings(
             request,
             draft,
             revision,
-        } => (request, revision, Some(draft)),
+            secret,
+        } => (request, revision, Some((draft, secret.take()?))),
         Command::Recheck { request, revision } => (request, Some(revision), None),
         Command::Save {
             ticket,
@@ -401,9 +403,9 @@ pub async fn git_settings(
         root
     };
     let repo = inspect(root.clone()).await?;
-    let (target, stored) = with_profile(&books, &epoch, |profile, cfg| {
+    let (target, secret) = with_profile(&books, &epoch, |profile, cfg| {
         ensure(&cfg, revision, verify)?;
-        if let Some(d) = draft {
+        if let Some((d, secret)) = draft {
             let url = repo.remotes.get(&d.remote).ok_or("address")?.clone();
             let target = Target {
                 fingerprint: d.fingerprint,
@@ -421,32 +423,20 @@ pub async fn git_settings(
             if !target.matches(&repo) {
                 return Err("stale");
             }
-            Ok((target, None))
+            Ok((target, secret))
         } else {
             let b = cfg.git.ok_or("stale")?;
             if !b.effective().matches(&repo) {
                 return Err("stale");
             }
             let secret = Windows.read(&profile.key(&b.slot()))?;
-            Ok((b.effective(), Some(secret)))
+            Ok((b.effective(), secret))
         }
     })?;
-    let owner = window.hwnd().map_err(|_| "credentials")?.0 as isize;
     let reference = target.reference.clone();
-    let account = target.account.clone();
-    let url = target.url.clone();
-    if session()?.request != Some(id) {
-        return Err("stale");
-    }
-    let secret = tauri::async_runtime::spawn_blocking(move || {
-        check_ref(&reference)?;
-        match stored {
-            Some(secret) => Ok(secret),
-            None => credentials::prompt_for(owner, &account, &url, "Oh-My-Vditor · Git"),
-        }
-    })
-    .await
-    .map_err(|_| "credentials")??;
+    tauri::async_runtime::spawn_blocking(move || check_ref(&reference))
+        .await
+        .map_err(|_| "branch")??;
     if !target.matches(&inspect(root.clone()).await?) || session()?.request != Some(id) {
         return Err("stale");
     }

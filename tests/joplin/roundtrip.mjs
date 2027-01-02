@@ -1,7 +1,7 @@
 import {mkdtempSync,readFileSync,writeFileSync,cpSync,mkdirSync,rmSync,existsSync} from "node:fs";
 import {join,resolve,dirname} from "node:path";
 import {execFileSync} from "node:child_process";
-import {randomBytes} from "node:crypto";
+import {randomBytes,randomInt} from "node:crypto";
 import {tmpdir} from "node:os";
 import assert from "node:assert/strict";
 import {png,pdf,hash} from "../m2/fixtures.mjs";
@@ -10,7 +10,8 @@ const worker=build.trim().split(/\r?\n/).map(x=>JSON.parse(x)).find(x=>x.profile
 const root=mkdtempSync(join(tmpdir(),"je-"));
 const main=resolve(process.env.OMV_JOPLIN_MAIN||".m0-test/m2-4/j-cli/node_modules/joplin/main.js");
 const client=resolve("tests/joplin/client.cjs");
-const password=randomBytes(32).toString("hex");
+const manual=process.argv.includes("--manual"),privacy=process.argv.includes("--privacy");
+const password=manual?String(randomInt(10000000,100000000)):randomBytes(32).toString("hex");
 const read=name=>readFileSync(join(root,name));
 const json=name=>JSON.parse(read(name));
 const run=phase=>{
@@ -38,6 +39,11 @@ async function test(){
   assert.equal(Object.keys(a).length,15);
   const resources=Object.values(a).filter(i=>i.type==="Resource");
   assert.deepEqual(resources.map(i=>i.sha256).sort(),data.map(hash).sort());
+  if(manual||privacy){
+    const {observe}=await import("./observe.mjs");
+    await observe(root,worker,password,manual);
+    return;
+  }
   if(process.argv.includes("--faults")){
     execFileSync(worker,["je_official_faults","--ignored","--nocapture"],{cwd:root,input:password,windowsHide:true,stdio:["pipe","inherit","inherit"],timeout:120000});
     return;
@@ -67,5 +73,6 @@ async function test(){
   console.log("JE10 official C round trip OK",hash(JSON.stringify(Object.values(a).filter(v=>v.type==="Resource").map(v=>v.sha256).sort())));
 }
 try{await test();}finally{
-  rmSync(root,{recursive:true,force:true});
+  rmSync(root,{recursive:true,force:true,maxRetries:6,retryDelay:250});
+  if(manual||privacy)console.log("JE fixture removed",!existsSync(root));
 }

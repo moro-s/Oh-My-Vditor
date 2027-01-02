@@ -167,8 +167,8 @@ async function rebind({A,p,pid,a,secret,control,record,apply}){
     await control(mode);
     await click("更改绑定");
     await ui.locator("input").nth(1).fill("demo");
+    await ui.getByLabel("应用令牌").fill(secret);
     await click("测试连接");
-    program("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/prompt.ps1","-ProcessId",String(pid),"-Git"],secret+"\n");
     const save=ui.getByRole("button",{name:"确认保存绑定",exact:true});
     await save.waitFor();
     if(await save.isDisabled())await ui.locator("input[type=checkbox]").check();

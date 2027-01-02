@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import {watch} from "vue";
-import {computed,nextTick,onBeforeUnmount,onMounted,reactive,ref} from "vue";
+import SyncCredential from "./SyncCredential.vue";
+import {watch,computed,nextTick,onBeforeUnmount,onMounted,reactive,ref} from "vue";
 import {invoke} from "./persistence";
 import GitPreview from "./GitPreview.vue";
 import {useSyncPanel} from "./syncPanel";
+
+const credential=ref<InstanceType<typeof SyncCredential>>();
 
 type Repo={remotes:Record<string,string>;branch:string;format:string;fingerprint:string;unborn:boolean;author:string|null};
 type State={revision:string|null;remote:string|null;url:string|null;identity:string|null;reference:string|null;
@@ -23,7 +25,7 @@ const errors:Record<string,string>={
   auth:"认证失败或授权过期，请核对账号和应用令牌。",denied:"访问被拒绝，请核对权限。",
   redirect:"已阻止地址跳转，请核对仓库最终地址。",tls:"无法验证服务器证书，请检查证书和主机名。",
   timeout:"连接超时。",offline:"无法连接远端。",missing:"找不到该仓库，请核对地址和访问权限。",
-  credentials:"无法使用 Windows 凭据，请重新授权。",empty:"请在 Windows 窗口输入应用令牌。",
+  credentials:"无法使用 Windows 凭据，请重新授权。",secret:"请输入有效的应用令牌。",
   cancelled:"已取消授权，原绑定未变。",runtime:"请检查本机 Git 安装和版本。",
   format:"对象格式不匹配。",response:"未收到完整的 Git 分支列表，请检查服务。",
   limit:"仓库或响应过大，请使用较小的专用仓库。",busy:"正在处理其他操作，请稍后重试。",
@@ -64,7 +66,7 @@ async function run(action:string){
     const revision=state.value?.revision??null;
     if(action==="test"||action==="recheck")request=crypto.randomUUID();
     if(action==="cleanup")await invoke("webdav_settings",{epoch,command:{action:"cleanup"}});
-    const data=await call(action==="cleanup"?"status":action,action==="test"?{request,draft,revision}:action==="recheck"?{request,revision}:
+    const data=await call(action==="cleanup"?"status":action,action==="test"?{...credential.value!.take(),request,draft,revision}:action==="recheck"?{request,revision}:
       action==="save"?{ticket:ticket.value,confirm_initial:accept.value}:action==="disconnect"?{revision}:{});
     if(!alive)return;
     state.value=data;
@@ -116,7 +118,8 @@ async function run(action:string){
         <label>授权账号<input v-model.trim="draft.account" :disabled="!!ticket" autocomplete="off" placeholder="不填密码或令牌"></label>
         <label>提交署名<input v-model.trim="draft.author" :disabled="!!ticket"></label>
         <label>提交邮箱<input v-model.trim="draft.email" :disabled="!!ticket" type="email"></label>
-        <p>请在 Windows 授权窗口核对地址并输入应用令牌。仓库读者可见内容、署名、邮箱和历史，删除文件不会清除历史。</p>
+        <SyncCredential v-if="!ticket" ref="credential" label="应用令牌"/>
+        <p>请核对远端地址。仓库读者可见内容、署名、邮箱和历史，删除文件不会清除历史。</p>
         <label v-if="initial" class="consent"><input type="checkbox" v-model="accept">确认初建分支。本次仅绑定，不创建引用。</label>
         <div class="buttons">
           <button v-if="ticket" class="primary" :disabled="initial&&!accept" @click="run('save')">确认保存绑定</button>

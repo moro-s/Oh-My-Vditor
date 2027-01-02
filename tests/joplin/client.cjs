@@ -4,7 +4,7 @@ const fs=require('node:fs'), path=require('node:path'), Module=require('node:mod
 const [main,phase]=process.argv.slice(2);
 const root=process.cwd(), profile=path.join(root,phase), target=path.join(root,phase+'-exchange');
 const password=fs.readFileSync(0,'utf8').trim();
-if(!/^je-/.test(path.basename(root))||!['A','Self','C'].includes(phase)||!/^[a-f0-9]{64}$/.test(password))throw Error('fixture');
+if(!/^je-/.test(path.basename(root))||!['A','Self','C'].includes(phase)||!(/^[a-f0-9]{64}$/.test(password)||(phase==='A'&&/^[0-9]{8}$/.test(password))))throw Error('fixture');
 const fromCli=Module.createRequire(main);
 const model=name=>fromCli('@joplin/lib/models/'+name).default;
 const json=(name,data)=>fs.writeFileSync(name,JSON.stringify(data),{flag:'wx'});
