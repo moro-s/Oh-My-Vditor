@@ -1,8 +1,12 @@
 //! Confirmed transfers with explicitly reviewed history. No user config, checkout or git add.
 mod publish;
+mod recovery;
 use super::*;
 use crate::{library::sync::local::checked, vault};
 use oh_my_vditor::compare::{Action, Checkpoint as Value};
+pub(super) use recovery::recover;
+pub(in crate::library::dav::git_settings) use recovery::Journal;
+use recovery::Phase;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -15,7 +19,7 @@ pub(in crate::library::dav::git_settings) struct Checkpoint {
     pub(super) files: Baseline,
     identities: BTreeMap<String, storage::Id>,
     batch: Uuid,
-    success: u64,
+    pub(in crate::library::dav::git_settings) success: u64,
 }
 impl Checkpoint {
     pub(in crate::library::dav::git_settings) fn valid(&self, t: &Target) -> bool {
@@ -43,6 +47,7 @@ pub(super) struct Outcome {
     removed: Paths,
     downloads: BTreeMap<String, String>,
     success: u64,
+    again: bool,
 }
 pub(super) fn qualified(root: &Root, t: &Target) -> bool {
     // No general deployment has yet demonstrated branch lifetime protection.
@@ -155,7 +160,7 @@ struct Candidate {
     local_changes: BTreeMap<String, Option<oh_my_vditor::compare::Content>>,
     push: Option<Vec<u8>>,
 }
-fn candidate(f: &Frame, root: &Root, t: &Target, create: bool) -> Result<Candidate> {
+fn candidate(f: &Frame, root: &Root, t: &Target, create: bool, message: &str) -> Result<Candidate> {
     let db = &f.db;
     let plan = f.view.plan.as_ref().ok_or("blocked")?;
     if !f.view.review.pending.is_empty()
@@ -263,7 +268,7 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool) -> Result<Candida
         parent.push_str(&format!("parent {}\n", line.head));
     }
     let who = format!("{} <{}> {} +0000", t.author, t.email, now()?);
-    let raw = format!("tree {tree}\n{parent}author {who}\ncommitter {who}\n\n{MESSAGE}\n");
+    let raw = format!("tree {tree}\n{parent}author {who}\ncommitter {who}\n\n{message}\n");
     let head = oid(
         db.run(
             &["hash-object", "-t", "commit", "-w", "--stdin"],
@@ -385,50 +390,118 @@ async fn verify_remote(t: &Target, secret: &Secret, c: &Candidate) -> Result<()>
     Ok(())
 }
 
+pub(super) struct Execution {
+    pub create: bool,
+    pub approved: Paths,
+    pub message: Option<String>,
+}
+fn subject(input: Option<&str>) -> Result<&str> {
+    let value = input.unwrap_or(MESSAGE);
+    if value.trim() != value
+        || value.is_empty()
+        || value.chars().count() > 120
+        || value.chars().any(char::is_control)
+    {
+        return Err("message");
+    }
+    Ok(value)
+}
+
+// Only the isolated test worker, after root and endpoint qualification, can
+// pause at a fixed boundary. No IPC parameter selects paths or fault modes.
+pub(super) fn point(_name: &str) -> Result<()> {
+    #[cfg(test)]
+    if crate::library::dav::tests::DESKTOP.get().is_some() && std::env::var_os("OMV_GT06").is_some()
+    {
+        let home = std::path::PathBuf::from(std::env::var_os("OMV_GT04_HOME").ok_or("fixture")?);
+        let signal = home.join("fault");
+        let Ok(mode) = fs::read_to_string(&signal) else {
+            return Ok(());
+        };
+        if mode == format!("fail-{_name}") {
+            return Err("fixture");
+        }
+        if mode == _name {
+            fs::write(home.join("reached"), _name).map_err(|_| "fixture")?;
+            let start = Instant::now();
+            while signal.exists() {
+                if start.elapsed().as_secs() > 60 {
+                    return Err("fixture");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30))
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn apply(
     frame: Frame,
     profile: Profile,
     root: Root,
     b: Binding,
     secret: Secret,
-    create: bool,
-    mut approved: Paths,
+    execution: Execution,
+    active: impl Fn() -> Result<()>,
 ) -> Result<Preview> {
+    let Execution {
+        create,
+        approved,
+        message,
+    } = execution;
     let t = b.effective();
     let batch = Uuid::new_v4();
     let backup = profile.dir.join(format!("git-batch-{batch}"));
     let (r, target) = (root.clone(), t.clone());
     let binding_id = b.id;
-    let (mut view, mut candidate, staged, born,stamp) = work(move || {
+    let (view, mut candidate, staged, journal, stamp) = work(move || {
         let repo = repository::inspect(&r)?;
         if !target.matches(&repo) || target.reference != format!("refs/heads/{}", repo.branch) {
             return Err("branch");
         }
-        let candidate = candidate(&frame, &r, &target, create)?;
+        point("before-candidate")?;
+        let candidate = candidate(&frame, &r, &target, create, subject(message.as_deref())?)?;
+        point("candidate")?;
         fs::create_dir(&backup).map_err(|_| "backup")?;
-        let receipt = serde_json::json!({
-            "schema":1,"batch":batch,"binding":binding_id,"local":frame.snapshot.tip,
-            "index":hash(&frame.snapshot.index),"remote":frame.view.remote,
-            "candidate":candidate.head,"tree":candidate.tree,"plan":frame.view.plan,"changes":frame.view.review.changes,"fork":frame.view.fork
-        });
-        vault::store(&backup.join("intent.json"), &receipt).map_err(|_| "backup")?;
-        let staged = publish::prepare(&frame, &r, &candidate, &target, backup)?;
-        Ok((frame.view, candidate, staged, repo.born_fingerprint,frame.snapshot.stamp()?))
+        let staged = publish::prepare(&frame, &r, &candidate, &target, backup.clone())?;
+        let journal = recovery::record(
+            &backup,
+            batch,
+            binding_id,
+            &frame,
+            &candidate,
+            repo.born_fingerprint,
+            &staged,
+        )?;
+        Ok((
+            frame.view,
+            candidate,
+            staged,
+            journal,
+            frame.snapshot.stamp()?,
+        ))
     })
     .await?;
+    active()?;
     let pushed = candidate.push.is_some();
     let mut cfg = profile.load()?;
     let binding = cfg.git.as_mut().filter(|v| v.id == b.id).ok_or("stale")?;
     if advertisement::read(&t, &secret).await? != view.remote {
         return Err("changed");
     }
+    active()?;
+    binding.recovery = journal.clone();
     if let Some(body) = candidate.push.take() {
         binding.pending = candidate.head.clone();
         profile.write(&cfg)?;
+        point("before-push")?;
+        active()?;
         match push(&t, &secret, body).await {
             Err("rejected") => {
                 let binding = cfg.git.as_mut().ok_or("pending")?;
                 binding.pending = None;
+                binding.recovery = None;
+                binding.compare_again = true;
                 if view.fork.is_none() {
                     if let (Some(base), Some(head), Some(tree)) =
                         (&view.remote, &candidate.head, &candidate.tree)
@@ -447,13 +520,79 @@ pub(super) async fn apply(
             }
             result => result?,
         }
+        point("received")?;
     }
+    active()?;
     verify_remote(&t, &secret, &candidate)
         .await
         .map_err(|e| if pushed { "pending" } else { e })?;
-    staged
-        .finish()
-        .map_err(|e| if pushed { "repair" } else { e })?;
+    if let Some(mut journal) = journal.clone() {
+        journal.phase = Phase::Remote;
+        cfg.git.as_mut().ok_or("stale")?.recovery = Some(journal);
+        profile.write(&cfg).map_err(|_| "repair")?;
+    }
+    point("verified")?;
+    active()?;
+    staged.finish().map_err(|_| "repair")?;
+    if let Some(j) = cfg.git.as_mut().and_then(|b| b.recovery.as_mut()) {
+        j.phase = Phase::Local;
+        profile.write(&cfg).map_err(|_| "repair")?;
+    }
+    point("local")?;
+    active()?;
+    let born = journal
+        .map(|j| j.born)
+        .unwrap_or_else(|| t.fingerprint.clone());
+    let remote = candidate.head.clone();
+    finish(
+        view,
+        candidate,
+        Completion {
+            profile,
+            root,
+            t,
+            secret,
+            approved,
+            batch,
+            born,
+            remote,
+            pushed,
+        },
+        active,
+    )
+    .await
+}
+
+struct Completion {
+    profile: Profile,
+    root: Root,
+    t: Target,
+    secret: Secret,
+    approved: Paths,
+    batch: Uuid,
+    born: String,
+    remote: Option<String>,
+    pushed: bool,
+}
+async fn finish(
+    mut view: Preview,
+    candidate: Candidate,
+    context: Completion,
+    active: impl Fn() -> Result<()>,
+) -> Result<Preview> {
+    let Completion {
+        profile,
+        root,
+        t,
+        secret,
+        mut approved,
+        batch,
+        born,
+        remote,
+        pushed,
+    } = context;
+    let mut cfg = profile.load()?;
+    let again = remote != candidate.head;
     let mut target = t.clone();
     if candidate.head.is_some() {
         target.fingerprint = born;
@@ -504,11 +643,20 @@ pub(super) async fn apply(
     if advertisement::read(&t, &secret)
         .await
         .map_err(|_| "repair")?
-        != candidate.head
+        != remote
     {
         return Err("repair");
     }
-    let success = now()?;
+    point("checkpoint")?;
+    active()?;
+    let success = if again {
+        cfg.git
+            .as_ref()
+            .and_then(|b| b.checkpoint.as_ref())
+            .map_or(0, |c| c.success)
+    } else {
+        now()?
+    };
     let binding = cfg.git.as_mut().ok_or("stale")?;
     binding.checkpoint = Some(Checkpoint {
         schema: 1,
@@ -522,12 +670,16 @@ pub(super) async fn apply(
     });
     binding.pending = None;
     binding.rejected = None;
-    binding.observed = candidate.head.clone();
-    if let Some(id) = &candidate.head {
+    binding.recovery = None;
+    binding.published = None;
+    binding.conflicts.clear();
+    binding.compare_again = again;
+    binding.observed = remote.clone();
+    if let Some(id) = &remote {
         vault::store(
             &profile
                 .dir
-                .join(format!("git-seen-{}-{}.json", profile.scope, b.id)),
+                .join(format!("git-seen-{}-{}.json", profile.scope, binding.id)),
             id,
         )
         .map_err(|_| "repair")?;
@@ -543,6 +695,7 @@ pub(super) async fn apply(
         pushed,
         removed,
         downloads,
+        again,
         success,
     });
     Ok(view)
@@ -622,13 +775,19 @@ mod tests {
             theirs: Tree::default(),
             view,
         };
-        let empty = candidate(&frame, &root, &t, false).unwrap();
+        let empty = candidate(&frame, &root, &t, false, MESSAGE).unwrap();
         assert!(empty.head.is_none() && empty.push.is_none());
         t.author.clear();
-        assert_eq!(candidate(&frame, &root, &t, true).err(), Some("invalid"));
+        assert_eq!(
+            candidate(&frame, &root, &t, true, MESSAGE).err(),
+            Some("invalid")
+        );
         t.author = "Fixture".into();
         t.email.clear();
-        assert_eq!(candidate(&frame, &root, &t, true).err(), Some("invalid"));
+        assert_eq!(
+            candidate(&frame, &root, &t, true, MESSAGE).err(),
+            Some("invalid")
+        );
     }
     #[test]
     fn git04_rollback() {

@@ -22,6 +22,7 @@ class Lab:
         self.branch = "refs/heads/notes"
         self.pushes = []
         self.bad = False
+        self.access = "normal"
         self.intercept = None
         self.receiving = threading.Event()
         self.release = threading.Event()
@@ -47,6 +48,13 @@ class Lab:
             assert req.headers["Content-Type"] == f"application/x-{service}-request"
             if service == "git-upload-pack":
                 assert body.startswith(b"0032want ") or body.startswith(b"004awant ")
+                if self.intercept == "fetch":
+                    self.intercept = None
+                    self.receiving.set()
+                    assert self.release.wait(25)
+                    if (self.root / "abort-fetch").exists():
+                        self.close_connection = True
+                        return
                 if body not in self.packs:
                     self.packs[body] = self.rpc(self.remote, ["upload-pack", "--stateless-rpc", "."], body)
                 reply = self.packs[body]
@@ -57,6 +65,12 @@ class Lab:
                 assert ref == self.branch and body[n:n+8] == b"0000PACK"
                 assert old == (self.head(self.remote) or "0" * len(new)) and int(new, 16)
                 fault, self.intercept = self.intercept, None
+                if fault == "unreceived":
+                    self.close_connection = True
+                    return
+                transport = fault in ("lost", "wait", "abort")
+                if transport:
+                    delivery, fault = fault, None
                 hook = self.remote / "hooks/pre-receive"
                 if fault == "pause":
                     self.receiving.set()
@@ -79,6 +93,13 @@ class Lab:
                 else:
                     assert self.head(self.remote) == new
                     self.pushes.append([old, new])
+                    if transport:
+                        if delivery != "lost":
+                            self.receiving.set()
+                            assert self.release.wait(25)
+                        if delivery != "wait":
+                            self.close_connection = True
+                            return
             req.send_response(200)
             req.send_header("Content-Type", f"application/x-{service}-result")
             req.send_header("Content-Length", str(len(reply)))
@@ -184,7 +205,18 @@ class Lab:
                 continue
             if cmd == "resume":
                 self.release.set()
-            elif cmd in ("protect", "note", "asset", "pause"):
+            elif cmd in ("normal", "offline", "revoked"):
+                self.access = cmd
+            elif cmd == "note-now":
+                self.third("note")
+            elif cmd == "other-line":
+                self.saved = self.head(self.remote)
+                self.third("unrelated")
+            elif cmd == "original-line":
+                self.rpc(self.remote, ["update-ref", self.branch, self.saved, self.head(self.remote)])
+            elif cmd in ("protect", "note", "asset", "pause", "lost", "wait", "abort", "unreceived", "fetch"):
+                self.receiving.clear()
+                self.release.clear()
                 self.intercept = cmd
             elif cmd in ("advance", "rewrite", "unrelated", "local"):
                 self.third(cmd)

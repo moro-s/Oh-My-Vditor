@@ -6,7 +6,8 @@ import {useSyncPanel} from "./syncPanel";
 
 type Repo={remotes:Record<string,string>;branch:string;format:string;fingerprint:string;unborn:boolean;author:string|null};
 type State={revision:string|null;remote:string|null;url:string|null;identity:string|null;reference:string|null;
-  author:string|null;email:string|null;pending:boolean;repo:Repo|null;ticket:string|null;initial:boolean;cleanup:boolean};
+  author:string|null;email:string|null;pending:boolean;last:number|null;compare_again:boolean;
+  recovery:{batch:string;phase:"sending"|"remote"|"local";count:number}|null;repo:Repo|null;ticket:string|null;initial:boolean;cleanup:boolean};
 const errors:Record<string,string>={
   repository:"请直接打开普通 Git 克隆的根目录，检查管理目录、索引和访问权限。",
   nested:"检测到父级或嵌套仓库，请使用独立的专用克隆。",
@@ -60,6 +61,7 @@ async function run(action:string){
       action==="save"?{ticket:ticket.value,confirm_initial:accept.value}:action==="disconnect"?{revision}:{});
     if(!alive)return;
     state.value=data;
+    if(data.revision&&action==="status")void sync.connect(epoch,null,true);
     if(action==="inspect"&&data.repo){
       const r=repo.value=data.repo;
       const remote=data.remote&&r.remotes[data.remote]?data.remote:Object.keys(r.remotes)[0];
@@ -118,15 +120,18 @@ async function run(action:string){
         <strong>Git · 已绑定</strong>
         <p>{{state.remote}} · {{state.url}}</p><p>{{state.reference}}</p>
         <p>授权账号 {{state.identity}} · 提交署名 {{state.author}} &lt;{{state.email}}&gt;</p>
-        <GitPreview v-if="!state.pending&&!confirming" :key="state.revision" :epoch="epoch" :revision="state.revision"/>
-        <p v-if="state.pending">上次推送尚未核验，请先检查原连接。</p>
+        <p>最近核验成功 · {{state.last?new Date(state.last*1000).toLocaleString():"暂无"}}</p>
+        <p v-if="state.compare_again&&!state.pending">有变更待重新比较</p>
+        <GitPreview v-if="(!state.pending||state.recovery)&&!confirming" :key="state.revision" :epoch="epoch"
+          :revision="state.revision" :recovery="state.recovery" @refresh="run('status')"/>
+        <p v-if="state.pending&&!state.recovery">上次推送尚未核验，请先检查原连接。</p>
         <button v-if="state.cleanup&&!confirming" @click="run('cleanup')">清理已停用的 Git 和 WebDAV 凭据</button>
         <template v-if="confirming">
           <p>将移除本机对应凭据，保留仓库、历史和本地文件。</p>
           <div><button @click="run('disconnect')">确认断开</button><button @click="reset">取消</button></div>
         </template>
         <div v-else>
-          <button @click="run('recheck')">检查已存连接</button>
+          <button v-if="!state.recovery" @click="run('recheck')">检查已存连接</button>
           <button :disabled="state.pending" @click="run('inspect')">更改绑定</button>
           <button :disabled="state.pending" @click="confirming=true">断开绑定</button>
         </div>

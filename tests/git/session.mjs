@@ -10,6 +10,7 @@ export async function connect(p,pid,path,secret){
   const {repo,revision:prior}=await git("inspect");
   let revision=prior;
   if(!revision){
+    if(!secret)throw Error("missing test binding");
     const request=randomUUID(),draft={remote:"origin",fingerprint:repo.fingerprint,
       branch:"notes",account:"demo",author:"Fixture",email:"fixture@example.invalid"};
     const pending=git("test",{draft,request}).then(data=>({data}),e=>({error:String(e)}));
@@ -23,5 +24,9 @@ export async function connect(p,pid,path,secret){
   let request;
   const call=(action,extra={})=>invoke(p)("git_preview",{epoch,request,revision,command:{action,...extra}});
   const compare=()=>{request=randomUUID();return call("compare");};
-  return {compare,revision,review:(ticket,choices)=>call("review",{ticket,choices}),apply:(ticket,create=false)=>call("apply",{ticket,create}),verify:ticket=>call("verify",{ticket}),cancel:()=>call("cancel"),disconnect:()=>git("disconnect",{revision})};
+  return {compare,revision,epoch,status:()=>git("status"),recheck:()=>git("recheck",{request:randomUUID(),revision}),
+    recover:(batch,recompare=false)=>{request=randomUUID();return call("recover",{batch,recompare});},
+    review:(ticket,choices)=>call("review",{ticket,choices}),apply:(ticket,create=false,message)=>call("apply",{ticket,create,message}),verify:ticket=>call("verify",{ticket}),cancel:()=>call("cancel"),disconnect:()=>git("disconnect",{revision})};
 }
+
+export const resume=(p,path)=>connect(p,undefined,path,undefined);

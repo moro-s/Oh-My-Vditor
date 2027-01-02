@@ -292,7 +292,7 @@ impl Gate {
         let lock = self
             .running
             .try_lock()
-            .map_err(|_| "正在检查 WebDAV 连接，请稍后切换工作区".to_string())?;
+            .map_err(|_| "正在检查连接或同步，请稍后切换工作区".to_string())?;
         self.workspace.discard();
         *self.git.lock().map_err(|_| "Git 服务不可用")? = git_settings::Session::default();
         *self.state.lock().map_err(|_| "凭据服务不可用")? = Session::default();

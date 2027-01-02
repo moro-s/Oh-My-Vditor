@@ -145,6 +145,10 @@ fn git02_pending() {
         id,
         target: target(),
         scope: profile.scope.clone(),
+        recovery: None,
+        published: None,
+        conflicts: Default::default(),
+        compare_again: false,
         rejected: None,
         pending: Some("a".repeat(40)),
     };
@@ -229,6 +233,10 @@ fn git02_credential_rollback() {
         id,
         target: target(),
         scope: profile.scope.clone(),
+        recovery: None,
+        published: None,
+        conflicts: Default::default(),
+        compare_again: false,
         rejected: None,
         pending: None,
     };

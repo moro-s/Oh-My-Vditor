@@ -69,6 +69,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             events.append("unexpected")
             return self.send_error(404)
         events.append(path.split("/")[1])
+        if transfer and lab.access == "offline":
+            self.close_connection = True
+            return
+        if transfer and lab.access == "revoked":
+            return self.send_error(403)
         if mode == "expired" or self.headers.get("Authorization") not in allowed:
             return self.send_error(401)
         if mode == "deny":

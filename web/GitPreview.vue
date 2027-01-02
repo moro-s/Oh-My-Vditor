@@ -3,13 +3,29 @@
 const pendingScans=new Map<string,()=>Promise<void>>();
 </script>
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,ref} from "vue";
+import {computed,nextTick,onBeforeUnmount,onMounted,ref} from "vue";
 import {invoke} from "./persistence";
 import {useWorkspace} from "./workspace";
 import {useBooks} from "./books";
 import {savedWorkspace,syncSession} from "./sync";
 
-const {epoch,revision}=defineProps<{epoch:string;revision:string}>();
+import {useSyncPanel} from "./syncPanel";
+const {epoch,revision,recovery}=defineProps<{epoch:string;revision:string;recovery:{batch:string;phase:"sending"|"remote"|"local";count:number}|null}>();
+const emit=defineEmits<{refresh:[]}>();
+const sync=useSyncPanel();
+const defaultSubject="Sync notes with Oh-My-Vditor";
+const subject=ref(defaultSubject),external=ref(false),stopping=ref(false);
+const workspaceKey=useBooks().key;
+let mounted=true;
+function record(stage:"complete"|"failed"|"preview",count:number,code=""){
+  if(!mounted||w.book!==epoch||books.key!==workspaceKey||sync.info.endpoint!=="Git")return;
+  sync.info.pending=count;
+  sync.info.log=[...sync.info.log.slice(-19),{stage,count,code:Object.hasOwn(messages,code)?code:""}];
+}
+function feedback(value:string){
+  message.value=value;
+  if(books.key===workspaceKey)w.notice=value;
+}
 type Content={sha256:string;bytes:number;kind:"note"|"attachment"};
 type Step={path:string;action:string;expected:{local:Content|null;remote:Content|null}};
 type Preview={local:string|null;remote:string|null;tree:string|null;staged:string[];unpushed:string[];
@@ -19,8 +35,12 @@ type Preview={local:string|null;remote:string|null;tree:string|null;staged:strin
   review:{pending:string[];texts:Record<string,[string|null,string|null]>;
     changes:Record<string,Content|null>;copies:Record<string,[string,string]>;
     links:Record<string,{note:string;target:string;old:string;copy:string;owner:string;pick:string|null}>};
-  outcome?:{removed:string[];head:string|null;pushed:boolean;downloads:Record<string,string>;success:number}};
+  outcome?:{again:boolean;removed:string[];head:string|null;pushed:boolean;downloads:Record<string,string>;success:number}};
 const messages:Record<string,string>={
+  cancelled:"已停止。若请求已经发出，请先核验远端。",again:"未重发推送，请重新比较并确认变更。",
+  external:"检测到外部编辑，未覆盖文件。可保留现状并转入冲突比较。",
+  journal:"恢复记录损坏或不匹配，请保留工作区及私有备份。",unreachable:"远端无法追溯到候选。已保留本机和备份，请核对历史。",
+  message:"提交说明须为 1 至 120 个字符的单行文字。",
   rejected:"服务端拒绝推送。已保留本机修改和候选，请重新比较。",history:"无法核验候选历史，请保留备份。",
   decision:"请逐项选择处理方式。",pick:"引用已变化，请重新比较。",merge_format:"合并稿换行格式不受支持，请检查原稿。",
   readonly:"当前部署未开放写入。",initial:"请确认创建目标分支。",invalid:"请核对 Git 提交署名和邮箱。",
@@ -58,6 +78,23 @@ const creating=computed(()=>!data.value?.remote&&data.value?.plan?.steps.some(s=
 const data=ref<Preview>(),busy=ref(false),message=ref(""),panel=ref<HTMLElement>();
 const choices=ref<Record<string,string>>({}),drafts=ref<Record<string,string>>({}),picks=ref<Record<string,string>>({});
 const history=ref(false),dirty=ref(false);
+const subjectInput=ref<HTMLInputElement>(),syncButton=ref<HTMLButtonElement>();
+function confirmation(open:boolean){
+  confirming.value=open;
+  void nextTick(()=>(open?subjectInput:syncButton).value?.focus());
+}
+// Let the IME consume the key. Only suppress the dialog's own close request,
+// including one dispatched in the same turn as compositionend.
+let composing=false,ending=false;
+function endComposition(){
+  composing=false;
+  ending=true;
+  setTimeout(()=>{ending=false;},0);
+}
+function guardCancel(e:Event){
+  if(composing||ending)e.preventDefault();
+}
+onMounted(()=>panel.value?.closest("dialog")?.addEventListener("cancel",guardCancel));
 const conflicts=computed(()=>data.value?.plan?.steps.filter(s=>["conflict","delete_local","delete_remote"].includes(s.action))??[]);
 function changeDecision(){
   dirty.value=true;
@@ -89,42 +126,55 @@ async function refreshOnly(){
   }catch{message.value=messages.rescan;}
   finally{busy.value=false;}
 }
-async function execute(){
+async function execute(recompare=false){
   const view=data.value;
-  if(busy.value||!view?.ticket||!view.writable||!confirming.value)return;
-  const token=view.ticket,create=!!creating.value;
+  if(busy.value||(!recovery&&(!view?.ticket||!view.writable||!confirming.value)))return;
+  const batch=recovery?.batch,token=batch??view!.ticket!,create=!!creating.value;
+  if(batch){request=crypto.randomUUID();snapshot=guard.revisions();}
+  let again=false;
+  const count=recovery?.count??view?.plan?.steps.length??0;
   applying.value=busy.value=true;
   const session=syncSession(w,books,{
     open:(epoch,node)=>invoke("open_node",{epoch,id:node}),
     preview:async()=>({token,writable:true,items:{}}),
     cancel:async()=>{},
     confirm:async(ticket,_,current)=>{
-      if(!await current()||w.book!==epoch||snapshot!==guard.revisions())throw Error("stale");
-      const result=await call({action:"apply",ticket,create});
+      if(!await current()||stopping.value||!mounted||w.book!==epoch||snapshot!==guard.revisions())throw Error("stale");
+      const result=await call(batch?{action:"recover",batch,recompare}:{action:"apply",ticket,create,message:subject.value.trim()});
       if(!result.outcome)throw Error("repair");
+      again=result.outcome.again;
       const downloads=result.outcome.downloads;
-      return {downloads,verified:1,refresh:Object.keys(downloads).length>0||result.outcome.removed.length>0};
+      return {downloads,verified:1,refresh:!!batch||Object.keys(downloads).length>0||result.outcome.removed.length>0};
     }
   });
   try{
     await session.preview();
     await session.confirm();
-    w.notice=message.value="已同步，远端和本机内容已核验。";
+    record("complete",0);
+    feedback(again?"已恢复上次提交。远端又有更新，请重新比较。":"已同步，远端和本机内容已核验。");
+    subject.value=defaultSubject;
   }catch(e){
     const code=e instanceof Error?e.message:String(e);
     if(code==="rescan"){
       pendingScans.set(revision,session.retryScan);
       retry.value=true;
     }
-    w.notice=message.value=problem(code);
+    external.value=code==="external";
+    record("failed",count,code);
+    feedback(problem(code));
   }finally{
     request="";
     data.value=undefined;
-    applying.value=busy.value=confirming.value=false;
+    applying.value=busy.value=confirming.value=stopping.value=false;
+    if(mounted&&w.book===epoch)emit("refresh");
   }
 }
 function cancel(){
-  if(applying.value)return;
+  if(applying.value){
+    stopping.value=true;
+    if(request)void call({action:"cancel"}).catch(()=>{});
+    return;
+  }
   confirming.value=false;
   if(request)void call({action:"cancel"}).catch(()=>{});
   request=message.value="";
@@ -133,7 +183,11 @@ function cancel(){
   data.value=undefined;
   busy.value=false;
 }
-onBeforeUnmount(cancel);
+onBeforeUnmount(()=>{
+  panel.value?.closest("dialog")?.removeEventListener("cancel",guardCancel);
+  mounted=false;
+  cancel();
+});
 async function run(ticket?:string, include?:string,decision?:object){
   if(busy.value)return;
   if(!ticket){
@@ -158,13 +212,16 @@ async function run(ticket?:string, include?:string,decision?:object){
     if(id!==request)return;
     if(w.book!==epoch||snapshot!==guard.revisions())throw Error("stale");
     data.value=view;
+    record("preview",view.plan?.steps.filter(s=>s.action!=="align").length??0);
     dirty.value=false;
     if(view.blocked)message.value=problem(view.blocked);
     else if(view.verified)message.value="复核一致，未执行写入。";
   }catch(e){
     if(id!==request)return;
     cancel();
-    message.value=problem(e instanceof Error?e.message:String(e));
+    const code=e instanceof Error?e.message:String(e);
+    record("failed",0,code);
+    message.value=problem(code);
   }finally{
     if(id===request)busy.value=false;
     await nextTick();
@@ -173,21 +230,29 @@ async function run(ticket?:string, include?:string,decision?:object){
 }
 </script>
 <template>
-  <section id="gitPreview" ref="panel" aria-label="Git 只读预览">
+  <section id="gitPreview" ref="panel" aria-label="Git 同步" @compositionstart="composing=true" @compositionend="endComposition">
+    <p v-if="recovery">{{recovery.phase==="sending"?"远端结果待核验":recovery.phase==="remote"?"远端已核验，本机待恢复":"本机已写入，待核验基线"}} · {{recovery.count}} 项</p>
+    <p v-if="recovery">仅补全已确认的变更，不会再次推送。请先保存工作区内的编辑。</p>
     <div class="controls">
       <button v-if="retry" :disabled="busy" @click="refreshOnly">仅重试扫描</button>
+      <button v-else-if="recovery&&!busy" @click="execute()">核验并恢复</button>
       <button v-else-if="!busy" @click="run()">{{data||message?"重新比较":"只读预览"}}</button>
       <button v-if="data?.ticket&&!dirty&&!busy&&!confirming" @click="run(data.ticket)">复核预览</button>
-      <button v-if="data?.ticket&&data.writable&&!dirty&&!busy&&!confirming" @click="confirming=true">同步这些变更</button>
+      <button v-if="data?.ticket&&data.writable&&!dirty&&!busy&&!confirming" ref="syncButton" @click="confirmation(true)">同步这些变更</button>
       <button v-if="data?.ticket&&dirty&&!busy" @click="review(data)">重新核对裁决</button>
+      <button v-if="recovery&&external&&!busy" @click="execute(true)">保留外部编辑并重新比较</button>
+      <button v-if="applying" :disabled="stopping" @click="cancel">{{stopping?"正在停止…":"停止同步"}}</button>
+      <button v-if="confirming&&!applying" @click="confirmation(false)">返回预览</button>
       <button v-if="!applying&&!retry&&(busy||data)" @click="cancel">取消预览</button>
     </div>
     <div v-if="confirming&&!applying">
       <p>仅执行下列变更。请核对上方远端、目标分支和提交署名。</p>
-      <p v-if="data">提交说明为 Sync notes with Oh-My-Vditor</p>
-      <button @click="execute">{{creating?"确认创建分支并同步":"确认同步"}}</button>
+      <label class="subject">提交说明（仅生成提交时使用）
+        <input ref="subjectInput" v-model="subject" maxlength="120" autocomplete="off" spellcheck="false">
+      </label>
+      <button :disabled="!subject.trim()" @click="execute()">{{creating?"确认创建分支并同步":"确认同步"}}</button>
     </div>
-    <p role="status">{{applying?"正在同步并核验两端…":busy?"正在核对已保存文件和远端提交…":message||(data?.writable?"确认前不会提交或推送。":"当前只读。未建立基线时不推断删除。")}}</p>
+    <p role="status">{{applying?(recovery?"正在核验并恢复…":"正在同步并核验两端…"):busy?"正在核对已保存文件和远端提交…":message||(data?.writable?"确认前不会提交或推送。":"当前只读。未建立基线时不推断删除。")}}</p>
     <template v-if="data&&!applying">
       <p :title="(data.local??'无')+' → '+(data.remote??'无')">本机 {{data.local?.slice(0,12)??"无提交"}} · 远端 {{data.remote?.slice(0,12)??"无分支"}}</p>
       <div v-if="data.ticket&&(conflicts.length||data.fork)" class="decisions">
@@ -256,6 +321,9 @@ async function run(ticket?:string, include?:string,decision?:object){
 </template>
 <style scoped>
 #gitPreview{margin:12px 0;padding:12px 0;border-block:1px solid var(--line);overflow-wrap:anywhere}
+#gitPreview .subject{display:block;margin:8px 0}
+.subject input{box-sizing:border-box;width:100%;min-width:0}
+#gitPreview :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .controls{display:flex;gap:8px;flex-wrap:wrap}
 button{background:var(--soft);color:var(--accent);padding:6px 10px}
 button:first-child{background:var(--accent);color:var(--top)}

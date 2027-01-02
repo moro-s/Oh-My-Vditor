@@ -84,6 +84,16 @@ pub(super) struct Binding {
     // Only a matching, authenticated read of the original branch can clear this guard.
     pending: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<preview::Journal>,
+    // A root commit can be installed before its first checkpoint. Keep the
+    // credential target immutable when an external edit forces a fresh review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    published: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    conflicts: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    compare_again: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     rejected: Option<preview::Rejected>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observed: Option<String>,
@@ -93,6 +103,10 @@ impl Binding {
         self.schema == 1
             && self.scope == scope
             && self.target.valid()
+            && self
+                .published
+                .as_ref()
+                .is_none_or(|f| f.len() == 64 && f.bytes().all(|v| v.is_ascii_hexdigit()))
             && self
                 .checkpoint
                 .as_ref()
@@ -111,6 +125,9 @@ impl Binding {
         let mut t = self.target.clone();
         if let Some(c) = &self.checkpoint {
             t.fingerprint = c.fingerprint.clone();
+        }
+        if let Some(f) = &self.published {
+            t.fingerprint = f.clone();
         }
         t
     }
@@ -138,6 +155,9 @@ pub struct Status {
     author: Option<String>,
     email: Option<String>,
     pending: bool,
+    recovery: Option<preview::Journal>,
+    last: Option<u64>,
+    compare_again: bool,
     repo: Option<Repository>,
     ticket: Option<Uuid>,
     initial: bool,
@@ -157,7 +177,10 @@ fn status(cfg: &Config) -> Status {
         s.reference = Some(t.reference.clone());
         s.author = Some(t.author.clone());
         s.email = Some(t.email.clone());
-        s.pending = b.pending.is_some();
+        s.pending = b.pending.is_some() || b.recovery.is_some();
+        s.recovery = b.recovery.clone();
+        s.last = b.checkpoint.as_ref().map(|c| c.success).filter(|n| *n != 0);
+        s.compare_again = b.compare_again;
     }
     s
 }
@@ -225,7 +248,12 @@ fn ensure(cfg: &Config, revision: Option<Uuid>, verify: bool) -> Result<()> {
     if cfg.git.as_ref().map(|b| b.id) != revision {
         return Err("stale");
     }
-    if !verify && cfg.git.as_ref().is_some_and(|b| b.pending.is_some()) {
+    if !verify
+        && cfg
+            .git
+            .as_ref()
+            .is_some_and(|b| b.pending.is_some() || b.recovery.is_some())
+    {
         return Err("pending");
     }
     Ok(())
@@ -249,6 +277,10 @@ fn commit(
             observed: c.observed,
             checkpoint: None,
             pending: None,
+            recovery: None,
+            published: None,
+            conflicts: Default::default(),
+            compare_again: false,
             rejected: None,
         };
         let slot = binding.slot();
@@ -435,6 +467,9 @@ pub async fn git_settings(
     result.initial = repo.unborn || head.is_none();
     if verify {
         let b = cfg.git.as_mut().ok_or("stale")?;
+        if b.recovery.is_some() {
+            return Err("pending");
+        }
         if b.pending.is_some() {
             b.verify(head.as_deref())?;
             profile.write(&cfg)?;

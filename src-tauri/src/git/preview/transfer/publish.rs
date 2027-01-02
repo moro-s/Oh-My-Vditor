@@ -17,6 +17,7 @@ pub(super) struct Pending {
     held: Vec<File>,
     created: std::collections::BTreeSet<PathBuf>,
     backup: PathBuf,
+    pub(super) backups: BTreeMap<String, String>,
 }
 impl Pending {
     pub fn finish(self) -> Result<()> {
@@ -62,6 +63,10 @@ impl Pending {
                 return Err("stale");
             }
         }
+        let key = hash(path.as_os_str().as_encoded_bytes());
+        if let Some(old) = old {
+            self.backups.insert(key.clone(), hash(old));
+        }
         self.tx.stage(
             path,
             &dirs,
@@ -74,10 +79,9 @@ impl Pending {
                     if Some(bytes.as_slice()) != old {
                         return Err("stale");
                     }
-                    vault::write_atomic(
-                        &self.backup.join(hash(path.as_os_str().as_encoded_bytes())),
-                        |f| f.write_all(&bytes).map_err(|e| e.to_string()),
-                    )
+                    vault::write_atomic(&self.backup.join(&key), |f| {
+                        f.write_all(&bytes).map_err(|e| e.to_string())
+                    })
                     .map_err(|_| "backup")?;
                 }
                 let Some(data) = data else { return Ok(()) };
@@ -116,6 +120,7 @@ impl Pending {
             f.write_all(&pack).map_err(|e| e.to_string())
         })
         .map_err(|_| "backup")?;
+        self.backups.insert("candidate.pack".into(), hash(&pack));
         let tmp = Private::new(&t.format)?;
         tmp.unpack(&pack)?;
         tmp.run(&["read-tree", head], &[])?;
@@ -152,6 +157,7 @@ impl Pending {
         if prior.as_deref().unwrap_or_default() != original.index {
             return Err("stale");
         }
+        point("index")?;
         self.replace(&old, vec![], prior.as_deref(), Some(&index), None)?;
         let branch = git.join(&t.reference);
         let old = if branch.try_exists().map_err(|_| "branch")? {
@@ -166,6 +172,7 @@ impl Pending {
                 return Err("stale");
             }
         }
+        point("branch")?;
         self.replace(
             &branch,
             vec![],
@@ -191,6 +198,7 @@ pub(super) fn prepare(
         held: vec![],
         created: Default::default(),
         backup,
+        backups: Default::default(),
     };
     for parent in [
         &git,
@@ -279,6 +287,7 @@ pub(super) fn prepare(
         } else {
             None
         };
+        point("space")?;
         p.replace(
             &root.path.join(name),
             missing,
@@ -290,6 +299,7 @@ pub(super) fn prepare(
                 .get(name)
                 .map(|e| (&e.id, e.revision)),
         )?;
+        point("file")?;
     }
     for name in unchanged {
         let (pins, file) = checked(root, &f.snapshot.manifest, name)?;

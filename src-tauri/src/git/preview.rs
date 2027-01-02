@@ -2,8 +2,8 @@
 mod review;
 mod transfer;
 use super::Profile;
-pub(super) use transfer::Checkpoint;
 pub(super) use transfer::Rejected;
+pub(super) use transfer::{Checkpoint, Journal};
 mod isolated;
 mod tree;
 use super::{
@@ -49,6 +49,12 @@ enum Command {
     Apply {
         ticket: Uuid,
         create: bool,
+        message: Option<String>,
+    },
+    Recover {
+        batch: Uuid,
+        #[serde(default)]
+        recompare: bool,
     },
     Cancel {},
 }
@@ -387,7 +393,7 @@ fn build(
     let theirs = Tree::load(&db, head.as_deref(), format, &mut names, true)?;
     let empty = Baseline::new();
     let base = b.checkpoint.as_ref().map(|c| &c.files).unwrap_or(&empty);
-    let view = compare_trees(
+    let mut view = compare_trees(
         input.clone(),
         ours.clone(),
         theirs.clone(),
@@ -396,6 +402,28 @@ fn build(
         prior.as_deref(),
         base,
     )?;
+    if let Some(plan) = view.plan.as_mut() {
+        for path in &b.conflicts {
+            if view.local_skipped.contains_key(path) || view.remote_skipped.contains_key(path) {
+                return Err("scope");
+            }
+            let local = input.manifest.files.get(path).map(|v| v.content.clone());
+            let remote = theirs.files.get(path).cloned();
+            if local != remote {
+                plan.steps.retain(|step| &step.path != path);
+                plan.steps.push(compare::Step {
+                    path: path.clone(),
+                    action: compare::Action::Conflict,
+                    reason: "external_edit",
+                    expected: compare::Expected {
+                        base: base.get(path).cloned(),
+                        local,
+                        remote,
+                    },
+                });
+            }
+        }
+    }
     Ok(Frame {
         db,
         snapshot: input,
@@ -439,14 +467,39 @@ pub async fn git_preview(
         .git
         .filter(|b| b.id == input.revision)
         .ok_or("stale")?;
-    if binding.pending.is_some() {
+    let writable = transfer::qualified(&root, &binding.target);
+    if let Command::Recover { batch, recompare } = input.command {
+        if !writable {
+            return Err("readonly");
+        }
+        session()?.preview = Some(Session {
+            request: input.request,
+            epoch: input.epoch.clone(),
+            revision: input.revision,
+            ticket: None,
+        });
+        let active = || {
+            if session()?
+                .preview
+                .as_ref()
+                .is_some_and(|s| s.matches(&input))
+            {
+                Ok(())
+            } else {
+                Err("cancelled")
+            }
+        };
+        return transfer::recover(profile, root, binding, batch, recompare, active)
+            .await
+            .map(Some);
+    }
+    if binding.pending.is_some() || binding.recovery.is_some() {
         return Err("pending");
     }
     let applying = match input.command {
         Command::Apply { create, .. } => Some(create),
         _ => None,
     };
-    let writable = transfer::qualified(&root, &binding.target);
     if applying.is_some() && !writable {
         return Err("readonly");
     }
@@ -468,7 +521,7 @@ pub async fn git_preview(
                 let old = s.preview.as_mut().ok_or("stale")?.consume(&input, ticket)?;
                 (Some(old.digest), old.approved, old.choices)
             }
-            Command::Cancel {} => unreachable!(),
+            Command::Cancel {} | Command::Recover { .. } => unreachable!(),
         }
     };
     let active = || {
@@ -515,6 +568,9 @@ pub async fn git_preview(
         None => None,
     };
     active()?;
+    if writable && applying.is_some() {
+        transfer::point("fetched")?;
+    }
     let (r, b, h) = (root.clone(), binding.clone(), head.clone());
 
     let selected_choices = match &input.command {
@@ -570,9 +626,25 @@ pub async fn git_preview(
         if !view.writable {
             return Err("stale");
         }
-        return transfer::apply(frame, profile, root, binding, secret, create, approved)
-            .await
-            .map(Some);
+        let message = match &input.command {
+            Command::Apply { message, .. } => message.clone(),
+            _ => None,
+        };
+        return transfer::apply(
+            frame,
+            profile,
+            root,
+            binding,
+            secret,
+            transfer::Execution {
+                create,
+                approved,
+                message,
+            },
+            active,
+        )
+        .await
+        .map(Some);
     }
     let mut state = session()?;
     let s = state
