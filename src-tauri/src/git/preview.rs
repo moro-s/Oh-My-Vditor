@@ -38,6 +38,8 @@ enum Command {
     Compare {
         #[serde(default)]
         approved: Paths,
+        #[serde(default)]
+        confirm_clean: bool,
     },
     Review {
         ticket: Uuid,
@@ -155,7 +157,16 @@ struct Local {
     manifest: Manifest,
     ignored: Paths,
 }
-fn local(root: &Root, target: &Target, approved: &Paths) -> Result<Local> {
+fn local(root: &Root, target: &Target, approved: &Paths, tracked: &Paths) -> Result<Local> {
+    scan_local(root, target, approved, tracked, &Default::default())
+}
+fn scan_local(
+    root: &Root,
+    target: &Target,
+    approved: &Paths,
+    tracked: &Paths,
+    parents: &std::collections::HashMap<String, storage::Id>,
+) -> Result<Local> {
     let _pin = root.pin()?;
     let repo = repository::inspect(root)?;
     if !target.matches(&repo) {
@@ -193,21 +204,14 @@ fn local(root: &Root, target: &Target, approved: &Paths) -> Result<Local> {
     } else {
         return Err("index");
     };
-    let manifest = Manifest::scan(root, approved, &Paths::new())?;
-    for (path, entry) in &manifest.files {
-        let full = root.path.join(path);
-        let parent = storage::directory(full.parent().ok_or("parent")?).map_err(|_| "parent")?;
-        let (mut file, id) = storage::binary(&full).map_err(|_| "unreadable")?;
-        if parent.id != entry.parent
-            || id != entry.id
-            || storage::revision(&file)? != entry.revision
-        {
-            return Err("changed");
-        }
-        let mut start = [0; 64];
-        let len = file.read(&mut start).map_err(|_| "read")?;
-        tree::check_pointer(&start[..len])?;
-    }
+    let manifest = Manifest::scan_checked(
+        root,
+        approved,
+        tracked,
+        false,
+        parents,
+        Some(tree::check_pointer),
+    )?;
     let db = Private::new(&target.format)?;
     let paths = manifest.files.keys().cloned().collect::<Vec<_>>();
     let ignored = db
@@ -385,14 +389,31 @@ fn build(
             names.register(path, false)?
         }
     }
-    let (ours, staged) = local_tree(root, &input, format, &mut names)?;
-    let db = Private::new(format)?;
-    if let Some(bytes) = pack {
-        db.unpack(&bytes)?
-    }
-    let theirs = Tree::load(&db, head.as_deref(), format, &mut names, true)?;
+    // The two object stores are independent. Never unpack an untrusted pack
+    // into the local verification database, even when their tips match.
     let empty = Baseline::new();
     let base = b.checkpoint.as_ref().map(|c| &c.files).unwrap_or(&empty);
+    let (ours, staged, db, theirs, remote_names) = std::thread::scope(|scope| {
+        let local = std::thread::Builder::new()
+            .spawn_scoped(scope, || local_tree(root, &input, format, &mut names))
+            .map_err(|_| "runtime")?;
+        let db = Private::new(format)?;
+        if let Some(bytes) = pack {
+            db.unpack(&bytes)?
+        }
+        let mut remote_names = Names::default();
+        let theirs = Tree::tracked(
+            &db,
+            head.as_deref(),
+            format,
+            &mut remote_names,
+            true,
+            &base.keys().cloned().collect(),
+        )?;
+        let (ours, staged) = local.join().map_err(|_| "runtime")??;
+        Ok::<_, &'static str>((ours, staged, db, theirs, remote_names))
+    })?;
+    names.check_against(&remote_names)?;
     let mut view = compare_trees(
         input.clone(),
         ours.clone(),
@@ -503,10 +524,13 @@ pub async fn git_preview(
     if applying.is_some() && !writable {
         return Err("readonly");
     }
-    let (expected, mut approved, choices) = {
+    let (expected, approved, choices) = {
         let mut s = session()?;
         match input.command {
-            Command::Compare { ref approved } => {
+            Command::Compare { ref approved, .. } => {
+                for path in approved {
+                    crate::library::sync::scope::validate(path)?;
+                }
                 s.preview = Some(Session {
                     request: input.request,
                     epoch: input.epoch.clone(),
@@ -547,13 +571,23 @@ pub async fn git_preview(
     } else {
         binding.observed.clone()
     };
-    if let Some(c) = &binding.checkpoint {
-        approved.extend(c.files.keys().cloned());
-    }
+    // A UI approval can admit a linked image once. Only a verified
+    // checkpoint can keep it in scope after the last link disappears.
+    let tracked: Paths = binding
+        .checkpoint
+        .iter()
+        .flat_map(|c| c.files.keys().cloned())
+        .collect();
+    let known = tracked.clone();
     let target = binding.effective();
     let (r, t) = (root.clone(), target.clone());
     let selected = approved.clone();
-    let snapshot = work(move || local(&r, &t, &selected)).await?;
+    let parents = binding
+        .checkpoint
+        .as_ref()
+        .map(|c| c.parents.clone())
+        .unwrap_or_default();
+    let snapshot = work(move || scan_local(&r, &t, &selected, &known, &parents)).await?;
     let stamp = snapshot.stamp()?;
     active()?;
     let secret = Windows.read(&profile.key(&binding.slot()))?;
@@ -617,11 +651,25 @@ pub async fn git_preview(
     let t = target.clone();
     let r = root.clone();
     let selected = approved.clone();
-    if work(move || local(&r, &t, &selected)).await?.stamp()? != stamp {
+    if work(move || local(&r, &t, &selected, &tracked))
+        .await?
+        .stamp()?
+        != stamp
+    {
         return Err("changed");
     }
+    // A dedicated user action may acknowledge a verified, unchanged checkpoint.
+    // With any difference it must return a normal preview and require a ticket.
+    let clean_only = matches!(
+        input.command,
+        Command::Compare {
+            confirm_clean: true,
+            ..
+        }
+    ) && frame.view.writable
+        && transfer::unchanged(&frame, &binding);
     let view = &mut frame.view;
-    if let Some(create) = applying {
+    if let Some(create) = applying.or(clean_only.then_some(false)) {
         active()?;
         if !view.writable {
             return Err("stale");
@@ -638,6 +686,7 @@ pub async fn git_preview(
             secret,
             transfer::Execution {
                 create,
+                clean_only,
                 approved,
                 message,
             },

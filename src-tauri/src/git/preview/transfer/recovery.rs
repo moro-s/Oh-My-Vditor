@@ -234,7 +234,12 @@ pub(in crate::library::dav::git_settings::preview) async fn recover(
         .collect();
     let (target, r, current, selected) = (t.clone(), root.clone(), tip.clone(), approved.clone());
     let (view, candidate, stage, conflicts, born) = work(move || {
-        let snapshot = local(&r, &target, &selected)?;
+        let snapshot = local(
+            &r,
+            &target,
+            &selected,
+            &receipt.files.keys().cloned().collect(),
+        )?;
         if snapshot.tip != repo.tip {
             return Err("stale");
         }

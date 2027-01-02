@@ -23,8 +23,8 @@ export async function connect(p,pid,path,secret){
   }
   let request;
   const call=(action,extra={})=>invoke(p)("git_preview",{epoch,request,revision,command:{action,...extra}});
-  const compare=()=>{request=randomUUID();return call("compare");};
-  return {compare,revision,epoch,status:()=>git("status"),recheck:()=>git("recheck",{request:randomUUID(),revision}),
+  const compare=(approved=[])=>{request=randomUUID();return call("compare",{approved});};
+  return {compare,verifyClean:()=>{request=randomUUID();return call("compare",{approved:[],confirm_clean:true});},revision,epoch,status:()=>git("status"),recheck:()=>git("recheck",{request:randomUUID(),revision}),
     recover:(batch,recompare=false)=>{request=randomUUID();return call("recover",{batch,recompare});},
     review:(ticket,choices)=>call("review",{ticket,choices}),apply:(ticket,create=false,message)=>call("apply",{ticket,create,message}),verify:ticket=>call("verify",{ticket}),cancel:()=>call("cancel"),disconnect:()=>git("disconnect",{revision})};
 }

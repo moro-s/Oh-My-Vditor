@@ -86,9 +86,16 @@ impl Pending {
                 }
                 let Some(data) = data else { return Ok(()) };
                 let output = out.ok_or("stage")?;
+                output.write_all(data).map_err(|_| "stage")?;
+                #[cfg(test)]
+                {
+                    point("flush")?;
+                    if !data.is_empty() && point("truncate").is_err() {
+                        output.set_len(data.len() as u64 - 1).map_err(|_| "stage")?;
+                    }
+                }
                 output
-                    .write_all(data)
-                    .and_then(|_| output.sync_all())
+                    .sync_all()
                     .and_then(|_| output.rewind())
                     .map_err(|_| "stage")?;
                 let mut copy = Vec::new();
@@ -256,6 +263,28 @@ pub(super) fn prepare(
         Some(_) => 1,
         None => 2,
     });
+    // Fetch raw blobs in one bounded process. Framing, size, OID and the
+    // independently computed content hash must all agree before staging.
+    let mut ids = String::new();
+    let mut size = 0usize;
+    for (name, target) in &edits {
+        if let Some(content) = target {
+            let blob = &c.entries.get(*name).ok_or("objects")?.1;
+            ids.push_str(blob);
+            ids.push('\n');
+            size = size
+                .checked_add(content.bytes as usize + 128)
+                .filter(|n| *n <= MAX)
+                .ok_or("limit")?;
+        }
+    }
+    let raw = if ids.is_empty() {
+        vec![]
+    } else {
+        f.db.exec(&["cat-file", "--batch"], ids.as_bytes(), size, false)?
+            .1
+    };
+    let mut rest = raw.as_slice();
     for (name, target) in edits {
         unchanged.remove(name);
         let (pins, old) = checked(root, &f.snapshot.manifest, name)?;
@@ -274,13 +303,11 @@ pub(super) fn prepare(
             .transpose()?;
         let bytes = if let Some(content) = target {
             let blob = &c.entries.get(name).ok_or("objects")?.1;
-            let (_, bytes) = f.db.exec(
-                &["cat-file", "blob", blob],
-                &[],
-                content.bytes as usize,
-                false,
-            )?;
-            if hash(&bytes) != content.sha256 {
+            let header = format!("{blob} blob {}\n", content.bytes);
+            rest = rest.strip_prefix(header.as_bytes()).ok_or("objects")?;
+            let bytes = rest.get(..content.bytes as usize).ok_or("objects")?;
+            rest = rest[bytes.len()..].strip_prefix(b"\n").ok_or("objects")?;
+            if hash(bytes) != content.sha256 {
                 return Err("objects");
             }
             Some(bytes)
@@ -292,14 +319,23 @@ pub(super) fn prepare(
             &root.path.join(name),
             missing,
             prior.as_deref(),
-            bytes.as_deref(),
+            bytes,
             f.snapshot
                 .manifest
                 .files
                 .get(name)
                 .map(|e| (&e.id, e.revision)),
         )?;
+        #[cfg(test)]
+        point(match target {
+            Some(c) if c.kind == oh_my_vditor::compare::Kind::Attachment => "asset",
+            Some(_) => "note",
+            None => "delete",
+        })?;
         point("file")?;
+    }
+    if !rest.is_empty() {
+        return Err("objects");
     }
     for name in unchanged {
         let (pins, file) = checked(root, &f.snapshot.manifest, name)?;

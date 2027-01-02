@@ -73,6 +73,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
   const choices=ref<Choices>({decisions:{},picks:{}});
   const davWritable=ref(false);
   let loading=0;
+  const gitBindings=new Map<string,string>();
   async function connect(epoch:string,revision:string|null,git=false){
     const key=b.key;
     if(!key||epoch!==w.book||ports.get(key)?.endpoints.length)return;
@@ -83,8 +84,12 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
       if(!git){states.delete(key);return;}
       if(info.value.endpoint!=="Git")states.set(key,empty("Git"));
       try{
-        const data=await invoke<{last:number|null;pending:boolean;compare_again:boolean;recovery?:{count:number;phase:string}}>("git_settings",{epoch,command:{action:"status"}});
+        const data=await invoke<{revision:string;last:number|null;pending:boolean;compare_again:boolean;recovery?:{count:number;phase:string}}>("git_settings",{epoch,command:{action:"status"}});
         if(run!==loading||epoch!==w.book||key!==b.key)return;
+        if(gitBindings.get(key)!==data.revision){
+          states.set(key,empty("Git"));
+          gitBindings.set(key,data.revision);
+        }
         info.value.last=data.last?data.last*1000:null;
         info.value.pending=data.recovery?.count??null;
         info.value.error=data.pending?(data.recovery?.phase==="local"?"本机待核验":data.recovery?.phase==="remote"?"本机待恢复":"远端待核验"):data.compare_again?"待重新比较":"";

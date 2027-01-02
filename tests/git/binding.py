@@ -69,6 +69,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             events.append("unexpected")
             return self.send_error(404)
         events.append(path.split("/")[1])
+        if transfer and lab.intercept == "enumerate":
+            lab.intercept = None
+            lab.receiving.set()
+            assert lab.release.wait(25)
         if transfer and lab.access == "offline":
             self.close_connection = True
             return
@@ -93,6 +97,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = subprocess.run([git, "http-backend"], cwd=root, env=cgi,
                            input=b"", capture_output=True, timeout=8, check=True)
         headers, body = p.stdout.split(b"\r\n\r\n", 1)
+        if transfer:
+            lab.requests.append(dict(service="info/refs", sent=0, received=len(body), objects=0))
         self.send_response(200)
         for h in headers.decode().splitlines():
             self.send_header(*h.split(": ", 1))

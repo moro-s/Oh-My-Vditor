@@ -5,14 +5,15 @@ import {spawn,execFileSync} from "node:child_process";
 import {once} from "node:events";
 import {createInterface} from "node:readline";
 import {readFile,readdir,writeFile,rename,mkdir,rmdir} from "node:fs/promises";
-import {join} from "node:path";
+import {hash} from "../sync/fixtures.mjs";
+import {join,resolve} from "node:path";
 import {compile} from "../sync/harness.mjs";
 import {runDesktop} from "../desktop.mjs";
 import {register,pick,invoke} from "../m2/stage24.mjs";
 
 const {regular,worker}=compile();
 const group=process.env.OMV_GT02;
-assert.ok(!group||["release","binding","backend","switch","address","manual"].includes(group));
+assert.ok(!group||["release","binding","backend","switch","address","manual","upgrade"].includes(group));
 const server=spawn("python",["-X","utf8","-B","-u","tests/git/binding.py"],{stdio:["pipe","pipe","inherit"],windowsHide:true});
 const done=once(server,"exit"),stream=createInterface({input:server.stdout})[Symbol.asyncIterator]();
 const read=async()=>JSON.parse((await stream.next()).value);
@@ -66,6 +67,73 @@ function audit(p){
   };
 }
 try{
+  if(group==="upgrade"){
+    const old=resolve(process.env.BASELINE_EXE||".m0-test/accept-43dc6f7/windows/oh-my-vditor.exe");
+    const baseline=hash(await readFile(old)),candidate=hash(await readFile(regular));
+    assert.equal(baseline,"d95bb8b45c3d7a4860ce1388d0e472dd7954a60c7f47ab7978c61d5533721a65");
+    assert.notEqual(candidate,baseline);
+    const bytes=await readFile(regular);
+    for(const key of ["OMV_GT04_HOME","OMV_GT06","OMV_TEST_DAV_CA","dav02_desktop_worker"])assert.ok(!bytes.includes(key));
+    // Only the isolated worker trusts the test certificate. It seeds a real
+    // Windows credential, then #15 reads the existing DAV binding offline.
+    process.env.M0_TEST_EXE=worker;
+    process.env.OMV_TEST_DAV_CA=setup.ca;
+    let revision,count,round=0;
+    const via=async(p,menu)=>{
+      if(menu){
+        await p.locator("#menus button").first().click();
+        await p.locator("#popup").getByText("同步",{exact:true}).click();
+      }else await p.locator("#sync").click();
+      await p.locator("#syncPrefs").waitFor();
+    };
+    await runDesktop(async(p,ctx,pid)=>{
+      await pick(p,a);
+      const e=await epoch(p);
+      const probe=dav(p,e,"test",{draft:{service:origin,directory:"notes",account:"demo"},request:randomUUID()});
+      await p.waitForTimeout(180);prompt(pid,"dav");
+      revision=(await dav(p,e,"save",{ticket:(await probe).ticket})).revision;
+      count=await control("status");
+    },{args,prepare,beforeRestart:async()=>{
+      // runDesktop passes this mutable argument list on each restart.
+      args.length=0;
+      process.env.M0_TEST_EXE=round++===0?old:regular;
+      delete process.env.OMV_TEST_DAV_CA;
+    },afterRestart:[async p=>{
+      await pick(p,a);
+      const prior=await dav(p,await epoch(p),"status");
+      assert.equal(prior.revision,revision);
+      await pick(p,b);
+      assert.equal((await dav(p,await epoch(p),"status")).revision,null);
+      assert.deepEqual(await control("status"),count);
+    },async p=>{
+      await pick(p,b);
+      const e=await epoch(p);
+      assert.equal((await git(p,e,"status")).revision,null);
+      for(const menu of [true,false]){
+        await via(p,menu);
+        await ui(p).getByText("配置 Git").waitFor();
+        await p.keyboard.press("Escape");
+        await p.locator("#syncPrefs").waitFor({state:"hidden"});
+      }
+      await assert.rejects(invoke(p)("git_preview",{epoch:e,revision:randomUUID(),request:randomUUID(),command:{action:"apply",ticket:randomUUID(),create:true}}),/stale|readonly/);
+      assert.deepEqual(await control("status"),count);
+      await pick(p,a);
+      const current=await epoch(p);
+      const state=await dav(p,current,"status");
+      try{
+        assert.equal(state.revision,revision);
+        assert.ok(!state.git);
+        await p.locator("#syncStatus").click();
+        await p.locator("#dav").getByText("断开绑定").waitFor();
+        assert.equal(await ui(p).count(),0);
+        assert.ok(!await p.evaluate(()=>document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s.get("syncPanel").davWritable));
+        assert.deepEqual(await control("status"),count);
+        await p.keyboard.press("Escape");
+      }finally{await dav(p,current,"disconnect",{revision,remove:true});}
+      assert.equal((await git(p,current,"status")).revision,null);
+      console.log("GT07 upgrade",JSON.stringify({baseline,candidate,requests:count.length,extra:0}));
+    }]});
+  }
   if(group==="manual"){
     // Dedicated GT02.3 supplement. The user observes the real window and cancels.
     process.env.M0_TEST_EXE=regular;

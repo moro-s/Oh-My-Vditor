@@ -29,6 +29,11 @@ const errors:Record<string,string>={
   local:"无法读写绑定记录，请检查本机权限。"
 };
 const {epoch}=defineProps<{epoch:string}>();
+const previewPanel=ref<InstanceType<typeof GitPreview>>();
+function leavePreview(action:()=>void){
+  if(previewPanel.value)previewPanel.value.guardLeave(action);
+  else action();
+}
 const emit=defineEmits<{editing:[boolean]}>();
 const sync=useSyncPanel(),state=ref<State>(),repo=ref<Repo>(),busy=ref(false),confirming=ref(false);
 const ticket=ref(""),initial=ref(false),accept=ref(false),message=ref(""),feedback=ref<HTMLElement>();
@@ -122,8 +127,8 @@ async function run(action:string){
         <p>授权账号 {{state.identity}} · 提交署名 {{state.author}} &lt;{{state.email}}&gt;</p>
         <p>最近核验成功 · {{state.last?new Date(state.last*1000).toLocaleString():"暂无"}}</p>
         <p v-if="state.compare_again&&!state.pending">有变更待重新比较</p>
-        <GitPreview v-if="(!state.pending||state.recovery)&&!confirming" :key="state.revision" :epoch="epoch"
-          :revision="state.revision" :recovery="state.recovery" @refresh="run('status')"/>
+        <GitPreview ref="previewPanel" v-if="(!state.pending||state.recovery)&&!confirming" :key="state.revision" :epoch="epoch"
+          :revision="state.revision" :can-verify="!!state.last" :recovery="state.recovery" @refresh="run('status')"/>
         <p v-if="state.pending&&!state.recovery">上次推送尚未核验，请先检查原连接。</p>
         <button v-if="state.cleanup&&!confirming" @click="run('cleanup')">清理已停用的 Git 和 WebDAV 凭据</button>
         <template v-if="confirming">
@@ -132,8 +137,8 @@ async function run(action:string){
         </template>
         <div v-else>
           <button v-if="!state.recovery" @click="run('recheck')">检查已存连接</button>
-          <button :disabled="state.pending" @click="run('inspect')">更改绑定</button>
-          <button :disabled="state.pending" @click="confirming=true">断开绑定</button>
+          <button :disabled="state.pending" @click="leavePreview(()=>run('inspect'))">更改绑定</button>
+          <button :disabled="state.pending" @click="leavePreview(()=>confirming=true)">断开绑定</button>
         </div>
       </template>
       <button v-else @click="run('inspect')">配置 Git</button>

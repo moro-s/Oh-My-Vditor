@@ -18,6 +18,8 @@ pub(in crate::library::dav::git_settings) struct Checkpoint {
     tree: Option<String>,
     pub(super) files: Baseline,
     identities: BTreeMap<String, storage::Id>,
+    #[serde(default)]
+    pub(super) parents: std::collections::HashMap<String, storage::Id>,
     batch: Uuid,
     pub(in crate::library::dav::git_settings) success: u64,
 }
@@ -32,6 +34,10 @@ impl Checkpoint {
                 .iter()
                 .chain(&self.tree)
                 .all(|v| advertisement::oid(v, &t.format))
+            && self
+                .parents
+                .keys()
+                .all(|p| crate::library::sync::scope::validate(p).is_ok())
             && self.files.keys().eq(self.identities.keys())
             && self.files.iter().all(|(p, v)| {
                 crate::library::sync::scope::validate(p).is_ok()
@@ -178,10 +184,14 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool, message: &str) ->
     for p in f.ours.entries.keys().chain(entries.keys()) {
         if f.ours.entries.get(p) != entries.get(p)
             && ((!files.contains_key(p)
-                && !plan
-                    .steps
-                    .iter()
-                    .any(|s| &s.path == p && s.expected.base.is_some()))
+                && !plan.steps.iter().any(|s| {
+                    &s.path == p
+                        && (s.expected.base.is_some()
+                            || (s.action == Action::Upload
+                                && s.expected.local.is_some()
+                                && s.expected.remote.is_none()
+                                && !entries.contains_key(p)))
+                }))
                 || f.view.remote_skipped.contains_key(p)
                 || f.view.local_skipped.contains_key(p))
         {
@@ -232,6 +242,8 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool, message: &str) ->
         changes.extend_from_slice(format!("0 {}\t{p}\0", "0".repeat(id.len())).as_bytes());
     }
     let mut total = 0u64;
+    let mut paths = Vec::new();
+    let mut names = String::new();
     for (p, content) in &files {
         if previous.get(p) == Some(content) {
             continue;
@@ -247,13 +259,35 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool, message: &str) ->
         if hash(&bytes) != content.sha256 {
             return Err("stale");
         }
-        let blob = oid(
-            db.run(&["hash-object", "--no-filters", "-w", "--stdin"], &bytes)?,
-            t,
-        )?;
+        // Git sees only generated ASCII names inside this private repository.
+        // One process for the whole batch, with the same byte and tree checks.
+        let name = format!("input-{}", paths.len());
+        let mut file = fs::File::create_new(db.dir.path().join(&name)).map_err(|_| "private")?;
+        std::io::Write::write_all(&mut file, &bytes).map_err(|_| "private")?;
+        paths.push(p);
+        names.push_str(&name);
+        names.push('\n');
+    }
+    let ids = if paths.is_empty() {
+        vec![]
+    } else {
+        db.run(
+            &["hash-object", "--no-filters", "-w", "--stdin-paths"],
+            names.as_bytes(),
+        )?
+    };
+    let mut blobs = std::str::from_utf8(&ids)
+        .map_err(|_| "objects")?
+        .lines()
+        .map(str::as_bytes);
+    for p in paths {
+        let blob = oid(blobs.next().ok_or("objects")?.to_vec(), t)?;
         let mode = entries.get(p).map_or("100644", |v| &v.0).to_owned();
         changes.extend_from_slice(format!("{mode} {blob}\t{p}\0").as_bytes());
         entries.insert(p.clone(), (mode, blob));
+    }
+    if blobs.next().is_some() {
+        return Err("objects");
     }
     db.run(&["update-index", "-z", "--index-info"], &changes)?;
     let tree = oid(db.run(&["write-tree"], &[])?, t)?;
@@ -279,7 +313,14 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool, message: &str) ->
     if db.run(&["cat-file", "commit", &head], &[])? != raw.as_bytes() {
         return Err("objects");
     }
-    let actual = Tree::load(db, Some(&head), &t.format, &mut Names::default(), true)?;
+    let actual = Tree::tracked(
+        db,
+        Some(&head),
+        &t.format,
+        &mut Names::default(),
+        true,
+        &files.keys().cloned().collect(),
+    )?;
     if actual.entries != entries || actual.files != files || actual.id.as_ref() != Some(&tree) {
         return Err("scope");
     }
@@ -391,6 +432,7 @@ async fn verify_remote(t: &Target, secret: &Secret, c: &Candidate) -> Result<()>
 }
 
 pub(super) struct Execution {
+    pub clean_only: bool,
     pub create: bool,
     pub approved: Paths,
     pub message: Option<String>,
@@ -435,6 +477,36 @@ pub(super) fn point(_name: &str) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn unchanged(frame: &Frame, b: &Binding) -> bool {
+    // Confirmation already fetched and validated the complete pack and local
+    // history, checked the index, then scanned the working tree a second time.
+    // Only a byte- and identity-identical checkpoint can omit the write phase.
+    !b.compare_again
+        && b.conflicts.is_empty()
+        && b.rejected.is_none()
+        && frame
+            .view
+            .plan
+            .as_ref()
+            .is_some_and(|plan| plan.steps.is_empty())
+        && frame.view.local == frame.view.remote
+        && frame.ours.id == frame.theirs.id
+        && frame.view.fork.is_none()
+        && frame.view.review.changes.is_empty()
+        && b.checkpoint.as_ref().is_some_and(|c| {
+            c.success != 0
+                && c.head == frame.view.remote
+                && c.tree == frame.theirs.id
+                && c.files.len() == frame.theirs.files.len()
+                && frame.theirs.files.iter().all(|(path, v)| {
+                    frame.snapshot.manifest.files.get(path).is_some_and(|e| {
+                        &e.content == v
+                            && c.identities.get(path) == Some(&e.id)
+                            && c.files.get(path).and_then(Value::content) == Some(v)
+                    })
+                })
+        })
+}
 pub(super) async fn apply(
     frame: Frame,
     profile: Profile,
@@ -445,11 +517,46 @@ pub(super) async fn apply(
     active: impl Fn() -> Result<()>,
 ) -> Result<Preview> {
     let Execution {
+        clean_only,
         create,
         approved,
         message,
     } = execution;
     let t = b.effective();
+    if !create && unchanged(&frame, &b) {
+        subject(message.as_deref())?;
+        let repo = repository::inspect(&root)?;
+        if !t.matches(&repo) || t.reference != format!("refs/heads/{}", repo.branch) {
+            return Err("branch");
+        }
+        if advertisement::read(&t, &secret).await? != frame.view.remote {
+            return Err("changed");
+        }
+        active()?;
+        let mut cfg = profile.load()?;
+        let check = cfg
+            .git
+            .as_mut()
+            .filter(|entry| entry.id == b.id)
+            .and_then(|entry| entry.checkpoint.as_mut())
+            .ok_or("stale")?;
+        let success = now()?;
+        check.success = success;
+        profile.write(&cfg)?;
+        let mut view = frame.view;
+        view.outcome = Some(Outcome {
+            head: view.remote.clone(),
+            pushed: false,
+            removed: Paths::new(),
+            downloads: BTreeMap::new(),
+            success,
+            again: false,
+        });
+        return Ok(view);
+    }
+    if clean_only {
+        return Err("changed");
+    }
     let batch = Uuid::new_v4();
     let backup = profile.dir.join(format!("git-batch-{batch}"));
     let (r, target) = (root.clone(), t.clone());
@@ -585,7 +692,7 @@ async fn finish(
         root,
         t,
         secret,
-        mut approved,
+        approved,
         batch,
         born,
         remote,
@@ -597,10 +704,10 @@ async fn finish(
     if candidate.head.is_some() {
         target.fingerprint = born;
     }
-    approved.extend(candidate.files.keys().cloned());
+    let tracked = candidate.files.keys().cloned().collect();
     let (r, t2) = (root.clone(), target.clone());
     let check = work(move || {
-        let after = local(&r, &t2, &approved)?;
+        let after = local(&r, &t2, &approved, &tracked)?;
         let (tree, staged) = local_tree(&r, &after, &t2.format, &mut Names::default())?;
         if !staged.is_empty() {
             return Err("index");
@@ -658,7 +765,17 @@ async fn finish(
         now()?
     };
     let binding = cfg.git.as_mut().ok_or("stale")?;
+    // Pin the directories containing synchronized files, not unrelated folders.
+    let mut parents = std::collections::HashMap::new();
+    for path in files.keys() {
+        for (i, _) in path.match_indices('/') {
+            let dir = &path[..i];
+            let id = check.0.manifest.dirs.get(dir).ok_or("repair")?;
+            parents.insert(dir.to_owned(), id.clone());
+        }
+    }
     binding.checkpoint = Some(Checkpoint {
+        parents,
         schema: 1,
         fingerprint: target.fingerprint,
         head: candidate.head.clone(),

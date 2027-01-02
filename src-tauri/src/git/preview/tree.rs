@@ -49,6 +49,16 @@ impl Tree {
         names: &mut Names,
         remote: bool,
     ) -> Result<Self> {
+        Self::tracked(db, tip, format, names, remote, &Paths::new())
+    }
+    pub fn tracked(
+        db: &Private,
+        tip: Option<&str>,
+        format: &str,
+        names: &mut Names,
+        remote: bool,
+        tracked: &Paths,
+    ) -> Result<Self> {
         let mut tree = Self::default();
         let Some(tip) = tip else { return Ok(tree) };
         if db.run(&["cat-file", "-t", tip], &[])? != b"commit\n" {
@@ -167,7 +177,7 @@ impl Tree {
             }
             tree.files.retain(|p, c| {
                 if c.kind == Kind::Attachment && !links.contains(p) {
-                    if !manifest::managed(p) {
+                    if !manifest::managed(p) && !tracked.contains(p) {
                         tree.skipped.insert(p.clone(), "unlinked");
                         return false;
                     }

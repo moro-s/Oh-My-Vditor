@@ -194,24 +194,36 @@ fn git03_local_operations() {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(&p, "fixture").unwrap();
         let before = file_tree(&path);
-        assert_eq!(local(&root, &t, &Paths::new()).err(), Some(reason));
+        assert_eq!(
+            local(&root, &t, &Paths::new(), &Paths::new()).err(),
+            Some(reason)
+        );
         assert_eq!(before, file_tree(&path));
         fs::remove_file(p).unwrap();
     }
     let parent = path.join("note");
     fs::create_dir(&parent).unwrap();
     fs::write(parent.join("doc.md"), "saved").unwrap();
-    let before = local(&root, &t, &Paths::new()).unwrap().stamp().unwrap();
+    let before = local(&root, &t, &Paths::new(), &Paths::new())
+        .unwrap()
+        .stamp()
+        .unwrap();
     let old = folder.path().join("old");
     fs::rename(&parent, &old).unwrap();
     fs::create_dir(&parent).unwrap();
     fs::rename(old.join("doc.md"), parent.join("doc.md")).unwrap();
     assert_ne!(
         before,
-        local(&root, &t, &Paths::new()).unwrap().stamp().unwrap()
+        local(&root, &t, &Paths::new(), &Paths::new())
+            .unwrap()
+            .stamp()
+            .unwrap()
     );
     let sentinel = folder.path().join("sentinel");
     fs::hard_link(parent.join("doc.md"), &sentinel).unwrap();
-    assert_eq!(local(&root, &t, &Paths::new()).err(), Some("unreadable"));
+    assert_eq!(
+        local(&root, &t, &Paths::new(), &Paths::new()).err(),
+        Some("unreadable")
+    );
     assert_eq!(fs::read(sentinel).unwrap(), b"saved");
 }

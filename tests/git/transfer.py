@@ -23,6 +23,7 @@ class Lab:
         self.pushes = []
         self.bad = False
         self.access = "normal"
+        self.requests = []
         self.intercept = None
         self.receiving = threading.Event()
         self.release = threading.Event()
@@ -41,11 +42,13 @@ class Lab:
         try:
             assert authorized
             size = int(req.headers["Content-Length"])
-            assert 0 < size <= 1024 * 1024
+            assert 0 < size <= 512 * 1024 * 1024
             body = req.rfile.read(size)
             service = req.path.split("/")[-1]
             assert req.path == "/R.git/" + service
             assert req.headers["Content-Type"] == f"application/x-{service}-request"
+            record = dict(service=service, sent=len(body), received=0, objects=0)
+            self.requests.append(record)
             if service == "git-upload-pack":
                 assert body.startswith(b"0032want ") or body.startswith(b"004awant ")
                 if self.intercept == "fetch":
@@ -58,12 +61,25 @@ class Lab:
                 if body not in self.packs:
                     self.packs[body] = self.rpc(self.remote, ["upload-pack", "--stateless-rpc", "."], body)
                 reply = self.packs[body]
+                if self.intercept == "partial":
+                    self.intercept = None
+                    req.send_response(200)
+                    req.send_header("Content-Type", "application/x-git-upload-pack-result")
+                    req.send_header("Content-Length", str(len(reply)))
+                    req.end_headers()
+                    record["received"] = len(reply) // 2
+                    req.wfile.write(reply[:record["received"]])
+                    req.close_connection = True
+                    return
+                start = reply.index(b"PACK")
+                record["objects"] = int.from_bytes(reply[start+8:start+12], "big")
             else:
                 assert service == "git-receive-pack"
                 n = int(body[:4], 16)
                 old, new, ref = body[4:n].split(b"\0")[0].decode().split()
                 assert ref == self.branch and body[n:n+8] == b"0000PACK"
                 assert old == (self.head(self.remote) or "0" * len(new)) and int(new, 16)
+                record["objects"] = int.from_bytes(body[n+12:n+16], "big")
                 fault, self.intercept = self.intercept, None
                 if fault == "unreceived":
                     self.close_connection = True
@@ -100,6 +116,7 @@ class Lab:
                         if delivery != "wait":
                             self.close_connection = True
                             return
+            record["received"] = len(reply)
             req.send_response(200)
             req.send_header("Content-Type", f"application/x-{service}-result")
             req.send_header("Content-Length", str(len(reply)))
@@ -143,14 +160,25 @@ class Lab:
             self.run("diff-index", "--cached", "--quiet", "HEAD", "--", cwd=path)
         self.run("fsck", "--strict", "--no-dangling", cwd=path)
         files = {}
-        for item in self.run("ls-tree", "-rz", head, cwd=path).split(b"\0")[:-1]:
+        items = self.rpc(path, ["ls-tree", "-rz", head]).split(b"\0")[:-1]
+        ids = [item.partition(b"\t")[0].split()[2] for item in items]
+        blobs = self.rpc(path, ["cat-file", "--batch"], b"".join(i+b"\n" for i in ids))
+        pos = 0
+        for item in items:
             meta, name = item.split(b"\t")
             mode, kind, oid = meta.decode().split()
             assert mode == "100644" and kind == "blob"
-            raw = self.run("cat-file", "blob", oid, cwd=path)
+            end = blobs.index(b"\n", pos)
+            found, obj, length = blobs[pos:end].decode().split()
+            assert found == oid and obj == "blob"
+            pos = end+1+int(length)
+            raw = blobs[end+1:pos]
+            assert blobs[pos:pos+1] == b"\n"
+            pos += 1
             files[name.decode()] = digest(raw)
             if path != self.remote:
                 assert raw == (path / name.decode()).read_bytes()
+        assert pos == len(blobs)
         return dict(head=head, files=files, tree=self.text(path, "rev-parse", "HEAD^{tree}"),
                     history=self.text(path, "rev-list", "--parents", head).splitlines(),
                     message=self.text(path, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s", head))
@@ -193,6 +221,20 @@ class Lab:
         send(dict(root=str(self.root), url=self.url, ca=cert.read_text(), secret=secret))
         for line in sys.stdin:
             cmd = line.strip()
+            if cmd == "empty":
+                if not (self.root / "Empty.git").exists():
+                    self.init(self.root / "Empty.git", True)
+                self.rpc(a, ["remote", "set-url", "origin", self.url.replace("R.git", "Empty.git")])
+                send({})
+                continue
+            if cmd == "original":
+                self.rpc(a, ["remote", "set-url", "origin", self.url])
+                send({})
+                continue
+            if cmd == "metrics":
+                send(self.requests)
+                self.requests = []
+                continue
             if cmd == "finish":
                 assert not self.bad and (self.root / "outside.md").read_bytes() == b"excluded"
                 send(dict(pushes=self.pushes,rejections=self.rejections))
@@ -205,8 +247,14 @@ class Lab:
                 continue
             if cmd == "resume":
                 self.release.set()
+            elif cmd == "enumerate":
+                self.receiving.clear()
+                self.release.clear()
+                self.intercept = cmd
             elif cmd in ("normal", "offline", "revoked"):
                 self.access = cmd
+            elif cmd == "note-asset":
+                self.third("asset")
             elif cmd == "note-now":
                 self.third("note")
             elif cmd == "other-line":
@@ -214,7 +262,7 @@ class Lab:
                 self.third("unrelated")
             elif cmd == "original-line":
                 self.rpc(self.remote, ["update-ref", self.branch, self.saved, self.head(self.remote)])
-            elif cmd in ("protect", "note", "asset", "pause", "lost", "wait", "abort", "unreceived", "fetch"):
+            elif cmd in ("protect", "note", "asset", "pause", "lost", "wait", "abort", "unreceived", "fetch", "partial"):
                 self.receiving.clear()
                 self.release.clear()
                 self.intercept = cmd
