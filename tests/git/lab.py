@@ -19,7 +19,7 @@ if sys.platform != "win32" or not __debug__ or sys.argv[1:] not in ([], ["compar
 group = sys.argv[1:]
 with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\GitForWindows") as k:
     install = Path(winreg.QueryValueEx(k, "InstallPath")[0])
-git = install / "mingw64/bin/git.exe"
+git = install / ("ucrt64" if (install / "ucrt64").exists() else "mingw64") / "bin/git.exe"
 ref = "refs/heads/notes"
 sha = lambda b: hashlib.sha256(b).hexdigest()
 frozen = json.loads(Path("tests/sync/expected.json").read_bytes())
@@ -38,7 +38,7 @@ N, K = seed["N"], seed["K"]
 
 def isolated(root):
     return dict(SystemRoot=os.environ["SystemRoot"], PATH=os.pathsep.join(
-        str(install / d) for d in ("mingw64/bin", "usr/bin")),
+        str(d) for d in (git.parent, install / "usr/bin")),
         HOME=str(root), USERPROFILE=str(root), TEMP=str(root), TMP=str(root), LC_ALL="C",
         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1",
         GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="https", GIT_NO_REPLACE_OBJECTS="1",
@@ -104,7 +104,7 @@ exit 0
     h0 = oid(A)
     assert len(h0) == len(zero)
     report["H0"] = h0
-    with serve(root, install, env) as (srv, cert, secret, auth):
+    with serve(root, install, git, env) as (srv, cert, secret, auth):
         # The fixture's synthetic header exists only in the child environment.
         transport = dict(GIT_CONFIG_COUNT="4", GIT_CONFIG_KEY_0="http.sslBackend",
                          GIT_CONFIG_VALUE_0="openssl", GIT_CONFIG_KEY_1="http.sslCAInfo",
@@ -238,7 +238,7 @@ def embedded(s):
 
 def cancellation(s):
     # Cancel the actual, directly owned HTTPS helper while the server holds its reply.
-    app = install / "mingw64/libexec/git-core/git-remote-https.exe"
+    app = git.parent.parent / "libexec/git-core/git-remote-https.exe"
     s.srv.mode = "hold"
     child = subprocess.Popen([app, "fixture", s.srv.url], cwd=s.A,
                              env={**s.env, **s.transport}, stdin=subprocess.PIPE,

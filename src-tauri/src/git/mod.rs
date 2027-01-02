@@ -101,6 +101,17 @@ fn version(file: &std::path::Path) -> Option<[u16; 4]> {
     ])
 }
 
+// Git for Windows ships the x64 core under ucrt64 or the older mingw64.
+// Only an absent prefix permits fallback. Pin and validate the chosen path
+// before use, even if the installation is incomplete or contains a junction.
+fn core_dir(root: &std::path::Path) -> Result<PathBuf, &'static str> {
+    match root.join("ucrt64").symlink_metadata() {
+        Ok(_) => Ok(root.join("ucrt64/bin")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(root.join("mingw64/bin")),
+        Err(_) => Err("runtime"),
+    }
+}
+
 pub(super) struct RuntimeGit {
     _dir: crate::storage::Parent,
     _file: std::fs::File,
@@ -109,7 +120,7 @@ pub(super) struct RuntimeGit {
 impl RuntimeGit {
     pub(super) fn open() -> Result<Self, &'static str> {
         let root = install_root().ok_or("runtime")?;
-        let dir = root.join("mingw64/bin");
+        let dir = core_dir(&root)?;
         let exe = dir.join("git.exe");
         let _pin = crate::storage::directory(&dir).map_err(|_| "runtime")?;
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -222,6 +233,19 @@ pub fn git_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git01_windows_core_layouts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("mingw64/bin")).unwrap();
+        assert_eq!(core_dir(root).unwrap(), root.join("mingw64/bin"));
+        std::fs::create_dir(root.join("ucrt64")).unwrap();
+        assert_eq!(core_dir(root).unwrap(), root.join("ucrt64/bin"));
+        std::fs::create_dir(root.join("ucrt64/bin")).unwrap();
+        std::fs::remove_dir_all(root.join("mingw64")).unwrap();
+        assert_eq!(core_dir(root).unwrap(), root.join("ucrt64/bin"));
+    }
 
     #[test]
     fn git01_runtime() {

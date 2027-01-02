@@ -18,7 +18,7 @@ preview = sys.argv[1:] == ["preview"]
 transfer = sys.argv[1:] == ["transfer"]
 with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\GitForWindows") as k:
     install = Path(winreg.QueryValueEx(k, "InstallPath")[0])
-git = install / "mingw64/bin/git.exe"
+git = install / ("ucrt64" if (install / "ucrt64").exists() else "mingw64") / "bin/git.exe"
 secret = str(uuid.uuid4())
 allowed = {"Basic " + base64.b64encode((user + ":" + secret).encode()).decode()
            for user in ("demo", "other")}
@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory(prefix="omv-gt02-") as home:
     root = Path(home).resolve()
     assert not any((p / ".git").exists() for p in [root, *root.parents])
     env = dict(SystemRoot=os.environ["SystemRoot"], PATH=os.pathsep.join(
-        str(install / d) for d in ("mingw64/bin", "usr/bin")),
+        str(d) for d in (git.parent, install / "usr/bin")),
         HOME=home, USERPROFILE=home, TEMP=home, TMP=home, LC_ALL="C",
         GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM="1",
         GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="file", GIT_NO_REPLACE_OBJECTS="1",

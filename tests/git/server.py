@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 
 @contextlib.contextmanager
-def serve(root, install, env):
+def serve(root, install, git, env):
     key, cert = root / "key.pem", root / "server.pem"
     subprocess.run([install / "usr/bin/openssl.exe", "req", "-newkey", "rsa:2048",
                     "-nodes", "-x509", "-days", "1", "-subj", "/CN=localhost",
@@ -65,7 +65,7 @@ def serve(root, install, env):
                        REQUEST_METHOD=self.command, PATH_INFO=u.path, QUERY_STRING=u.query,
                        CONTENT_TYPE=self.headers.get("Content-Type", ""),
                        CONTENT_LENGTH=str(length), REMOTE_USER="demo", REMOTE_ADDR="127.0.0.1")
-            r = subprocess.run([install / "mingw64/bin/git.exe", "http-backend"], cwd=root,
+            r = subprocess.run([git, "http-backend"], cwd=root,
                                env=cgi, input=data, capture_output=True, timeout=25)
             if r.returncode:
                 return self.send_error(500)
