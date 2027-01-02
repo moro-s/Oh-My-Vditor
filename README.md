@@ -4,6 +4,8 @@
 
 > **M5 · [Windows 测试构建 #17](docs/M5.md#合并后-windows-复验)**　可为每个工作区选择 Git 或 WebDAV，普通构建仅支持只读比较。笔记库可以直接编辑和保存，默认开启自动保存。支持新建笔记和嵌套文件夹、预览相对链接变更、导入附件、从最近删除恢复。支持组合筛选、树内拖动、单行或多行标签页，以及图片、Markdown、PDF 和 HTML 导出。尚未正式发布，请用测试副本试用。
 
+[M6.1 内部安装验收](docs/M6.1.md)使用当前用户安装包，仅供可还原的 Windows x64 测试环境使用。应用和安装器都会检查 WebView2，缺少时可从[微软](https://developer.microsoft.com/microsoft-edge/webview2/)另行下载 Evergreen 独立安装程序 x64，复制到测试机离线补装。测试包未签名，尚未发布正式候选版。
+
 [开发与协作](docs/AGENTS.md) · [路线图](docs/RoadMap.md) · [版本与发布](docs/Release.md) · [许可证](LICENSE)
 
 M0.5 已通过 Windows 构建复验。M1 已通过 32 项验收，合入 `release/v0.1.0` 后通过 [Windows Build #9](https://github.com/moro-s/Oh-My-Vditor/actions/runs/52734094228) 下载复验。详见 [M1 开发计划](docs/M1-Plan.md)、[验收标准](docs/M1-Acceptance.md)和[实测报告](docs/M1.md)。
@@ -171,7 +173,7 @@ npm run desktop
 | `npm run dev` | 启动 Tauri 开发窗口，前端修改后重新运行以刷新静态副本 |
 | `npm run desktop` | 构建内嵌静态资源的调试程序，不生成安装包 |
 | `npm run desktop:release` | 生成 Windows 优化版 `src-tauri/target/release/oh-my-vditor.exe` |
-| `npm run desktop:installer` | 在 `src-tauri/target/release/bundle/nsis/` 生成当前用户的 Windows x64 测试安装包。测试机需已装 WebView2，构建时可能联网下载 NSIS 工具 |
+| `npm run desktop:installer` | 在 `src-tauri/target/release/bundle/nsis/` 生成当前用户的 Windows x64 测试安装包。测试机需预装 WebView2 120 或更新版本，构建时可能联网下载 NSIS 工具 |
 | `npm test` | 运行 vue-tsc 严格类型检查，运行 Markdown 保真、检索及 Rust 文件测试。M2.0 使用 Node.js 26，NTFS 临时目录须可创建符号链接和联接 |
 | `npm run test:desktop` | 构建并依次运行 Windows 测试，验证离线渲染、图片预览、中文输入、[脚注及多级列表保真](tests/footnote.mjs)、[工作区交互及进程重启](tests/workspace.mjs)、[真实临时文件保存](tests/files.mjs)及[字节保真](tests/fidelity.mjs)。每组使用独立的临时配置 |
 | `npm run test:webview` | 跳过构建，复测 `M0_TEST_EXE` 指定的本机程序，默认选择调试版 |
