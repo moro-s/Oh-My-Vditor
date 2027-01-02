@@ -1,17 +1,26 @@
+<script lang="ts">
+// Refresh can rotate the workspace epoch and remount this panel.
+const pendingScans=new Map<string,()=>Promise<void>>();
+</script>
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,ref} from "vue";
 import {invoke} from "./persistence";
 import {useWorkspace} from "./workspace";
 import {useBooks} from "./books";
-import {savedWorkspace} from "./sync";
+import {savedWorkspace,syncSession} from "./sync";
 
 const {epoch,revision}=defineProps<{epoch:string;revision:string}>();
 type Content={bytes:number;kind:"note"|"attachment"};
 type Step={path:string;action:string;expected:{local:Content|null;remote:Content|null}};
 type Preview={local:string|null;remote:string|null;tree:string|null;staged:string[];unpushed:string[];
   blocked:string|null;plan:{steps:Step[];transfer_bytes:number}|null;local_skipped:Record<string,string>;
-  remote_skipped:Record<string,string>;unreferenced:string[];ticket:string|null;verified:boolean};
+  remote_skipped:Record<string,string>;unreferenced:string[];ticket:string|null;verified:boolean;writable:boolean;
+  outcome?:{head:string|null;pushed:boolean;downloads:Record<string,string>;success:number}};
 const messages:Record<string,string>={
+  readonly:"当前部署未开放写入。",initial:"请确认创建目标分支。",invalid:"请核对 Git 提交署名和邮箱。",
+  blocked:"存在尚未处理的冲突或删除。",scope:"远端有范围外变更，请在 Git 中独立核对。",
+  branch:"请切回与目标同名的本机分支。",repair:"远端已核验，本机状态待核对。请保留备份，勿重复推送。",
+  backup:"无法备份原文件，请检查磁盘空间和权限。",rescan:"文件已同步，请重试扫描，无需重新传输。",
   auth:"授权已过期，请重新配置。",denied:"无读取权限，请检查授权。",redirect:"已拒绝跳转，请核对远端地址。",
   tls:"证书校验失败，请检查主机名和证书。",offline:"无法连接远端，请检查网络。",timeout:"检查超时，请稍后重试。",
   credentials:"无法读取凭据，请重新授权。",missing:"找不到远端仓库，请核对地址。",
@@ -37,7 +46,9 @@ const messages:Record<string,string>={
 };
 const actions:Record<string,string>={upload:"待上传",download:"待接收",conflict:"冲突",align:"内容相同",delete_local:"本地删除",delete_remote:"远端删除"};
 const reasons:Record<string,string>={excluded:"管理、临时或敏感文件",type:"范围外类型",tracked:"已跟踪的非受管文件",ignored:"Git 忽略规则",confirmation:"未确认纳入",unlinked:"未引用的外部资源"};
-const w=useWorkspace(),guard=savedWorkspace(w,useBooks());
+const w=useWorkspace(),books=useBooks(),guard=savedWorkspace(w,books);
+const applying=ref(false),confirming=ref(false),retry=ref(pendingScans.has(revision));
+const creating=computed(()=>!data.value?.remote&&data.value?.plan?.steps.some(s=>s.action==="upload"));
 const data=ref<Preview>(),busy=ref(false),message=ref(""),panel=ref<HTMLElement>();
 const approved=ref<string[]>([]);
 let request="",snapshot="";
@@ -46,7 +57,55 @@ const problem=(code:string)=>messages[code]??"检查未完成，请核对库、�
 const groups=computed(()=>Object.entries(actions).map(([action,title])=>({
   title,steps:data.value?.plan?.steps.filter(s=>s.action===action)??[]
 })).filter(g=>g.steps.length));
+async function refreshOnly(){
+  const scan=pendingScans.get(revision);
+  if(!scan||busy.value)return;
+  busy.value=true;
+  try{
+    await scan();
+    pendingScans.delete(revision);
+    retry.value=false;
+    w.notice=message.value="已重新扫描，未重复同步。";
+  }catch{message.value=messages.rescan;}
+  finally{busy.value=false;}
+}
+async function execute(){
+  const view=data.value;
+  if(busy.value||!view?.ticket||!view.writable||!confirming.value)return;
+  const token=view.ticket,create=!!creating.value;
+  applying.value=busy.value=true;
+  const session=syncSession(w,books,{
+    open:(epoch,node)=>invoke("open_node",{epoch,id:node}),
+    preview:async()=>({token,writable:true,items:{}}),
+    cancel:async()=>{},
+    confirm:async(ticket,_,current)=>{
+      if(!await current()||w.book!==epoch||snapshot!==guard.revisions())throw Error("stale");
+      const result=await call({action:"apply",ticket,create});
+      if(!result.outcome)throw Error("repair");
+      const downloads=result.outcome.downloads;
+      return {downloads,verified:1,refresh:Object.keys(downloads).length>0};
+    }
+  });
+  try{
+    await session.preview();
+    await session.confirm();
+    w.notice=message.value="已同步，远端和本机内容已核验。";
+  }catch(e){
+    const code=e instanceof Error?e.message:String(e);
+    if(code==="rescan"){
+      pendingScans.set(revision,session.retryScan);
+      retry.value=true;
+    }
+    w.notice=message.value=problem(code);
+  }finally{
+    request="";
+    data.value=undefined;
+    applying.value=busy.value=confirming.value=false;
+  }
+}
 function cancel(){
+  if(applying.value)return;
+  confirming.value=false;
   if(request)void call({action:"cancel"}).catch(()=>{});
   request=message.value="";
   approved.value=[];
@@ -94,12 +153,19 @@ async function run(ticket?:string, include?:string){
 <template>
   <section id="gitPreview" ref="panel" aria-label="Git 只读预览">
     <div class="controls">
-      <button v-if="!busy" @click="run()">{{data||message?"重新比较":"只读预览"}}</button>
-      <button v-if="data?.ticket" @click="run(data.ticket)">复核预览</button>
-      <button v-if="busy||data" @click="cancel">取消预览</button>
+      <button v-if="retry" :disabled="busy" @click="refreshOnly">仅重试扫描</button>
+      <button v-else-if="!busy" @click="run()">{{data||message?"重新比较":"只读预览"}}</button>
+      <button v-if="data?.ticket&&!busy&&!confirming" @click="run(data.ticket)">复核预览</button>
+      <button v-if="data?.ticket&&data.writable&&!busy&&!confirming" @click="confirming=true">同步这些变更</button>
+      <button v-if="!applying&&!retry&&(busy||data)" @click="cancel">取消预览</button>
     </div>
-    <p role="status">{{busy?"正在核对已保存文件和远端提交…":message||"只比较已保存的内容，不提交或推送。未建立基线时不推断删除。"}}</p>
-    <template v-if="data">
+    <div v-if="confirming&&!applying">
+      <p>仅执行下列变更。请核对上方远端、目标分支和提交署名。</p>
+      <p v-if="data?.plan?.steps.some(s=>s.action==='upload')">提交说明为 Sync notes with Oh-My-Vditor</p>
+      <button @click="execute">{{creating?"确认创建分支并同步":"确认同步"}}</button>
+    </div>
+    <p role="status">{{applying?"正在同步并核验两端…":busy?"正在核对已保存文件和远端提交…":message||(data?.writable?"确认前不会提交或推送。":"当前只读。未建立基线时不推断删除。")}}</p>
+    <template v-if="data&&!applying">
       <p :title="(data.local??'无')+' → '+(data.remote??'无')">本机 {{data.local?.slice(0,12)??"无提交"}} · 远端 {{data.remote?.slice(0,12)??"无分支"}}</p>
       <div class="results">
         <div v-for="path in data.staged" :key="path">已暂存 · {{path}}</div>
@@ -116,7 +182,7 @@ async function run(ticket?:string, include?:string){
         <template v-for="(items,i) in [data.local_skipped,data.remote_skipped]" :key="i">
           <details v-if="Object.keys(items).length"><summary>{{i?"远端":"本机"}}跳过 · {{Object.keys(items).length}}</summary>
             <div v-for="(why,path) in items" :key="path" class="row">{{path}}<small>{{reasons[why]}}</small>
-              <button v-if="i===0&&why==='confirmation'&&data.ticket" @click="run(undefined,String(path))">纳入本次预览</button>
+              <button v-if="i===0&&why==='confirmation'&&data.ticket&&!confirming" @click="run(undefined,String(path))">纳入本次预览</button>
             </div>
           </details>
         </template>

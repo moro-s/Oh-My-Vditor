@@ -88,6 +88,21 @@ pub(super) fn system() -> Result<Client> {
     client(tls)
 }
 pub(super) fn client(tls: rustls::ClientConfig) -> Result<Client> {
+    configured(tls, 5)
+}
+// The Git server may spend several seconds checking or creating the pack
+// before sending its first byte. Keep the same TLS and total time budget.
+pub(super) fn git_pack() -> Result<Client> {
+    #[cfg(test)]
+    if let Some(client) = super::tests::GIT_PACK.get() {
+        return Ok(client.clone());
+    }
+    configured(
+        rustls::ClientConfig::with_platform_verifier().map_err(|_| "tls")?,
+        25,
+    )
+}
+pub(super) fn configured(tls: rustls::ClientConfig, read_seconds: u64) -> Result<Client> {
     Client::builder()
         .use_preconfigured_tls(tls)
         .https_only(true)
@@ -95,7 +110,7 @@ pub(super) fn client(tls: rustls::ClientConfig) -> Result<Client> {
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .connect_timeout(Duration::from_secs(5))
-        .read_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(read_seconds))
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|_| "tls")

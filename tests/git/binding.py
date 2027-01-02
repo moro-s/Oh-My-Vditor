@@ -13,8 +13,9 @@ import threading
 import uuid
 import winreg
 
-assert __debug__ and sys.argv[1:] in ([], ["preview"])
-preview = bool(sys.argv[1:])
+assert __debug__ and sys.argv[1:] in ([], ["preview"], ["transfer"])
+preview = sys.argv[1:] == ["preview"]
+transfer = sys.argv[1:] == ["transfer"]
 with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\GitForWindows") as k:
     install = Path(winreg.QueryValueEx(k, "InstallPath")[0])
 git = install / "mingw64/bin/git.exe"
@@ -95,6 +96,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if transfer:
+            return lab.post(self, self.headers.get("Authorization") in allowed)
         if not preview or self.path not in ("/R.git/git-upload-pack", "/R2.git/git-upload-pack"):
             events.append("unexpected")
             return self.send_error(405)
@@ -137,6 +140,15 @@ with tempfile.TemporaryDirectory(prefix="omv-gt02-") as home:
         ctx.load_cert_chain(cert, key)
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
         origin = f"https://127.0.0.1:{server.server_port}"
+        if transfer:
+            from transfer import Lab
+            lab = Lab(root, origin, run, git, env)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                lab.exercise(cert, secret)
+            finally:
+                server.shutdown()
+            sys.exit(0)
         if preview:
             from preview import exercise
             threading.Thread(target=server.serve_forever, daemon=True).start()

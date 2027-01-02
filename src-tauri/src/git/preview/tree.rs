@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, path::Path};
 
 pub(super) type Files = BTreeMap<String, Content>;
 pub(super) type Entries = BTreeMap<String, (String, String)>;
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Tree {
     pub entries: Entries,
     pub ancestors: Vec<String>,

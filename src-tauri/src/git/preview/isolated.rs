@@ -14,7 +14,7 @@ const OBJECT_LIMIT: u64 = 512 * 1024 * 1024;
 pub(super) const OUTPUT: usize = 16 * 1024 * 1024;
 pub(super) struct Private {
     git: RuntimeGit,
-    dir: tempfile::TempDir,
+    pub(super) dir: tempfile::TempDir,
 }
 fn io<T>(r: std::io::Result<T>) -> Result<T> {
     r.map_err(|_| "private")

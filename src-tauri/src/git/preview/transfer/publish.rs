@@ -1,0 +1,292 @@
+//! Prepare the local fast-forward inside one NTFS transaction. Git writers
+//! see normal lock files; read handles pin the unchanged inputs until commit.
+use super::*;
+use crate::storage::transaction::Batch;
+use std::path::Path;
+use std::{
+    fs::File,
+    io::{Seek, Write},
+    os::windows::fs::OpenOptionsExt,
+    path::PathBuf,
+};
+use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
+
+pub(super) struct Pending {
+    tx: Batch,
+    pins: Vec<storage::Parent>,
+    held: Vec<File>,
+    created: std::collections::BTreeSet<PathBuf>,
+    backup: PathBuf,
+}
+impl Pending {
+    pub fn finish(self) -> Result<()> {
+        self.tx.finish()
+    }
+    fn lock(&mut self, path: &Path) -> Result<()> {
+        let path = path.with_file_name(format!(
+            "{}.lock",
+            path.file_name().ok_or("path")?.to_str().ok_or("path")?
+        ));
+        let lock = File::options()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+            .open(path)
+            .map_err(|_| "locked")?;
+        self.held.push(lock);
+        Ok(())
+    }
+    fn replace(
+        &mut self,
+        path: &Path,
+        missing: Vec<PathBuf>,
+        old: Option<&[u8]>,
+        data: &[u8],
+        expected: Option<(&storage::Id, i64)>,
+    ) -> Result<()> {
+        let mut dirs = Vec::new();
+        for dir in missing {
+            if self.created.insert(dir.clone()) {
+                dirs.push(dir)
+            }
+        }
+        let version = if old.is_some() {
+            let (file, id) = storage::binary(path).map_err(|_| "stale")?;
+            Some((id, storage::revision(&file)?))
+        } else {
+            None
+        };
+        if let Some((id, rev)) = expected {
+            if version.as_ref().is_none_or(|(v, r)| v != id || *r != rev) {
+                return Err("stale");
+            }
+        }
+        self.tx.stage(
+            path,
+            &dirs,
+            version.as_ref().map(|(id, v)| (id, *v)),
+            false,
+            |target, out| {
+                if let Some(file) = target {
+                    let mut bytes = Vec::new();
+                    file.read_to_end(&mut bytes).map_err(|_| "read")?;
+                    if Some(bytes.as_slice()) != old {
+                        return Err("stale");
+                    }
+                    vault::write_atomic(
+                        &self.backup.join(hash(path.as_os_str().as_encoded_bytes())),
+                        |f| f.write_all(&bytes).map_err(|e| e.to_string()),
+                    )
+                    .map_err(|_| "backup")?;
+                }
+                let output = out.ok_or("stage")?;
+                output
+                    .write_all(data)
+                    .and_then(|_| output.sync_all())
+                    .and_then(|_| output.rewind())
+                    .map_err(|_| "stage")?;
+                let mut copy = Vec::new();
+                output.read_to_end(&mut copy).map_err(|_| "stage")?;
+                if copy != data {
+                    return Err("stage");
+                }
+                Ok(())
+            },
+        )?;
+        Ok(())
+    }
+    fn install(
+        &mut self,
+        git: &Path,
+        db: &Private,
+        head: &str,
+        t: &Target,
+        original: &Local,
+    ) -> Result<()> {
+        // Export only reachable objects. Never install a server-supplied pack verbatim.
+        let (_, pack) = db.exec(
+            &["pack-objects", "--stdout", "--revs"],
+            format!("{head}\n").as_bytes(),
+            MAX,
+            false,
+        )?;
+        let tmp = Private::new(&t.format)?;
+        tmp.unpack(&pack)?;
+        tmp.run(&["read-tree", head], &[])?;
+        let base = tmp.dir.path().join(".git");
+        for item in fs::read_dir(base.join("objects/pack")).map_err(|_| "objects")? {
+            let item = item.map_err(|_| "objects")?;
+            let name = item.file_name().into_string().map_err(|_| "objects")?;
+            let (stem, ext) = name.rsplit_once('.').ok_or("objects")?;
+            if !matches!(ext, "pack" | "idx") {
+                continue;
+            }
+            if !advertisement::oid(stem.strip_prefix("pack-").ok_or("objects")?, &t.format) {
+                return Err("objects");
+            }
+            let data = isolated::read(&item.path(), MAX as u64)?;
+            let path = git.join("objects/pack").join(&name);
+            if path.try_exists().map_err(|_| "objects")? {
+                if isolated::read(&path, MAX as u64)? != data {
+                    return Err("objects");
+                }
+                self.held
+                    .push(storage::binary(&path).map_err(|_| "objects")?.0);
+            } else {
+                self.replace(&path, vec![], None, &data, None)?;
+            }
+        }
+        let index = isolated::read(&base.join("index"), 64 * 1024 * 1024)?;
+        let old = git.join("index");
+        let prior = if old.try_exists().map_err(|_| "index")? {
+            Some(isolated::read(&old, 64 * 1024 * 1024)?)
+        } else {
+            None
+        };
+        if prior.as_deref().unwrap_or_default() != original.index {
+            return Err("stale");
+        }
+        self.replace(&old, vec![], prior.as_deref(), &index, None)?;
+        let branch = git.join(&t.reference);
+        let old = if branch.try_exists().map_err(|_| "branch")? {
+            Some(isolated::read(&branch, 1024)?)
+        } else {
+            None
+        };
+        if let Some(bytes) = &old {
+            if original.tip.as_deref()
+                != Some(std::str::from_utf8(bytes).map_err(|_| "branch")?.trim())
+            {
+                return Err("stale");
+            }
+        }
+        self.replace(
+            &branch,
+            vec![],
+            old.as_deref(),
+            format!("{head}\n").as_bytes(),
+            None,
+        )
+    }
+}
+
+pub(super) fn prepare(
+    f: &Frame,
+    root: &Root,
+    c: &Candidate,
+    t: &Target,
+    backup: PathBuf,
+) -> Result<Pending> {
+    let git = root.path.join(".git");
+    let branch = git.join(&t.reference);
+    let mut p = Pending {
+        tx: Batch::new()?,
+        pins: vec![root.pin()?],
+        held: vec![],
+        created: Default::default(),
+        backup,
+    };
+    for parent in [
+        &git,
+        branch.parent().ok_or("branch")?,
+        &git.join("objects/pack"),
+    ] {
+        p.pins
+            .push(storage::directory(parent).map_err(|_| "repository")?);
+    }
+    for path in [
+        git.join("HEAD"),
+        git.join("index"),
+        git.join("packed-refs"),
+        branch.clone(),
+    ] {
+        p.lock(&path)?;
+    }
+    for path in [
+        git.join("HEAD"),
+        git.join("config"),
+        git.join("packed-refs"),
+    ] {
+        if path.try_exists().map_err(|_| "repository")? {
+            p.held
+                .push(storage::binary(&path).map_err(|_| "repository")?.0);
+        }
+    }
+    let repo = repository::inspect(root)?;
+    if !t.matches(&repo)
+        || repo.tip != f.snapshot.tip
+        || format!("refs/heads/{}", repo.branch) != t.reference
+    {
+        return Err("stale");
+    }
+    let idx = git.join("index");
+    let index = if idx.try_exists().map_err(|_| "index")? {
+        isolated::read(&idx, 64 * 1024 * 1024)?
+    } else {
+        vec![]
+    };
+    if index != f.snapshot.index {
+        return Err("stale");
+    }
+    let plan = f.view.plan.as_ref().ok_or("blocked")?;
+    let mut unchanged = c.files.keys().collect::<std::collections::BTreeSet<_>>();
+    for step in plan.steps.iter().filter(|s| s.action == Action::Download) {
+        let name = &step.path;
+        unchanged.remove(name);
+        let (pins, old) = checked(root, &f.snapshot.manifest, name)?;
+        let missing = name
+            .match_indices('/')
+            .skip(pins.len() - 1)
+            .map(|(i, _)| root.path.join(&name[..i]))
+            .collect();
+        p.pins.extend(pins);
+        let prior = old
+            .map(|mut f| -> Result<Vec<u8>> {
+                let mut v = vec![];
+                f.read_to_end(&mut v).map_err(|_| "read")?;
+                Ok(v)
+            })
+            .transpose()?;
+        let blob = &f.theirs.entries.get(name).ok_or("objects")?.1;
+        let content = c.files.get(name).ok_or("objects")?;
+        let (_, bytes) = f.db.exec(
+            &["cat-file", "blob", blob],
+            &[],
+            content.bytes as usize,
+            false,
+        )?;
+        if hash(&bytes) != content.sha256 {
+            return Err("objects");
+        }
+        p.replace(
+            &root.path.join(name),
+            missing,
+            prior.as_deref(),
+            &bytes,
+            f.snapshot
+                .manifest
+                .files
+                .get(name)
+                .map(|e| (&e.id, e.revision)),
+        )?;
+    }
+    for name in unchanged {
+        let (pins, file) = checked(root, &f.snapshot.manifest, name)?;
+        if f.snapshot.manifest.files.get(name).map(|v| &v.content) != c.files.get(name) {
+            return Err("stale");
+        }
+        p.pins.extend(pins);
+        p.held.push(file.ok_or("stale")?);
+    }
+    if c.head != repo.tip {
+        p.install(
+            &git,
+            &f.db,
+            c.head.as_deref().ok_or("branch")?,
+            t,
+            &f.snapshot,
+        )?;
+    }
+    Ok(p)
+}

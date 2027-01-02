@@ -79,6 +79,8 @@ pub(super) struct Binding {
     scope: String,
     id: Uuid,
     target: Target,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkpoint: Option<preview::Checkpoint>,
     // Only a matching, authenticated read of the original branch can clear this guard.
     pending: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,6 +92,10 @@ impl Binding {
             && self.scope == scope
             && self.target.valid()
             && self
+                .checkpoint
+                .as_ref()
+                .is_none_or(|c| c.valid(&self.target))
+            && self
                 .observed
                 .as_ref()
                 .is_none_or(|v| advertisement::oid(v, &self.target.format))
@@ -97,6 +103,14 @@ impl Binding {
                 .pending
                 .as_ref()
                 .is_none_or(|v| advertisement::oid(v, &self.target.format))
+    }
+    // The original target is immutable because it also identifies the credential.
+    fn effective(&self) -> Target {
+        let mut t = self.target.clone();
+        if let Some(c) = &self.checkpoint {
+            t.fingerprint = c.fingerprint.clone();
+        }
+        t
     }
     pub(super) fn slot(&self) -> String {
         format!(
@@ -231,6 +245,7 @@ fn commit(
             id: Uuid::new_v4(),
             target: c.target,
             observed: c.observed,
+            checkpoint: None,
             pending: None,
         };
         let slot = binding.slot();
@@ -373,11 +388,11 @@ pub async fn git_settings(
             Ok((target, None))
         } else {
             let b = cfg.git.ok_or("stale")?;
-            if !b.target.matches(&repo) {
+            if !b.effective().matches(&repo) {
                 return Err("stale");
             }
             let secret = Windows.read(&profile.key(&b.slot()))?;
-            Ok((b.target, Some(secret)))
+            Ok((b.effective(), Some(secret)))
         }
     })?;
     let owner = window.hwnd().map_err(|_| "credentials")?.0 as isize;

@@ -1,4 +1,7 @@
-//! Read-only Git comparison. Even the one-shot verification never applies a plan.
+//! Verification is always read-only. Only an explicit, separately gated confirmation writes.
+mod transfer;
+use super::Profile;
+pub(super) use transfer::Checkpoint;
 mod isolated;
 mod tree;
 use super::{
@@ -37,6 +40,10 @@ enum Command {
     Verify {
         ticket: Uuid,
     },
+    Apply {
+        ticket: Uuid,
+        create: bool,
+    },
     Cancel {},
 }
 #[derive(Serialize)]
@@ -53,6 +60,8 @@ pub struct Preview {
     plan: Option<Plan>,
     ticket: Option<Uuid>,
     verified: bool,
+    writable: bool,
+    outcome: Option<transfer::Outcome>,
 }
 struct Ticket {
     token: Uuid,
@@ -87,7 +96,7 @@ async fn fetch(target: &Target, secret: &Secret, id: &str) -> Result<Vec<u8>> {
     // No haves, thin packs or sideband. Require one complete self-contained pack.
     let want = format!("want {id}\n");
     let payload = format!("{:04x}{want}00000009done\n", want.len() + 4);
-    let mut response = http::system()?
+    let mut response = http::git_pack()?
         .post(format!("{}/git-upload-pack", target.url))
         .header("Content-Type", "application/x-git-upload-pack-request")
         .header("Accept", "application/x-git-upload-pack-result")
@@ -124,6 +133,7 @@ async fn fetch(target: &Target, secret: &Secret, id: &str) -> Result<Vec<u8>> {
     Ok(bytes.split_off(8))
 }
 
+#[derive(Clone)]
 struct Local {
     tip: Option<String>,
     index: Vec<u8>,
@@ -324,7 +334,16 @@ fn compare_trees(
         plan,
         ticket: None,
         verified: false,
+        writable: false,
+        outcome: None,
     })
+}
+struct Frame {
+    db: Private,
+    snapshot: Local,
+    ours: Tree,
+    theirs: Tree,
+    view: Preview,
 }
 fn build(
     root: &Root,
@@ -333,7 +352,7 @@ fn build(
     head: Option<String>,
     pack: Option<Vec<u8>>,
     prior: Option<String>,
-) -> Result<Preview> {
+) -> Result<Frame> {
     let format = &b.target.format;
     let mut names = Names::default();
     for path in input.manifest.dirs.keys().filter(|p| !p.is_empty()) {
@@ -355,16 +374,24 @@ fn build(
         db.unpack(&bytes)?
     }
     let theirs = Tree::load(&db, head.as_deref(), format, &mut names, true)?;
-    // Binding and preview observations are not verified file checkpoints.
-    compare_trees(
-        input,
-        ours,
-        theirs,
+    let empty = Baseline::new();
+    let base = b.checkpoint.as_ref().map(|c| &c.files).unwrap_or(&empty);
+    let view = compare_trees(
+        input.clone(),
+        ours.clone(),
+        theirs.clone(),
         head,
         staged,
         prior.as_deref(),
-        &Baseline::new(),
-    )
+        base,
+    )?;
+    Ok(Frame {
+        db,
+        snapshot: input,
+        ours,
+        theirs,
+        view,
+    })
 }
 async fn work<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -404,7 +431,15 @@ pub async fn git_preview(
     if binding.pending.is_some() {
         return Err("pending");
     }
-    let (expected, approved) = {
+    let applying = match input.command {
+        Command::Apply { create, .. } => Some(create),
+        _ => None,
+    };
+    let writable = transfer::qualified(&root, &binding.target);
+    if applying.is_some() && !writable {
+        return Err("readonly");
+    }
+    let (expected, mut approved) = {
         let mut s = session()?;
         match input.command {
             Command::Compare { ref approved } => {
@@ -416,7 +451,7 @@ pub async fn git_preview(
                 });
                 (None, approved.clone())
             }
-            Command::Verify { ticket } => {
+            Command::Verify { ticket } | Command::Apply { ticket, .. } => {
                 let old = s.preview.as_mut().ok_or("stale")?.consume(&input, ticket)?;
                 (Some(old.digest), old.approved)
             }
@@ -446,13 +481,17 @@ pub async fn git_preview(
     } else {
         binding.observed.clone()
     };
-    let (r, t) = (root.clone(), binding.target.clone());
+    if let Some(c) = &binding.checkpoint {
+        approved.extend(c.files.keys().cloned());
+    }
+    let target = binding.effective();
+    let (r, t) = (root.clone(), target.clone());
     let selected = approved.clone();
     let snapshot = work(move || local(&r, &t, &selected)).await?;
     let stamp = snapshot.stamp()?;
     active()?;
     let secret = Windows.read(&profile.key(&binding.slot()))?;
-    let target = &binding.target;
+    let target = &target;
     let head = advertisement::read(target, &secret).await?;
     if prior.is_some() && head.is_none() {
         return Err("vanished");
@@ -464,17 +503,29 @@ pub async fn git_preview(
     };
     active()?;
     let (r, b, h) = (root.clone(), binding.clone(), head.clone());
-    let mut view = work(move || build(&r, &b, snapshot, h, pack, prior)).await?;
+    let mut frame = work(move || build(&r, &b, snapshot, h, pack, prior)).await?;
     active()?;
     if advertisement::read(target, &secret).await? != head {
         return Err("changed");
     }
     let t = target.clone();
+    let r = root.clone();
     let selected = approved.clone();
-    if work(move || local(&root, &t, &selected)).await?.stamp()? != stamp {
+    if work(move || local(&r, &t, &selected)).await?.stamp()? != stamp {
         return Err("changed");
     }
+    let view = &mut frame.view;
+    view.writable = writable && view.plan.as_ref().is_some_and(transfer::supported);
     let digest = hash(serde_json::to_vec(&(&stamp, &view)).map_err(|_| "local")?);
+    if let Some(create) = applying {
+        active()?;
+        if !view.writable || expected.as_ref() != Some(&digest) {
+            return Err("stale");
+        }
+        return transfer::apply(frame, profile, root, binding, secret, create, approved)
+            .await
+            .map(Some);
+    }
     let mut state = session()?;
     let s = state
         .preview
@@ -499,7 +550,7 @@ pub async fn git_preview(
             approved,
         });
     }
-    Ok(Some(view))
+    Ok(Some(frame.view))
 }
 #[cfg(test)]
 mod tests;

@@ -139,6 +139,7 @@ fn git02_pending() {
     };
     let id = Uuid::new_v4();
     let b = Binding {
+        checkpoint: None,
         observed: None,
         schema: 1,
         id,
@@ -221,6 +222,7 @@ fn git02_credential_rollback() {
     };
     let id = Uuid::new_v4();
     let b = Binding {
+        checkpoint: None,
         observed: None,
         schema: 1,
         id,

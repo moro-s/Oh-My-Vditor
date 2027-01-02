@@ -465,6 +465,7 @@ fn dav02_epoch() {
     assert!(matches!(gate.finish(&books, reply, false), Err("stale")));
 }
 
+pub(super) static GIT_PACK: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
 pub(super) static DESKTOP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
 
 #[test]
@@ -492,6 +493,9 @@ fn dav02_desktop_worker() {
     .unwrap()
     .with_root_certificates(roots)
     .with_no_client_auth();
+    GIT_PACK
+        .set(http::configured(tls.clone(), 25).unwrap())
+        .unwrap();
     DESKTOP.set(http::client(tls).unwrap()).unwrap();
     crate::main()
 }

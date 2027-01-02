@@ -1,8 +1,8 @@
 // GT03. Independent fixture snapshots include every user ref, FETCH_HEAD,
 // index, pack, ignored file, unrelated branch and outside sentinel.
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
-import {spawn,execFileSync} from "node:child_process";
+import {connect as bind} from "./session.mjs";
+import {spawn} from "node:child_process";
 import {once} from "node:events";
 import {createInterface} from "node:readline";
 import {writeFile,utimes} from "node:fs/promises";
@@ -10,7 +10,7 @@ import {join} from "node:path";
 import {compile} from "../sync/harness.mjs";
 import {F,N,J,K,P,variants,frozen} from "../sync/fixtures.mjs";
 import {runDesktop} from "../desktop.mjs";
-import {register,pick,invoke} from "../m2/stage24.mjs";
+import {register} from "../m2/stage24.mjs";
 
 const {worker}=compile(),filter=process.env.OMV_GT03?.split(",");
 const chosen=group=>!filter||filter.includes(group);
@@ -22,6 +22,7 @@ const control=async cmd=>{server.stdin.write(cmd+"\n");return JSON.parse((await 
 const setup=await control(JSON.stringify(Object.fromEntries(Object.entries(F).map(([p,v])=>[p,v.toString("base64")]))));
 const {root,head,tree,secret}=setup;
 console.log("GT03",head,tree);
+const connect=(p,pid,path)=>bind(p,pid,path,secret);
 const expected=frozen().files;
 for(const name of Object.keys(F))assert.equal(setup.expected[name],expected[name].sha256);
 const a=join(root,"A"),b=join(root,"B"),u=join(root,"Unborn"),peer=join(root,"Peer");
@@ -29,29 +30,6 @@ const prepare=dir=>register(dir,{a,b,u,peer});
 const args=["--ignored","--exact","library::dav::tests::dav02_desktop_worker","--nocapture"];
 process.env.OMV_TEST_DAV_CA=setup.ca;
 process.env.M0_TEST_EXE=worker;
-const getEpoch=p=>p.evaluate(()=>document.querySelector("#app").__vue_app__.config.globalProperties.$pinia._s.get("workspace").book);
-async function connect(p,pid,path){
-  await pick(p,path);
-  const epoch=await getEpoch(p);
-  const git=(action,opt={})=>invoke(p)("git_settings",{epoch,command:{action,...opt}});
-  const {repo,revision:prior}=await git("inspect");
-  let revision=prior;
-  if(!revision){
-    const request=randomUUID(),draft={remote:"origin",fingerprint:repo.fingerprint,
-      branch:"notes",account:"demo",author:"Fixture",email:"fixture@example.invalid"};
-    const pending=git("test",{draft,request}).then(data=>({data}),e=>({error:String(e)}));
-    await p.waitForTimeout(160);
-    execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/prompt.ps1","-ProcessId",String(pid),"-Git"],
-      {input:secret+"\n",timeout:18000,windowsHide:true});
-    const {data,error}=await pending;
-    if(error)throw Error(error);
-    revision=(await git("save",{ticket:data.ticket,confirm_initial:data.initial})).revision;
-  }
-  let request;
-  const call=(action,extra={})=>invoke(p)("git_preview",{epoch,request,revision,command:{action,...extra}});
-  const compare=()=>{request=randomUUID();return call("compare");};
-  return {compare,verify:ticket=>call("verify",{ticket}),cancel:()=>call("cancel"),disconnect:()=>git("disconnect",{revision})};
-}
 async function unchanged(label,operation){
   await control("freeze");
   try{await operation();}

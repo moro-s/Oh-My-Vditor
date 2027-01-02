@@ -12,6 +12,8 @@
     "desktop:installer": "tauri build --ci --config src-tauri/installer.json --bundles nsis -- --locked",
     "test": "npm run typecheck && node --test tests/markdown.test.mjs tests/saving.test.mjs tests/m2/library.test.mjs tests/references/search.test.mjs && npm run build && cargo test --locked --manifest-path src-tauri/Cargo.toml",
     "test:desktop": "npm run desktop && npm run test:webview",
+    "test:git:commit": "cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --bin oh-my-vditor git04_",
+    "test:git:transfer": "node tests/git/transfer.mjs",
     "test:git:preview": "cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --bin oh-my-vditor git03_",
     "test:git:inspection": "node tests/git/preview.mjs",
     "test:git:binding": "cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --bin oh-my-vditor git02_",

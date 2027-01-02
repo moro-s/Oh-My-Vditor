@@ -15,6 +15,8 @@ pub struct Repository {
     pub unborn: bool,
     #[serde(skip)]
     pub tip: Option<String>,
+    #[serde(skip)]
+    pub born_fingerprint: String,
     pub author: Option<String>,
 }
 
@@ -342,16 +344,21 @@ pub fn inspect(root: &Root) -> Result<Repository> {
     }) {
         return Err("branch");
     }
-    let identity = serde_json::to_vec(&(
-        &root.id,
-        git_dir.id,
-        objects.id,
-        refs.id,
-        raw,
-        branch,
-        tip.is_some(),
-    ))
-    .map_err(|_| "repository")?;
+    let fingerprint = |born: bool| {
+        serde_json::to_vec(&(
+            &root.id,
+            &git_dir.id,
+            &objects.id,
+            &refs.id,
+            &raw,
+            branch,
+            born,
+        ))
+        .map(crate::library::dav::hash)
+        .map_err(|_| "repository")
+    };
+    let current = fingerprint(tip.is_some())?;
+    let born_fingerprint = fingerprint(true)?;
     Ok(Repository {
         remotes,
         format,
@@ -359,6 +366,7 @@ pub fn inspect(root: &Root) -> Result<Repository> {
         author,
         unborn: tip.is_none(),
         tip,
-        fingerprint: crate::library::dav::hash(identity),
+        fingerprint: current,
+        born_fingerprint,
     })
 }
