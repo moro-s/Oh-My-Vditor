@@ -40,6 +40,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 
 - M5.0 按 [Git 方案验证](M5.0.md#复现步骤)准备系统 Git 与测试专用 Python 环境。新增 Rust 检查用 `npm run test:git:runtime`，优化版检查用 `npm run test:git:desktop`，隔离服务比较与竞争用 `npm run test:git:lab`。只测试脚本新建的仓库和回环服务，不传入外部路径、账号或地址，不改变系统信任。
 - M5.1 见[绑定与认证验收](M5.1.md#复现步骤)。仅运行新增 Rust 检查用 `npm run test:git:binding`。构建本机优化版后，用 `npm run test:git:settings` 检查临时克隆、Windows 授权、绑定和后端互斥。只允许向测试进程自己的凭据窗口输入脚本生成的虚构值。
+- M5.2 见[获取与预览验收](M5.2.md#复现步骤)。用 `npm run test:git:preview` 单测对象、路径、操作状态和复核票据。构建本机优化版后，用 `npm run test:git:inspection` 验证回环 HTTPS 预览和用户仓库不变性。可用 `OMV_GT03` 筛选未过组，只用脚本生成的测试库、临时证书和虚构凭据。
 
 ## 实现边界
 
