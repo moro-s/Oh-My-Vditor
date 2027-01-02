@@ -18,6 +18,7 @@ fn git03_tickets() {
             at,
             digest: "plan".into(),
             approved: Paths::new(),
+            choices: Default::default(),
         })
     };
     let mut s = Session {

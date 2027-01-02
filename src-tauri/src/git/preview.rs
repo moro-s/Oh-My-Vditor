@@ -1,7 +1,9 @@
 //! Verification is always read-only. Only an explicit, separately gated confirmation writes.
+mod review;
 mod transfer;
 use super::Profile;
 pub(super) use transfer::Checkpoint;
+pub(super) use transfer::Rejected;
 mod isolated;
 mod tree;
 use super::{
@@ -37,6 +39,10 @@ enum Command {
         #[serde(default)]
         approved: Paths,
     },
+    Review {
+        ticket: Uuid,
+        choices: review::Choices,
+    },
     Verify {
         ticket: Uuid,
     },
@@ -61,12 +67,15 @@ pub struct Preview {
     ticket: Option<Uuid>,
     verified: bool,
     writable: bool,
+    review: review::Review,
+    fork: Option<Rejected>,
     outcome: Option<transfer::Outcome>,
 }
 struct Ticket {
     token: Uuid,
     at: Instant,
     digest: String,
+    choices: review::Choices,
     approved: Paths,
 }
 pub(super) struct Session {
@@ -335,6 +344,8 @@ fn compare_trees(
         ticket: None,
         verified: false,
         writable: false,
+        review: Default::default(),
+        fork: None,
         outcome: None,
     })
 }
@@ -439,7 +450,7 @@ pub async fn git_preview(
     if applying.is_some() && !writable {
         return Err("readonly");
     }
-    let (expected, mut approved) = {
+    let (expected, mut approved, choices) = {
         let mut s = session()?;
         match input.command {
             Command::Compare { ref approved } => {
@@ -449,11 +460,13 @@ pub async fn git_preview(
                     revision: input.revision,
                     ticket: None,
                 });
-                (None, approved.clone())
+                (None, approved.clone(), review::Choices::default())
             }
-            Command::Verify { ticket } | Command::Apply { ticket, .. } => {
+            Command::Review { ticket, .. }
+            | Command::Verify { ticket }
+            | Command::Apply { ticket, .. } => {
                 let old = s.preview.as_mut().ok_or("stale")?.consume(&input, ticket)?;
-                (Some(old.digest), old.approved)
+                (Some(old.digest), old.approved, old.choices)
             }
             Command::Cancel {} => unreachable!(),
         }
@@ -503,7 +516,44 @@ pub async fn git_preview(
     };
     active()?;
     let (r, b, h) = (root.clone(), binding.clone(), head.clone());
-    let mut frame = work(move || build(&r, &b, snapshot, h, pack, prior)).await?;
+
+    let selected_choices = match &input.command {
+        Command::Review { choices, .. } => Some(choices.clone()),
+        _ => None,
+    };
+    let dir = profile.dir.clone();
+    let verify_stamp = stamp.clone();
+    let (mut frame, digest, choices) = work(move || {
+        let mut f = build(&r, &b, snapshot, h, pack, prior)?;
+        if f.view.plan.is_some() {
+            if let Some(line) = b.rejected {
+                transfer::check_line(&mut f, line, &dir, &b.target)?;
+            }
+        }
+        let calculate = |f: &mut Frame, c: &review::Choices| -> Result<String> {
+            if f.view.plan.is_some() {
+                f.view.review = review::resolve(f, &r, c.clone())?;
+                f.view.writable = writable && f.view.review.pending.is_empty();
+            }
+            Ok(hash(
+                serde_json::to_vec(&(&verify_stamp, &f.view, c)).map_err(|_| "local")?,
+            ))
+        };
+        let digest = calculate(&mut f, &choices)?;
+        if expected
+            .as_ref()
+            .is_some_and(|v| v != &digest || f.view.blocked.is_some())
+        {
+            return Err("stale");
+        }
+        if let Some(next) = selected_choices {
+            let updated = calculate(&mut f, &next)?;
+            Ok((f, updated, next))
+        } else {
+            Ok((f, digest, choices))
+        }
+    })
+    .await?;
     active()?;
     if advertisement::read(target, &secret).await? != head {
         return Err("changed");
@@ -515,11 +565,9 @@ pub async fn git_preview(
         return Err("changed");
     }
     let view = &mut frame.view;
-    view.writable = writable && view.plan.as_ref().is_some_and(transfer::supported);
-    let digest = hash(serde_json::to_vec(&(&stamp, &view)).map_err(|_| "local")?);
     if let Some(create) = applying {
         active()?;
-        if !view.writable || expected.as_ref() != Some(&digest) {
+        if !view.writable {
             return Err("stale");
         }
         return transfer::apply(frame, profile, root, binding, secret, create, approved)
@@ -532,10 +580,7 @@ pub async fn git_preview(
         .as_mut()
         .filter(|s| s.matches(&input))
         .ok_or("cancelled")?;
-    if let Some(prior) = expected {
-        if prior != digest || view.blocked.is_some() {
-            return Err("stale");
-        }
+    if matches!(input.command, Command::Verify { .. }) {
         view.verified = true;
     } else if view.blocked.is_none() {
         if let Some(id) = head {
@@ -547,6 +592,7 @@ pub async fn git_preview(
             token,
             at: Instant::now(),
             digest,
+            choices,
             approved,
         });
     }

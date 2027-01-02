@@ -4,6 +4,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import threading
 
 
 def send(value):
@@ -21,6 +22,10 @@ class Lab:
         self.branch = "refs/heads/notes"
         self.pushes = []
         self.bad = False
+        self.intercept = None
+        self.receiving = threading.Event()
+        self.release = threading.Event()
+        self.rejections = []
         self.packs = {}
         self.sentinels = {}
 
@@ -51,9 +56,29 @@ class Lab:
                 old, new, ref = body[4:n].split(b"\0")[0].decode().split()
                 assert ref == self.branch and body[n:n+8] == b"0000PACK"
                 assert old == (self.head(self.remote) or "0" * len(new)) and int(new, 16)
-                reply = self.rpc(self.remote, ["receive-pack", "--stateless-rpc", "."], body)
-                assert self.head(self.remote) == new and b"unpack ok\n" in reply
-                self.pushes.append([old, new])
+                fault, self.intercept = self.intercept, None
+                hook = self.remote / "hooks/pre-receive"
+                if fault == "pause":
+                    self.receiving.set()
+                    assert self.release.wait(15)
+                    fault = "asset"
+                if fault == "protect":
+                    hook.write_bytes(b"#!/bin/sh\nexit 1\n")
+                elif fault:
+                    self.third(fault)
+                prior = self.head(self.remote)
+                try:
+                    reply = self.rpc(self.remote, ["receive-pack", "--stateless-rpc", "."], body)
+                finally:
+                    if fault == "protect":
+                        hook.unlink()
+                assert b"unpack ok\n" in reply
+                if fault:
+                    assert b"ng refs/heads/notes " in reply and self.head(self.remote) == prior
+                    self.rejections.append([old, new, prior])
+                else:
+                    assert self.head(self.remote) == new
+                    self.pushes.append([old, new])
             req.send_response(200)
             req.send_header("Content-Type", f"application/x-{service}-result")
             req.send_header("Content-Length", str(len(reply)))
@@ -109,6 +134,28 @@ class Lab:
                     history=self.text(path, "rev-list", "--parents", head).splitlines(),
                     message=self.text(path, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s", head))
 
+    def third(self, mode):
+        # Independent actor on the disposable bare repo, never a user worktree.
+        assert mode in ("note", "asset", "advance", "rewrite", "unrelated", "local")
+        repo = self.root / "A" if mode == "local" else self.remote
+        head = self.head(repo)
+        tree = self.text(repo, "rev-parse", head + "^{tree}")
+        if mode in ("note", "asset"):
+            name = "项目 甲/会议.md" if mode == "note" else "_resources/说明.txt"
+            raw = self.rpc(repo, ["show", head + ":" + name]) + b" C"
+            blob = self.rpc(repo, ["hash-object", "-w", "--stdin"], raw).strip()
+            self.rpc(repo, ["read-tree", head])
+            self.rpc(repo, ["update-index", "-z", "--index-info"],
+                     b"100644 " + blob + b"\t" + name.encode() + b"\0")
+            tree = self.text(repo, "write-tree")
+        parents = ["-p", head]
+        if mode == "rewrite":
+            parents = ["-p", self.text(repo, "rev-parse", head + "^")]
+        if mode == "unrelated":
+            parents = []
+        oid = self.text(repo, "commit-tree", tree, *parents, "-m", "independent " + mode)
+        self.rpc(repo, ["update-ref", self.branch, oid, head])
+
     def exercise(self, cert, secret):
         cfg = json.loads(sys.stdin.readline())
         self.fmt = cfg["format"]
@@ -127,12 +174,21 @@ class Lab:
             cmd = line.strip()
             if cmd == "finish":
                 assert not self.bad and (self.root / "outside.md").read_bytes() == b"excluded"
-                send(dict(pushes=self.pushes))
+                send(dict(pushes=self.pushes,rejections=self.rejections))
                 return
             if cmd in ("A", "B", "R"):
                 send(self.inspect({"A": a, "B": b, "R": self.remote}[cmd]))
                 continue
-            if cmd == "race":
+            if cmd == "arrived":
+                send(dict(arrived=self.receiving.wait(40)))
+                continue
+            if cmd == "resume":
+                self.release.set()
+            elif cmd in ("protect", "note", "asset", "pause"):
+                self.intercept = cmd
+            elif cmd in ("advance", "rewrite", "unrelated", "local"):
+                self.third(cmd)
+            elif cmd == "race":
                 assert self.head(self.remote) is None
                 oid = self.text(self.remote, "commit-tree", "other^{tree}", "-m", "independent C")
                 self.run("update-ref", self.branch, oid, "0" * len(oid), cwd=self.remote)
@@ -147,4 +203,4 @@ class Lab:
                 original = (a / ".git/index").read_bytes()
             elif cmd != "status":
                 raise ValueError("unknown command")
-            send(dict(head=self.head(self.remote), pushes=self.pushes))
+            send(dict(head=self.head(self.remote), pushes=self.pushes, rejections=self.rejections))

@@ -10,13 +10,19 @@ import {useBooks} from "./books";
 import {savedWorkspace,syncSession} from "./sync";
 
 const {epoch,revision}=defineProps<{epoch:string;revision:string}>();
-type Content={bytes:number;kind:"note"|"attachment"};
+type Content={sha256:string;bytes:number;kind:"note"|"attachment"};
 type Step={path:string;action:string;expected:{local:Content|null;remote:Content|null}};
 type Preview={local:string|null;remote:string|null;tree:string|null;staged:string[];unpushed:string[];
   blocked:string|null;plan:{steps:Step[];transfer_bytes:number}|null;local_skipped:Record<string,string>;
   remote_skipped:Record<string,string>;unreferenced:string[];ticket:string|null;verified:boolean;writable:boolean;
-  outcome?:{head:string|null;pushed:boolean;downloads:Record<string,string>;success:number}};
+  fork?:{head:string;base:string};
+  review:{pending:string[];texts:Record<string,[string|null,string|null]>;
+    changes:Record<string,Content|null>;copies:Record<string,[string,string]>;
+    links:Record<string,{note:string;target:string;old:string;copy:string;owner:string;pick:string|null}>};
+  outcome?:{removed:string[];head:string|null;pushed:boolean;downloads:Record<string,string>;success:number}};
 const messages:Record<string,string>={
+  rejected:"服务端拒绝推送。已保留本机修改和候选，请重新比较。",history:"无法核验候选历史，请保留备份。",
+  decision:"请逐项选择处理方式。",pick:"引用已变化，请重新比较。",merge_format:"合并稿换行格式不受支持，请检查原稿。",
   readonly:"当前部署未开放写入。",initial:"请确认创建目标分支。",invalid:"请核对 Git 提交署名和邮箱。",
   blocked:"存在尚未处理的冲突或删除。",scope:"远端有范围外变更，请在 Git 中独立核对。",
   branch:"请切回与目标同名的本机分支。",repair:"远端已核验，本机状态待核对。请保留备份，勿重复推送。",
@@ -50,6 +56,20 @@ const w=useWorkspace(),books=useBooks(),guard=savedWorkspace(w,books);
 const applying=ref(false),confirming=ref(false),retry=ref(pendingScans.has(revision));
 const creating=computed(()=>!data.value?.remote&&data.value?.plan?.steps.some(s=>s.action==="upload"));
 const data=ref<Preview>(),busy=ref(false),message=ref(""),panel=ref<HTMLElement>();
+const choices=ref<Record<string,string>>({}),drafts=ref<Record<string,string>>({}),picks=ref<Record<string,string>>({});
+const history=ref(false),dirty=ref(false);
+const conflicts=computed(()=>data.value?.plan?.steps.filter(s=>["conflict","delete_local","delete_remote"].includes(s.action))??[]);
+function changeDecision(){
+  dirty.value=true;
+  picks.value={};
+}
+function review(view:Preview){
+  if(!view.ticket)return;
+  const decisions=Object.fromEntries(Object.entries(choices.value).filter(([,v])=>v).map(([p,v])=>
+    [p,v==="merge"?{merge:drafts.value[p]??view.review.texts[p]?.[0]??""}:v]));
+  const links=Object.fromEntries(Object.entries(picks.value).filter(([,v])=>v));
+  void run(view.ticket,undefined,{decisions,picks:links,history:history.value?view.fork?.head:null});
+}
 const approved=ref<string[]>([]);
 let request="",snapshot="";
 const call=(command:object)=>invoke<Preview>("git_preview",{epoch,revision,request,command});
@@ -83,7 +103,7 @@ async function execute(){
       const result=await call({action:"apply",ticket,create});
       if(!result.outcome)throw Error("repair");
       const downloads=result.outcome.downloads;
-      return {downloads,verified:1,refresh:Object.keys(downloads).length>0};
+      return {downloads,verified:1,refresh:Object.keys(downloads).length>0||result.outcome.removed.length>0};
     }
   });
   try{
@@ -109,11 +129,12 @@ function cancel(){
   if(request)void call({action:"cancel"}).catch(()=>{});
   request=message.value="";
   approved.value=[];
+  choices.value={};drafts.value={};picks.value={};history.value=dirty.value=false;
   data.value=undefined;
   busy.value=false;
 }
 onBeforeUnmount(cancel);
-async function run(ticket?:string, include?:string){
+async function run(ticket?:string, include?:string,decision?:object){
   if(busy.value)return;
   if(!ticket){
     const paths=include?[...approved.value,include]:[];
@@ -131,12 +152,13 @@ async function run(ticket?:string, include?:string){
     if(id!==request)return;
     if(!ticket)snapshot=guard.revisions();
     if(w.book!==epoch||snapshot!==guard.revisions())throw Error("stale");
-    const view=await call(ticket?{action:"verify",ticket}:{action:"compare",approved:approved.value});
+    const view=await call(decision?{action:"review",ticket,choices:decision}:ticket?{action:"verify",ticket}:{action:"compare",approved:approved.value});
     if(id!==request)return;
     await guard.drain(false);
     if(id!==request)return;
     if(w.book!==epoch||snapshot!==guard.revisions())throw Error("stale");
     data.value=view;
+    dirty.value=false;
     if(view.blocked)message.value=problem(view.blocked);
     else if(view.verified)message.value="复核一致，未执行写入。";
   }catch(e){
@@ -155,18 +177,60 @@ async function run(ticket?:string, include?:string){
     <div class="controls">
       <button v-if="retry" :disabled="busy" @click="refreshOnly">仅重试扫描</button>
       <button v-else-if="!busy" @click="run()">{{data||message?"重新比较":"只读预览"}}</button>
-      <button v-if="data?.ticket&&!busy&&!confirming" @click="run(data.ticket)">复核预览</button>
-      <button v-if="data?.ticket&&data.writable&&!busy&&!confirming" @click="confirming=true">同步这些变更</button>
+      <button v-if="data?.ticket&&!dirty&&!busy&&!confirming" @click="run(data.ticket)">复核预览</button>
+      <button v-if="data?.ticket&&data.writable&&!dirty&&!busy&&!confirming" @click="confirming=true">同步这些变更</button>
+      <button v-if="data?.ticket&&dirty&&!busy" @click="review(data)">重新核对裁决</button>
       <button v-if="!applying&&!retry&&(busy||data)" @click="cancel">取消预览</button>
     </div>
     <div v-if="confirming&&!applying">
       <p>仅执行下列变更。请核对上方远端、目标分支和提交署名。</p>
-      <p v-if="data?.plan?.steps.some(s=>s.action==='upload')">提交说明为 Sync notes with Oh-My-Vditor</p>
+      <p v-if="data">提交说明为 Sync notes with Oh-My-Vditor</p>
       <button @click="execute">{{creating?"确认创建分支并同步":"确认同步"}}</button>
     </div>
     <p role="status">{{applying?"正在同步并核验两端…":busy?"正在核对已保存文件和远端提交…":message||(data?.writable?"确认前不会提交或推送。":"当前只读。未建立基线时不推断删除。")}}</p>
     <template v-if="data&&!applying">
       <p :title="(data.local??'无')+' → '+(data.remote??'无')">本机 {{data.local?.slice(0,12)??"无提交"}} · 远端 {{data.remote?.slice(0,12)??"无分支"}}</p>
+      <div v-if="data.ticket&&(conflicts.length||data.fork)" class="decisions">
+        <fieldset :disabled="confirming">
+          <legend>逐项确认</legend>
+          <label v-if="data.fork" class="line"><input type="checkbox" v-model="history" @change="changeDecision">
+            合并远端 {{data.remote}} 和已登记候选 {{data.fork.head}}，共同祖先 {{data.fork.base}}</label>
+          <div v-for="s in conflicts" :key="s.path" class="row">
+            <strong>{{s.path}}</strong>
+            <details v-for="(v,i) in [s.expected.local,s.expected.remote]" :key="i">
+              <summary>{{i?"远端":"本机"}} · {{v?v.bytes+" B":"已删除"}}</summary>
+              <small>{{v?.sha256}}</small><pre v-if="v?.kind==='note'">{{data.review.texts[s.path]?.[i]}}</pre>
+            </details>
+            <select v-model="choices[s.path]" :aria-label="s.path" @change="changeDecision">
+              <option value="">请选择处理方式</option>
+              <template v-if="s.expected.local&&s.expected.remote">
+                <option value="local">保留本机</option><option value="remote">保留远端</option>
+                <option value="both_local">保留双方，远端另存</option><option value="both_remote">保留双方，本机另存</option>
+                <option v-if="s.expected.local.kind==='note'" value="merge">手动合并</option>
+              </template>
+              <template v-else>
+                <option value="preserve">保留现有版本并恢复缺失的一端</option>
+                <option v-if="s.action!=='conflict'" value="delete">{{s.action==="delete_local"?"确认删除本机文件":"确认删除远端文件"}}</option>
+              </template>
+            </select>
+            <textarea v-if="choices[s.path]==='merge'" :value="drafts[s.path]??data.review.texts[s.path]?.[0]??''" rows="6" aria-label="合并稿"
+              @input="drafts[s.path]=($event.target as HTMLTextAreaElement).value;changeDecision()"/>
+          </div>
+          <template v-if="!dirty||Object.keys(picks).length">
+            <label v-for="(link,key) in data.review.links" :key="key" class="line">
+              {{key}} · {{link.old}}
+              <select v-model="picks[key]" @change="dirty=true">
+                <option value="">选择引用目标</option>
+                <option v-for="side in ['local','remote']" :key="side" :value="side">{{side==="local"?"本机":"远端"}} · {{link.owner===side?link.copy:link.old}}</option>
+              </select>
+            </label>
+          </template>
+        </fieldset>
+        <template v-if="!dirty">
+          <p v-for="key in data.review.pending.filter(s=>s.startsWith('inspect:'))" :key="key">请先在原文核对共享或不明确的引用，保存后重新比较 · {{key.slice(8)}}</p>
+          <div v-for="(v,p) in data.review.changes" :key="p" class="row">{{v?"最终版本":"删除"}} · {{p}}<small>{{v?.sha256}}</small></div>
+        </template>
+      </div>
       <div class="results">
         <div v-for="path in data.staged" :key="path">已暂存 · {{path}}</div>
         <div v-for="id in data.unpushed" :key="id">未推送 · {{id}}</div>
@@ -195,6 +259,10 @@ async function run(ticket?:string, include?:string){
 .controls{display:flex;gap:8px;flex-wrap:wrap}
 button{background:var(--soft);color:var(--accent);padding:6px 10px}
 button:first-child{background:var(--accent);color:var(--top)}
+fieldset{min-width:0;border:1px solid var(--line);margin:8px 0;padding:6px}
+.decisions .line{display:block;margin:8px 0}
+.decisions input[type=checkbox]{width:auto;margin-right:6px}
+select,textarea,pre{display:block;box-sizing:border-box;width:100%;min-width:0;white-space:pre-wrap;background:var(--soft);color:inherit;padding:6px;margin:6px 0}
 .results{max-height:28vh;overflow:auto}
 summary{cursor:pointer;padding:6px 0;font-weight:600}
 .row{padding:5px 8px;border-top:1px solid var(--line)}

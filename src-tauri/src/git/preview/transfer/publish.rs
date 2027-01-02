@@ -42,7 +42,7 @@ impl Pending {
         path: &Path,
         missing: Vec<PathBuf>,
         old: Option<&[u8]>,
-        data: &[u8],
+        data: Option<&[u8]>,
         expected: Option<(&storage::Id, i64)>,
     ) -> Result<()> {
         let mut dirs = Vec::new();
@@ -66,7 +66,7 @@ impl Pending {
             path,
             &dirs,
             version.as_ref().map(|(id, v)| (id, *v)),
-            false,
+            data.is_none(),
             |target, out| {
                 if let Some(file) = target {
                     let mut bytes = Vec::new();
@@ -80,6 +80,7 @@ impl Pending {
                     )
                     .map_err(|_| "backup")?;
                 }
+                let Some(data) = data else { return Ok(()) };
                 let output = out.ok_or("stage")?;
                 output
                     .write_all(data)
@@ -111,6 +112,10 @@ impl Pending {
             MAX,
             false,
         )?;
+        vault::write_atomic(&self.backup.join("candidate.pack"), |f| {
+            f.write_all(&pack).map_err(|e| e.to_string())
+        })
+        .map_err(|_| "backup")?;
         let tmp = Private::new(&t.format)?;
         tmp.unpack(&pack)?;
         tmp.run(&["read-tree", head], &[])?;
@@ -134,7 +139,7 @@ impl Pending {
                 self.held
                     .push(storage::binary(&path).map_err(|_| "objects")?.0);
             } else {
-                self.replace(&path, vec![], None, &data, None)?;
+                self.replace(&path, vec![], None, Some(&data), None)?;
             }
         }
         let index = isolated::read(&base.join("index"), 64 * 1024 * 1024)?;
@@ -147,7 +152,7 @@ impl Pending {
         if prior.as_deref().unwrap_or_default() != original.index {
             return Err("stale");
         }
-        self.replace(&old, vec![], prior.as_deref(), &index, None)?;
+        self.replace(&old, vec![], prior.as_deref(), Some(&index), None)?;
         let branch = git.join(&t.reference);
         let old = if branch.try_exists().map_err(|_| "branch")? {
             Some(isolated::read(&branch, 1024)?)
@@ -165,7 +170,7 @@ impl Pending {
             &branch,
             vec![],
             old.as_deref(),
-            format!("{head}\n").as_bytes(),
+            Some(format!("{head}\n").as_bytes()),
             None,
         )
     }
@@ -229,10 +234,21 @@ pub(super) fn prepare(
     if index != f.snapshot.index {
         return Err("stale");
     }
-    let plan = f.view.plan.as_ref().ok_or("blocked")?;
+
+    for step in &f.view.plan.as_ref().ok_or("blocked")?.steps {
+        if step.expected.local.is_none() && !c.files.contains_key(&step.path) {
+            let (pins, _) = checked(root, &f.snapshot.manifest, &step.path)?;
+            p.pins.extend(pins);
+        }
+    }
     let mut unchanged = c.files.keys().collect::<std::collections::BTreeSet<_>>();
-    for step in plan.steps.iter().filter(|s| s.action == Action::Download) {
-        let name = &step.path;
+    let mut edits = c.local_changes.iter().collect::<Vec<_>>();
+    edits.sort_by_key(|(_, v)| match v {
+        Some(c) if c.kind == oh_my_vditor::compare::Kind::Attachment => 0,
+        Some(_) => 1,
+        None => 2,
+    });
+    for (name, target) in edits {
         unchanged.remove(name);
         let (pins, old) = checked(root, &f.snapshot.manifest, name)?;
         let missing = name
@@ -248,22 +264,26 @@ pub(super) fn prepare(
                 Ok(v)
             })
             .transpose()?;
-        let blob = &f.theirs.entries.get(name).ok_or("objects")?.1;
-        let content = c.files.get(name).ok_or("objects")?;
-        let (_, bytes) = f.db.exec(
-            &["cat-file", "blob", blob],
-            &[],
-            content.bytes as usize,
-            false,
-        )?;
-        if hash(&bytes) != content.sha256 {
-            return Err("objects");
-        }
+        let bytes = if let Some(content) = target {
+            let blob = &c.entries.get(name).ok_or("objects")?.1;
+            let (_, bytes) = f.db.exec(
+                &["cat-file", "blob", blob],
+                &[],
+                content.bytes as usize,
+                false,
+            )?;
+            if hash(&bytes) != content.sha256 {
+                return Err("objects");
+            }
+            Some(bytes)
+        } else {
+            None
+        };
         p.replace(
             &root.path.join(name),
             missing,
             prior.as_deref(),
-            &bytes,
+            bytes.as_deref(),
             f.snapshot
                 .manifest
                 .files

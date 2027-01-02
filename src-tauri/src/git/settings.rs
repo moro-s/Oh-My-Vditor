@@ -84,6 +84,8 @@ pub(super) struct Binding {
     // Only a matching, authenticated read of the original branch can clear this guard.
     pending: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    rejected: Option<preview::Rejected>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     observed: Option<String>,
 }
 impl Binding {
@@ -247,6 +249,7 @@ fn commit(
             observed: c.observed,
             checkpoint: None,
             pending: None,
+            rejected: None,
         };
         let slot = binding.slot();
         let key = profile.key(&slot);

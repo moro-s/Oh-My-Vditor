@@ -23,5 +23,5 @@ export async function connect(p,pid,path,secret){
   let request;
   const call=(action,extra={})=>invoke(p)("git_preview",{epoch,request,revision,command:{action,...extra}});
   const compare=()=>{request=randomUUID();return call("compare");};
-  return {compare,revision,apply:(ticket,create=false)=>call("apply",{ticket,create}),verify:ticket=>call("verify",{ticket}),cancel:()=>call("cancel"),disconnect:()=>git("disconnect",{revision})};
+  return {compare,revision,review:(ticket,choices)=>call("review",{ticket,choices}),apply:(ticket,create=false)=>call("apply",{ticket,create}),verify:ticket=>call("verify",{ticket}),cancel:()=>call("cancel"),disconnect:()=>git("disconnect",{revision})};
 }

@@ -1,4 +1,4 @@
-//! Confirmed, single-parent transfers. No user config, checkout or git add.
+//! Confirmed transfers with explicitly reviewed history. No user config, checkout or git add.
 mod publish;
 use super::*;
 use crate::{library::sync::local::checked, vault};
@@ -40,6 +40,7 @@ impl Checkpoint {
 pub(super) struct Outcome {
     head: Option<String>,
     pushed: bool,
+    removed: Paths,
     downloads: BTreeMap<String, String>,
     success: u64,
 }
@@ -66,10 +67,70 @@ pub(super) fn qualified(root: &Root, t: &Target) -> bool {
     let _ = (root, t);
     false
 }
-pub(super) fn supported(plan: &Plan) -> bool {
-    plan.steps
-        .iter()
-        .all(|s| matches!(s.action, Action::Upload | Action::Download | Action::Align))
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::library::dav::git_settings) struct Rejected {
+    pub(super) head: String,
+    tree: String,
+    base: String,
+    batch: Uuid,
+    stamp: String,
+}
+// No inference from commit messages or author names. Only the private batch
+// recorded by this binding after a definitive rejection can supply parent two.
+pub(super) fn check_line(
+    f: &mut Frame,
+    line: Rejected,
+    dir: &std::path::Path,
+    t: &Target,
+) -> Result<()> {
+    for id in [&line.head, &line.base, &line.tree] {
+        if !advertisement::oid(id, &t.format) {
+            return Err("history");
+        }
+    }
+    if !f.theirs.ancestors.contains(&line.base) {
+        return Err("rewritten");
+    }
+    if f.view.remote.as_ref() == Some(&line.base) || f.theirs.ancestors.contains(&line.head) {
+        return Ok(());
+    }
+    if f.snapshot.stamp()? != line.stamp {
+        // Changed input invalidates the old merge option. Keep the private
+        // archive for recovery and compare today's working bytes independently.
+        return Ok(());
+    }
+    let path = dir.join(format!("git-batch-{}", line.batch));
+    let _pin = storage::directory(&path).map_err(|_| "history")?;
+    f.db.unpack(&isolated::read(&path.join("candidate.pack"), MAX as u64)?)?;
+    let parents =
+        f.db.run(&["rev-list", "--parents", "-1", &line.head, "--"], &[])?;
+    let common = f.db.run(
+        &[
+            "merge-base",
+            "--all",
+            &line.head,
+            f.view.remote.as_ref().ok_or("history")?,
+        ],
+        &[],
+    )?;
+    if parents != format!("{} {}\n", line.head, line.base).as_bytes()
+        || common != format!("{}\n", line.base).as_bytes()
+        || Tree::load(
+            &f.db,
+            Some(&line.head),
+            &t.format,
+            &mut Names::default(),
+            true,
+        )?
+        .id
+        .as_ref()
+            != Some(&line.tree)
+    {
+        return Err("history");
+    }
+    f.view.fork = Some(line);
+    Ok(())
 }
 fn now() -> Result<u64> {
     Ok(SystemTime::now()
@@ -90,12 +151,14 @@ struct Candidate {
     head: Option<String>,
     tree: Option<String>,
     files: tree::Files,
+    entries: tree::Entries,
+    local_changes: BTreeMap<String, Option<oh_my_vditor::compare::Content>>,
     push: Option<Vec<u8>>,
 }
 fn candidate(f: &Frame, root: &Root, t: &Target, create: bool) -> Result<Candidate> {
     let db = &f.db;
     let plan = f.view.plan.as_ref().ok_or("blocked")?;
-    if !supported(plan)
+    if !f.view.review.pending.is_empty()
         || !t.valid()
         || t.author.trim() != t.author
         || t.author.starts_with('.')
@@ -104,16 +167,16 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool) -> Result<Candida
         return Err("invalid");
     }
     let old = &f.view.remote;
-    let upload = plan.steps.iter().any(|s| s.action == Action::Upload);
-    if create != (old.is_none() && upload) {
-        return Err("initial");
-    }
     let mut entries = f.theirs.entries.clone();
     let mut files = f.theirs.files.clone();
     // No index-only adoption of a changed out-of-scope path.
     for p in f.ours.entries.keys().chain(entries.keys()) {
         if f.ours.entries.get(p) != entries.get(p)
-            && (!files.contains_key(p)
+            && ((!files.contains_key(p)
+                && !plan
+                    .steps
+                    .iter()
+                    .any(|s| &s.path == p && s.expected.base.is_some()))
                 || f.view.remote_skipped.contains_key(p)
                 || f.view.local_skipped.contains_key(p))
         {
@@ -121,11 +184,37 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool) -> Result<Candida
         }
     }
     files.retain(|p, _| !f.view.remote_skipped.contains_key(p));
+    let previous = files.clone();
+    for step in plan.steps.iter().filter(|s| s.action == Action::Upload) {
+        files.insert(
+            step.path.clone(),
+            step.expected.local.clone().ok_or("stale")?,
+        );
+    }
+    for (p, value) in &f.view.review.changes {
+        if let Some(v) = value {
+            files.insert(p.clone(), v.clone());
+        } else {
+            files.remove(p);
+        }
+    }
+    let mut local_changes = BTreeMap::new();
+    for p in files.keys().chain(f.view.review.changes.keys()) {
+        if files.get(p) != f.snapshot.manifest.files.get(p).map(|v| &v.content) {
+            local_changes.insert(p.clone(), files.get(p).cloned());
+        }
+    }
+    let upload = files != previous || f.view.fork.is_some();
+    if create != (old.is_none() && upload) {
+        return Err("initial");
+    }
     if !upload {
         return Ok(Candidate {
             head: old.clone(),
             tree: f.theirs.id.clone(),
             files,
+            entries,
+            local_changes,
             push: None,
         });
     }
@@ -133,20 +222,23 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool) -> Result<Candida
         db.run(&["read-tree", parent], &[])?;
     }
     let mut changes = Vec::new();
+    for p in previous.keys().filter(|p| !files.contains_key(*p)) {
+        let (_, id) = entries.remove(p).ok_or("scope")?;
+        changes.extend_from_slice(format!("0 {}\t{p}\0", "0".repeat(id.len())).as_bytes());
+    }
     let mut total = 0u64;
-    for step in plan.steps.iter().filter(|s| s.action == Action::Upload) {
-        let p = &step.path;
-        let content = step.expected.local.as_ref().ok_or("stale")?;
+    for (p, content) in &files {
+        if previous.get(p) == Some(content) {
+            continue;
+        }
         total = total
             .checked_add(content.bytes)
             .filter(|n| *n <= 256 * 1024 * 1024)
             .ok_or("limit")?;
-        let (_pins, file) = checked(root, &f.snapshot.manifest, p)?;
-        let mut bytes = Vec::new();
-        file.ok_or("stale")?
-            .take(content.bytes + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "source")?;
+        let bytes = match f.view.review.bodies.get(p) {
+            Some(v) => v.clone(),
+            None => review::local_bytes(root, &f.snapshot, p)?,
+        };
         if hash(&bytes) != content.sha256 {
             return Err("stale");
         }
@@ -157,17 +249,19 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool) -> Result<Candida
         let mode = entries.get(p).map_or("100644", |v| &v.0).to_owned();
         changes.extend_from_slice(format!("{mode} {blob}\t{p}\0").as_bytes());
         entries.insert(p.clone(), (mode, blob));
-        files.insert(p.clone(), content.clone());
     }
     db.run(&["update-index", "-z", "--index-info"], &changes)?;
     let tree = oid(db.run(&["write-tree"], &[])?, t)?;
-    if Some(&tree) == f.theirs.id.as_ref() {
+    if Some(&tree) == f.theirs.id.as_ref() && f.view.fork.is_none() {
         return Err("stale");
     }
-    let parent = old
+    let mut parent = old
         .as_ref()
         .map(|id| format!("parent {id}\n"))
         .unwrap_or_default();
+    if let Some(line) = &f.view.fork {
+        parent.push_str(&format!("parent {}\n", line.head));
+    }
     let who = format!("{} <{}> {} +0000", t.author, t.email, now()?);
     let raw = format!("tree {tree}\n{parent}author {who}\ncommitter {who}\n\n{MESSAGE}\n");
     let head = oid(
@@ -207,6 +301,8 @@ fn candidate(f: &Frame, root: &Root, t: &Target, create: bool) -> Result<Candida
         head: Some(head),
         tree: Some(tree),
         files,
+        entries,
+        local_changes,
         push: Some(body),
     })
 }
@@ -242,9 +338,28 @@ async fn push(t: &Target, secret: &Secret, body: Vec<u8>) -> Result<()> {
     let expected = format!("000eunpack ok\n{:04x}{ok}0000", ok.len() + 4);
     if reply == expected.as_bytes() {
         Ok(())
+    } else if rejected(&reply, &t.reference) {
+        Err("rejected")
     } else {
         Err("pending")
     }
+}
+
+fn rejected(reply: &[u8], reference: &str) -> bool {
+    let Some(packet) = reply
+        .strip_prefix(b"000eunpack ok\n")
+        .and_then(|p| p.strip_suffix(b"0000"))
+    else {
+        return false;
+    };
+    let Some(line) = packet.get(4..) else {
+        return false;
+    };
+    packet.starts_with(format!("{:04x}", packet.len()).as_bytes())
+        && line
+            .strip_prefix(format!("ng {reference} ").as_bytes())
+            .and_then(|s| s.strip_suffix(b"\n"))
+            .is_some_and(|s| !s.is_empty() && !s.iter().any(u8::is_ascii_control))
 }
 
 async fn verify_remote(t: &Target, secret: &Secret, c: &Candidate) -> Result<()> {
@@ -284,7 +399,7 @@ pub(super) async fn apply(
     let backup = profile.dir.join(format!("git-batch-{batch}"));
     let (r, target) = (root.clone(), t.clone());
     let binding_id = b.id;
-    let (mut view, mut candidate, staged, born) = work(move || {
+    let (mut view, mut candidate, staged, born,stamp) = work(move || {
         let repo = repository::inspect(&r)?;
         if !target.matches(&repo) || target.reference != format!("refs/heads/{}", repo.branch) {
             return Err("branch");
@@ -294,11 +409,11 @@ pub(super) async fn apply(
         let receipt = serde_json::json!({
             "schema":1,"batch":batch,"binding":binding_id,"local":frame.snapshot.tip,
             "index":hash(&frame.snapshot.index),"remote":frame.view.remote,
-            "candidate":candidate.head,"tree":candidate.tree,"plan":frame.view.plan
+            "candidate":candidate.head,"tree":candidate.tree,"plan":frame.view.plan,"changes":frame.view.review.changes,"fork":frame.view.fork
         });
         vault::store(&backup.join("intent.json"), &receipt).map_err(|_| "backup")?;
         let staged = publish::prepare(&frame, &r, &candidate, &target, backup)?;
-        Ok((frame.view, candidate, staged, repo.born_fingerprint))
+        Ok((frame.view, candidate, staged, repo.born_fingerprint,frame.snapshot.stamp()?))
     })
     .await?;
     let pushed = candidate.push.is_some();
@@ -310,7 +425,28 @@ pub(super) async fn apply(
     if let Some(body) = candidate.push.take() {
         binding.pending = candidate.head.clone();
         profile.write(&cfg)?;
-        push(&t, &secret, body).await?;
+        match push(&t, &secret, body).await {
+            Err("rejected") => {
+                let binding = cfg.git.as_mut().ok_or("pending")?;
+                binding.pending = None;
+                if view.fork.is_none() {
+                    if let (Some(base), Some(head), Some(tree)) =
+                        (&view.remote, &candidate.head, &candidate.tree)
+                    {
+                        binding.rejected = Some(Rejected {
+                            head: head.clone(),
+                            base: base.clone(),
+                            tree: tree.clone(),
+                            batch,
+                            stamp,
+                        });
+                    }
+                }
+                profile.write(&cfg).map_err(|_| "pending")?;
+                return Err("rejected");
+            }
+            result => result?,
+        }
     }
     verify_remote(&t, &secret, &candidate)
         .await
@@ -335,6 +471,24 @@ pub(super) async fn apply(
     .await
     .map_err(|_| "repair")?;
     if check.0.tip != candidate.head || check.1 != candidate.tree {
+        return Err("repair");
+    }
+    let removed: Paths = candidate
+        .local_changes
+        .iter()
+        .filter(|(_, v)| v.is_none())
+        .map(|(p, _)| p.clone())
+        .collect();
+    // Also verify absences that required no local transaction (remote
+    // deletion and simultaneous deletion). A recreated path is a new edit.
+    if view
+        .plan
+        .iter()
+        .flat_map(|plan| &plan.steps)
+        .map(|step| &step.path)
+        .filter(|p| !candidate.files.contains_key(*p))
+        .any(|p| check.0.manifest.files.contains_key(p) || check.0.manifest.skipped.contains_key(p))
+    {
         return Err("repair");
     }
     let mut identities = BTreeMap::new();
@@ -367,6 +521,7 @@ pub(super) async fn apply(
         success,
     });
     binding.pending = None;
+    binding.rejected = None;
     binding.observed = candidate.head.clone();
     if let Some(id) = &candidate.head {
         vault::store(
@@ -378,21 +533,15 @@ pub(super) async fn apply(
         .map_err(|_| "repair")?;
     }
     profile.write(&cfg).map_err(|_| "repair")?;
-    let downloads = view
-        .plan
-        .iter()
-        .flat_map(|v| &v.steps)
-        .filter(|s| s.action == Action::Download)
-        .filter_map(|s| {
-            s.expected
-                .remote
-                .as_ref()
-                .map(|c| (s.path.clone(), c.sha256.clone()))
-        })
+    let downloads = candidate
+        .local_changes
+        .into_iter()
+        .filter_map(|(p, v)| v.map(|c| (p, c.sha256)))
         .collect();
     view.outcome = Some(Outcome {
         head: candidate.head,
         pushed,
+        removed,
         downloads,
         success,
     });
@@ -402,6 +551,28 @@ pub(super) async fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn git05_only_complete_negative_status_clears_transport_guard() {
+        let branch = "refs/heads/notes";
+        for reason in [
+            "non-fast-forward",
+            "pre-receive hook declined",
+            "failed to update ref",
+        ] {
+            let line = format!("ng {branch} {reason}\n");
+            let frame = format!("000eunpack ok\n{:04x}{line}0000", line.len() + 4);
+            assert!(rejected(frame.as_bytes(), branch));
+            assert!(!rejected(frame.as_bytes(), "refs/heads/other"));
+            assert!(!rejected(
+                frame.replace("unpack ok", "unpack ng").as_bytes(),
+                branch
+            ));
+            assert!(!rejected(format!("{frame}0000").as_bytes(), branch));
+            for length in 0..frame.len() {
+                assert!(!rejected(&frame.as_bytes()[..length], branch));
+            }
+        }
+    }
     #[test]
     fn git04_identity_and_gate() {
         let temp = tempfile::tempdir().unwrap();

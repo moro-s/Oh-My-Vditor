@@ -145,6 +145,7 @@ fn git02_pending() {
         id,
         target: target(),
         scope: profile.scope.clone(),
+        rejected: None,
         pending: Some("a".repeat(40)),
     };
     let cfg = Config {
@@ -228,6 +229,7 @@ fn git02_credential_rollback() {
         id,
         target: target(),
         scope: profile.scope.clone(),
+        rejected: None,
         pending: None,
     };
     let cfg = Config {
