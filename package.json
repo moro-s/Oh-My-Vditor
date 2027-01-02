@@ -17,6 +17,8 @@
     "test:git:delivery": "node tests/git/delivery.mjs",
     "test:git:regression": "node tests/webdav/regression.mjs --git",
     "test:git:recovery": "node tests/git/recovery.mjs",
+    "test:git:manual": "node tests/git/manual.mjs",
+    "test:git:diff": "node --test tests/git/diff.test.mjs",
     "test:git:journal": "cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --bin oh-my-vditor git06_",
     "test:git:review": "cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --bin oh-my-vditor git05_",
     "test:git:conflicts": "node tests/git/conflicts.mjs",

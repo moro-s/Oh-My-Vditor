@@ -98,7 +98,7 @@ try{
           await box.getByText("只读预览",{exact:true}).click();
           await box.getByText(/本机跳过/).click();
           await box.getByText("纳入本次预览",{exact:true}).click();
-          const row=box.locator(".row").filter({hasText:"selected.png"});
+          const row=box.locator(".gitItem").filter({hasText:"selected.png"});
           await row.getByText(/附件/).waitFor();
           await box.getByText("复核预览",{exact:true}).click();
           await box.getByText(/复核一致/).waitFor();

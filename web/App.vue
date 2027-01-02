@@ -101,9 +101,10 @@ function tabLabel(n:typeof w.opened[number]){
 }
 function keydown(e: KeyboardEvent) {
   if (e.key==="Tab" && !e.ctrlKey && !e.altKey && !e.isComposing) {
-    const modal=document.querySelector<HTMLDialogElement>("dialog[open]:not(.docked)");
+    const modal=(e.target as Element).closest?.<HTMLDialogElement>("dialog[open]:not(.docked)")
+      ?? document.querySelector<HTMLDialogElement>("dialog[open]:not(.docked)");
     if (modal) {
-      const items=[...modal.querySelectorAll<HTMLElement>("button:enabled,input:enabled,textarea:enabled,select:enabled")]
+      const items=[...modal.querySelectorAll<HTMLElement>("button:enabled,input:enabled,textarea:enabled,select:enabled,details > summary,[tabindex='0']")]
         .filter(el=>el.tabIndex>=0 && el.getClientRects().length);
       const index=items.findIndex(el=>el===document.activeElement);
       if (items.length && (index===-1 || (e.shiftKey ? index===0 : index===items.length-1))) {

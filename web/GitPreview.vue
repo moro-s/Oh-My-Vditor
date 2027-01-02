@@ -5,6 +5,8 @@ const pendingScans=shallowReactive(new Map<string,()=>Promise<void>>());
 </script>
 <script setup lang="ts">
 import {computed,inject,nextTick,onBeforeUnmount,onMounted,ref,type ShallowRef} from "vue";
+import GitComparison from "./GitComparison.vue";
+import {options} from "./gitDiff";
 import {invoke} from "./persistence";
 import {useWorkspace} from "./workspace";
 import {useBooks} from "./books";
@@ -106,11 +108,26 @@ function resolveDiscard(discard:boolean){
   discardAction=undefined;
   discardDialog.value?.close();
   if(discard)action?.();
-  else panel.value?.querySelector("textarea")?.focus();
+  else {
+    const draft=conflicts.value.find(step=>Object.hasOwn(drafts.value,step.path));
+    if(draft)inspecting.value=draft;
+    else panel.value?.querySelector("textarea")?.focus();
+  }
 }
 defineExpose({guardLeave});
 onMounted(()=>{if(leaveGuard)leaveGuard.value=guardLeave;});
 const conflicts=computed(()=>data.value?.plan?.steps.filter(s=>["conflict","delete_local","delete_remote"].includes(s.action))??[]);
+const inspecting=ref<Step>();
+function resolveChoice(mode:string,body?:string){
+  const step=inspecting.value;
+  if(!step||!data.value)return;
+  choices.value[step.path]=mode;
+  if(body!==undefined)drafts.value[step.path]=body;
+  else delete drafts.value[step.path];
+  inspecting.value=undefined;
+  changeDecision();
+  review(data.value);
+}
 function changeDecision(){
   dirty.value=true;
   picks.value={};
@@ -193,7 +210,7 @@ function cancel(){
   if(request)void call({action:"cancel"}).catch(()=>{});
   request=message.value="";
   approved.value=[];
-  choices.value={};drafts.value={};picks.value={};history.value=dirty.value=false;
+  inspecting.value=undefined;choices.value={};drafts.value={};picks.value={};history.value=dirty.value=false;
   data.value=undefined;
   busy.value=false;
 }
@@ -281,34 +298,20 @@ async function run(ticket?:string, include?:string,decision?:object,confirmClean
       </label>
       <button :disabled="!subject.trim()" @click="execute()">{{creating?"确认创建分支并同步":"确认同步"}}</button>
     </div>
-    <p role="status">{{applying?(recovery?"正在核验并恢复…":"正在同步并核验两端…"):busy?"正在核对已保存文件和远端提交…":message||(data?.writable?"确认前不会提交或推送。":"当前只读。未建立基线时不推断删除。")}}</p>
+    <p role="status">{{applying?(recovery?"正在核验并恢复…":"正在同步并核验两端…"):busy?"正在核对已保存文件和远端提交…":message||(data?.review.pending.length?"有变更待处理，请核对下方文件并选择处理方式。":data?.writable?"确认前不会提交或推送。":"当前只读。未建立基线时不推断删除。")}}</p>
     <template v-if="data&&!applying">
       <p :title="(data.local??'无')+' → '+(data.remote??'无')">本机 {{data.local?.slice(0,12)??"无提交"}} · 远端 {{data.remote?.slice(0,12)??"无分支"}}</p>
       <div v-if="data.ticket&&(conflicts.length||data.fork)" class="decisions">
         <fieldset :disabled="confirming">
-          <legend>逐项确认</legend>
+          <legend>待确认文件 · {{conflicts.length}}</legend>
           <label v-if="data.fork" class="line"><input type="checkbox" v-model="history" @change="changeDecision">
             合并远端 {{data.remote}} 和已登记候选 {{data.fork.head}}，共同祖先 {{data.fork.base}}</label>
-          <div v-for="s in conflicts" :key="s.path" class="row">
-            <strong>{{s.path}}</strong>
-            <details v-for="(v,i) in [s.expected.local,s.expected.remote]" :key="i">
-              <summary>{{i?"远端":"本机"}} · {{v?v.bytes+" B":"已删除"}}</summary>
-              <small>{{v?.sha256}}</small><pre v-if="v?.kind==='note'">{{data.review.texts[s.path]?.[i]}}</pre>
-            </details>
-            <select v-model="choices[s.path]" :aria-label="s.path" @change="changeDecision">
-              <option value="">请选择处理方式</option>
-              <template v-if="s.expected.local&&s.expected.remote">
-                <option value="local">保留本机</option><option value="remote">保留远端</option>
-                <option value="both_local">保留双方，远端另存</option><option value="both_remote">保留双方，本机另存</option>
-                <option v-if="s.expected.local.kind==='note'" value="merge">手动合并</option>
-              </template>
-              <template v-else>
-                <option value="preserve">保留现有版本并恢复缺失的一端</option>
-                <option v-if="s.action!=='conflict'" value="delete">{{s.action==="delete_local"?"确认删除本机文件":"确认删除远端文件"}}</option>
-              </template>
-            </select>
-            <textarea v-if="choices[s.path]==='merge'" :value="drafts[s.path]??data.review.texts[s.path]?.[0]??''" rows="6" aria-label="合并稿"
-              @input="drafts[s.path]=($event.target as HTMLTextAreaElement).value;changeDecision()"/>
+          <div v-for="s in conflicts" :key="s.path" class="gitItem decision">
+            <div>
+              <strong>{{s.path}}</strong>
+              <small>{{actions[s.action]}} · {{options(s)[choices[s.path]]||"待选择"}}</small>
+            </div>
+            <button @click="inspecting=s">查看差异</button>
           </div>
           <template v-if="!dirty||Object.keys(picks).length">
             <label v-for="(link,key) in data.review.links" :key="key" class="line">
@@ -322,7 +325,7 @@ async function run(ticket?:string, include?:string,decision?:object,confirmClean
         </fieldset>
         <template v-if="!dirty">
           <p v-for="key in data.review.pending.filter(s=>s.startsWith('inspect:'))" :key="key">请先在原文核对共享或不明确的引用，保存后重新比较 · {{key.slice(8)}}</p>
-          <div v-for="(v,p) in data.review.changes" :key="p" class="row">{{v?"最终版本":"删除"}} · {{p}}<small>{{v?.sha256}}</small></div>
+          <div v-for="(v,p) in data.review.changes" :key="p" class="gitItem">{{v?"最终版本":"删除"}} · {{p}}<small v-if="v" :title="v.sha256">{{v.bytes}} B · SHA-256 {{v.sha256.slice(0,12)}}…</small></div>
         </template>
       </div>
       <div class="results">
@@ -331,7 +334,7 @@ async function run(ticket?:string, include?:string,decision?:object,confirmClean
         <p v-if="data.plan&&!data.plan.steps.length">没有可比较的文件</p>
         <details v-for="group in groups" :key="group.title" :open="group.title!=='内容相同'">
           <summary>{{group.title}} · {{group.steps.length}}</summary>
-          <div v-for="s in group.steps" :key="s.path" class="row">
+          <div v-for="s in group.steps" :key="s.path" class="gitItem">
             <span>{{s.path}}</span>
             <small>{{(s.expected.local??s.expected.remote)?.kind==="note"?"笔记":"附件"}} · 本机 {{s.expected.local?.bytes??"—"}} / 远端 {{s.expected.remote?.bytes??"—"}} B</small>
           </div>
@@ -339,13 +342,16 @@ async function run(ticket?:string, include?:string,decision?:object,confirmClean
         <details v-if="data.unreferenced.length"><summary>未引用的受管资源 · {{data.unreferenced.length}}</summary><div v-for="p in data.unreferenced" :key="p">{{p}}</div></details>
         <template v-for="(items,i) in [data.local_skipped,data.remote_skipped]" :key="i">
           <details v-if="Object.keys(items).length"><summary>{{i?"远端":"本机"}}跳过 · {{Object.keys(items).length}}</summary>
-            <div v-for="(why,path) in items" :key="path" class="row">{{path}}<small>{{reasons[why]}}</small>
+            <div v-for="(why,path) in items" :key="path" class="gitItem">{{path}}<small>{{reasons[why]}}</small>
               <button v-if="i===0&&why==='confirmation'&&data.ticket&&!confirming" @click="guardLeave(()=>run(undefined,String(path)))">纳入本次预览</button>
             </div>
           </details>
         </template>
       </div>
     </template>
+    <GitComparison v-if="inspecting&&data" :step="inspecting" :texts="data.review.texts[inspecting.path]"
+      :choice="choices[inspecting.path]" :draft="drafts[inspecting.path]"
+      @close="inspecting=undefined" @choose="resolveChoice"/>
     <dialog ref="discardDialog" aria-label="放弃合并稿" @cancel.prevent="resolveDiscard(false)">
       <p>合并稿还没有保存，是否放弃本次编辑？</p>
       <div class="controls">
@@ -367,8 +373,19 @@ fieldset{min-width:0;border:1px solid var(--line);margin:8px 0;padding:6px}
 .decisions .line{display:block;margin:8px 0}
 .decisions input[type=checkbox]{width:auto;margin-right:6px}
 select,textarea,pre{display:block;box-sizing:border-box;width:100%;min-width:0;white-space:pre-wrap;background:var(--soft);color:inherit;padding:6px;margin:6px 0}
+.decision{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
+.decision strong{display:block;font-size:14px}
+#gitPreview .decision button{background:var(--soft);color:var(--accent)}
+#gitPreview .decision button:hover{background:var(--hover)}
+#gitPreview .gitItem small{margin-top:4px;font-size:12px}
+#gitPreview .decisions fieldset{margin-inline:0}
+#gitPreview .decisions legend{font-size:13px;font-weight:600;padding-inline:6px}
+#gitPreview .results .gitItem{display:block}
+#gitPreview .results .gitItem span{max-width:none;text-align:left}
+#gitPreview .decisions .line select{width:100%}
+#gitPreview dialog{padding:18px}
 .results{max-height:28vh;overflow:auto}
 summary{cursor:pointer;padding:6px 0;font-weight:600}
-.row{padding:5px 8px;border-top:1px solid var(--line)}
+.gitItem{padding:9px 6px;line-height:1.55;overflow-wrap:anywhere;border-top:1px solid var(--line)}
 small{display:block;color:var(--muted)}
 </style>

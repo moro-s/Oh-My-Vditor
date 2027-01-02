@@ -301,8 +301,9 @@ async function exercise({a,b,A,B,p,control,want,audit,group}){
     const box=p.locator("#gitPreview");
     const button=text=>box.getByText(text,{exact:true});
     await button("只读预览").click();
-    await box.locator(".decisions select").selectOption("local",{timeout:60000});
-    await button("重新核对裁决").click();
+    await button("查看差异").click({timeout:60000});
+    await p.locator("#gitCompare").getByText("保留本机",{exact:true}).click();
+    await p.locator("#gitCompare").getByText("应用到预览",{exact:true}).click();
     await button("同步这些变更").click({timeout:60000});
     const before=await control("pause");
     await button("确认同步").click();
