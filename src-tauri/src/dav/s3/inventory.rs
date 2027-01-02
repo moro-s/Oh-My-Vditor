@@ -24,7 +24,7 @@ struct Object {
     #[serde(rename = "ETag")]
     tag: Option<String>,
 }
-fn decode(s: &str) -> Result<String> {
+fn decode(s: &str, oss: bool) -> Result<String> {
     for (i, b) in s.bytes().enumerate() {
         if b == b'%'
             && !s
@@ -35,6 +35,15 @@ fn decode(s: &str) -> Result<String> {
             return Err("encoding");
         }
     }
+    // OSS form-encodes spaces in URL-encoded listings. A literal plus is %2B.
+    // Decode the space marker before unescaping percent-encoded characters.
+    let normalized;
+    let s = if oss && s.contains('+') {
+        normalized = s.replace('+', " ");
+        &normalized
+    } else {
+        s
+    };
     percent_encoding::percent_decode_str(s)
         .decode_utf8()
         .map(|v| v.into_owned())
@@ -45,6 +54,7 @@ impl Bucket {
         &self,
         client: &Client,
     ) -> Result<BTreeMap<String, Item>> {
+        let oss = self.target.oss_region().is_some();
         let prefix = format!("{}/", self.target.prefix);
         let mut seen = BTreeSet::new();
         let mut names = scope::Names::default();
@@ -68,7 +78,7 @@ impl Bucket {
             .await?;
             if page.name != self.target.bucket
                 || page.encoding_type != "url"
-                || decode(&page.prefix)? != prefix
+                || decode(&page.prefix, oss)? != prefix
                 || page.key_count != page.contents.len()
                 || page.key_count > 1000
                 || page.common_prefixes.is_some()
@@ -79,7 +89,14 @@ impl Bucket {
                 return Err("incomplete");
             }
             for object in page.contents {
-                let decoded = decode(&object.key)?;
+                let decoded = decode(&object.key, oss)?;
+                #[cfg(test)]
+                if crate::oss_write_fixture()
+                    && object.key.contains('+')
+                    && decoded.strip_prefix(&prefix) == Some(super::oss_fixture::BASIC)
+                {
+                    println!("OSS result plus-space");
+                }
                 if decoded.len() > 1024 || last.as_ref().is_some_and(|s| s >= &decoded) {
                     return Err("incomplete");
                 }
@@ -153,4 +170,14 @@ impl Bucket {
         }
         Ok(rows)
     }
+}
+
+#[test]
+fn s3_oss_urlencoded_keys() {
+    let fixture = "%E5%9F%BA%E7%A1%80+%2B%23.md";
+    assert_eq!(decode(fixture, true).unwrap(), "基础 +#.md");
+    assert_eq!(decode(fixture, false).unwrap(), "基础++#.md");
+    assert_eq!(decode("%20%2B%252B", true).unwrap(), " +%2B");
+    assert_eq!(decode("a+b%2Fc", true).unwrap(), "a b/c");
+    assert!(decode("a+%xx", true).is_err());
 }

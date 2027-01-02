@@ -103,6 +103,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if mode=="race" and verb in ("PUT","DELETE"):
             objects[k]=data=b"C"
             mode=""
+        if mode=="reject-condition" and verb in ("PUT","DELETE") and (match or self.headers.get("if-none-match")):
+            return self.reply(501)
         if mode!="ignore":
             if match and (data is None or match!=tag(data)):return self.reply(412)
             if data is not None and self.headers.get("if-none-match")=="*":return self.reply(412)

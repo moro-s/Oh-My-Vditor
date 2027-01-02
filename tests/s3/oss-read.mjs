@@ -1,11 +1,13 @@
 // Isolated interactive WebView without Playwright, CDP, screenshots or network traces.
 import {execFileSync,spawn} from "node:child_process";
 import {mkdir,mkdtemp,rm,readdir} from "node:fs/promises";
+import {createInterface} from "node:readline";
 import {once} from "node:events";
 import {randomUUID} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {register} from "../m2/stage24.mjs";
+const write=process.argv.includes("--write");
 if(!process.argv.includes("--interactive"))throw Error("Interactive, authorized OSS test only");
 const build=execFileSync("cargo",["test","--offline","--locked","--bin","oh-my-vditor",
   "--manifest-path","src-tauri/Cargo.toml","--no-run","--message-format=json-render-diagnostics"],
@@ -18,13 +20,18 @@ try{
   await register(profile,{a});
   const env={...process.env,OMV_TEST_PROFILE:id,OMV_OSS_READ_ONLY:"1",WEBVIEW2_USER_DATA_FOLDER:join(profile,"web"),
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--proxy-server=http://127.0.0.1:9 --disable-background-networking --disable-features=msEdgePasswordManager"};
+  delete env.OMV_OSS_TEST_WRITE;
+  if(write){
+    delete env.OMV_OSS_READ_ONLY;
+    env.OMV_OSS_TEST_WRITE="omv-test";
+  }
   delete env.OMV_TEST_DAV_CA;
   delete env.WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER;
   const child=spawn(worker,["--exact","--ignored","library::exchange::tests::je_desktop_worker","--nocapture"],
     {windowsHide:true,env,stdio:["ignore","pipe","ignore"]});
   console.log("OSS worker",child.pid);
-  child.stdout.setEncoding("utf8").on("data",chunk=>{
-    for(const line of chunk.split(/\r?\n/))if(/^OSS result [a-z-]+$/.test(line))console.log(line);
+  createInterface({input:child.stdout}).on("line",line=>{
+    if(/^OSS (result [a-z-]+|run [a-f0-9-]{36}|step [a-z-]+ [0-9]{3}|verified [1-4] [a-f0-9]{64} [a-f0-9]{64})$/.test(line))console.log(line);
   });
   const [exit]=await once(child,"exit");
   if(exit!==0)throw Error("OSS worker interrupted");

@@ -151,20 +151,27 @@ async fn clear_history(state: Data<'_>, key: String) -> Result<(), String> {
 }
 
 #[cfg(test)]
-fn oss_read_only() -> bool {
-    std::env::var_os("OMV_OSS_READ_ONLY").is_some()
+fn oss_fixture() -> bool {
+    std::env::var_os("OMV_OSS_READ_ONLY").is_some() || oss_write_fixture()
+}
+
+#[cfg(test)]
+fn oss_write_fixture() -> bool {
+    std::env::var_os("OMV_OSS_READ_ONLY").is_none()
+        && std::env::var("OMV_OSS_TEST_WRITE").as_deref() == Ok("omv-test")
 }
 
 fn main() {
     let builder = tauri::Builder::default();
     #[cfg(test)]
     let builder = builder.any_thread().on_page_load(|webview, payload| {
-        if oss_read_only()
+        if oss_fixture()
             && webview.label() == "main"
             && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished)
         {
+            let mode = if oss_write_fixture() { "true" } else { "false" };
             webview
-                .eval(include_str!("../../tests/s3/oss-open.js"))
+                .eval(include_str!("../../tests/s3/oss-open.js").replace("/*write*/false", mode))
                 .expect("open isolated settings");
         }
     });

@@ -205,11 +205,15 @@ pub async fn s3_settings(
         return Err("denied");
     }
     #[cfg(test)]
-    if crate::oss_read_only() {
+    if crate::oss_fixture() {
         match &command {
             Command::Status {} => {
                 window
-                    .set_title("Oh-My-Vditor · OSS 只读验证")
+                    .set_title(if crate::oss_write_fixture() {
+                        "Oh-My-Vditor · OSS 读写验收"
+                    } else {
+                        "Oh-My-Vditor · OSS 只读验证"
+                    })
                     .map_err(|_| "oss")?;
             }
             Command::Discard { .. } => (),
@@ -279,9 +283,14 @@ pub async fn s3_settings(
                 login,
                 writable: false,
             };
+            #[cfg(test)]
+            if crate::oss_write_fixture() {
+                oss_fixture::confirm(&window, bucket, &http::system()?).await?;
+                return Ok(state);
+            }
             let inventory = bucket.inventory(&http::system()?).await;
             #[cfg(test)]
-            if crate::oss_read_only() {
+            if crate::oss_fixture() {
                 // Never issue a binding ticket, even if the UI asks for one.
                 println!(
                     "OSS result {}",

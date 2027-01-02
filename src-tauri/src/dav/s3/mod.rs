@@ -2,6 +2,8 @@
 //! Only this adapter knows about buckets, object keys and SigV4.
 mod inventory;
 mod multipart;
+#[cfg(test)]
+mod oss_fixture;
 pub mod settings;
 #[cfg(test)]
 mod tests;

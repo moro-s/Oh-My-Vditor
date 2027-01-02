@@ -16,16 +16,16 @@ use std::{
     process::{Child, ChildStdout, Command, Stdio},
 };
 use uuid::Uuid;
-struct Lab {
+pub(super) struct Lab {
     child: Child,
     output: BufReader<ChildStdout>,
-    client: Client,
+    pub(super) client: Client,
     target: Target,
     login: Secret,
     home: tempfile::TempDir,
 }
 impl Lab {
-    fn new(independent: bool) -> Self {
+    pub(super) fn new(independent: bool) -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut cmd = Command::new("python");
         cmd.current_dir(root)
@@ -74,13 +74,13 @@ impl Lab {
             home: tempfile::tempdir().unwrap(),
         }
     }
-    fn control(&mut self, action: Value) -> Value {
+    pub(super) fn control(&mut self, action: Value) -> Value {
         writeln!(self.child.stdin.as_mut().unwrap(), "{action}").unwrap();
         let mut line = String::new();
         self.output.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
     }
-    fn bucket(&self) -> Bucket {
+    pub(super) fn bucket(&self) -> Bucket {
         Bucket {
             target: self.target.clone(),
             login: self.login.clone(),
