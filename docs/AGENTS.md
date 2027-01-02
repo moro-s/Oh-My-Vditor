@@ -43,6 +43,7 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 - M5.2 见[获取与预览验收](M5.2.md#复现步骤)。用 `npm run test:git:preview` 单测对象、路径、操作状态和复核票据。构建本机优化版后，用 `npm run test:git:inspection` 验证回环 HTTPS 预览和用户仓库不变性。可用 `OMV_GT03` 筛选未过组，只用脚本生成的测试库、临时证书和虚构凭据。
 - M5.3 按[提交与传输验收](M5.3.md#复现步骤)执行 `npm run test:git:commit` 和 `npm run test:git:transfer`。需要支持 NTFS 事务的本地临时目录。只能使用脚本新建的工作区和开启禁止删除及非快进保护的临时裸库。不得将测试写入权限用于其他仓库。
 - M5.4 按[冲突与历史验收](M5.4.md#复现步骤)运行 `npm run test:git:review` 和 `npm run test:git:conflicts`。双端桌面测试需要本机优化构建和独立配置。只允许在脚本新建的临时裸库注入拒推、第三方更新和历史改写。用 `OMV_GT05` 筛选缺证组。
+- M5.5 按[恢复与工作区验收](M5.5.md#复现步骤)运行 `npm run test:git:journal` 和 `npm run test:git:recovery`。用 `OMV_GT06` 选择缺证组。进程中断、文件独占及临时拒写只在脚本创建的隔离目录和子进程执行。不得把用户仓库、凭据或日常配置传给脚本。
 
 ## 实现边界
 
