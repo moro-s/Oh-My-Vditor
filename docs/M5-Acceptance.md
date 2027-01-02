@@ -1,6 +1,6 @@
 # M5 验收标准 · Git 手动同步
 
-**[M5.0](M5.0.md) 已通过 GT01.1–GT01.6。** [开发计划](M5-Plan.md)对应专项 GT01–GT07 共 42 项，当前 33/42，GT02.3、GT06.5 和 GT06.6 人工待补。另按 [M3 母表](M3-Acceptance.md)在 Git 上逐行验证 SY01–SY07 共 42 项，当前 0/42。两表交叉覆盖，分别签核。回退与性能基准为 [Windows #15](M4.md#合并后-windows-复验)。系统缩放按项目统一安排执行。
+**[M5.0](M5.0.md) 已通过 GT01.1–GT01.6。** [开发计划](M5-Plan.md)对应专项 GT01–GT07 共 42 项，当前 37/42，GT02.3、GT06.5 和 GT06.6 人工待补。另按 [M3 母表](M3-Acceptance.md)在 Git 上逐行验证 SY01–SY07 共 42 项，当前 40/42。两表交叉覆盖，分别签核。回退与性能基准为 [Windows #15](M4.md#合并后-windows-复验)。系统缩放按项目统一安排执行。
 
 ## 1. 环境与判定方法
 
@@ -90,6 +90,8 @@
 
 ### M5.6 综合交付
 
+[M5 综合验收报告](M5.md)记录了分批核验结果。GT07.2–GT07.5 通过。GT07.1 已登记全部 42 行，SY06.4 待真实键鼠与微软拼音补验，SY06.6 延至系统缩放统一验收。GT07.6 已完成本机审计，待授权合并后核对 Actions 下载版。
+
 | 编号 | 操作与变体 | 通过条件 |
 | --- | --- | --- |
 | GT07.1 | 在真实 Git 服务与两克隆上按第 3 节执行 SY01–SY07 全部变体 | 42 行各有独立结论，所有非延期变体通过。SY06.6 实机缩放未回填前整项保留待签 |
@@ -118,7 +120,7 @@
 - 沿用[固定性能库](../tests/sync/performance.mjs)，1,000 篇笔记、200 张已批准图片和 100 个 TXT，共 1,300 项、27,893,000 字节。固定回环 HTTPS 服务、版本、存储和并发度。每轮重建 A、B、R，预热一次、正式五次，记录全部值、中位数和最大值。计时外核对完整文件和历史，慢样本保留。
 - 首次完整预览中位数 ≤30 秒。热态改 1 篇及 1 个附件，增量预览中位数 ≤5 秒，树恰改两项。空同步从发起到完成核验中位数 ≤5 秒，无提交、推送和业务写盘。首轮全量收发分别记录用时、对象数、字节和进程树峰值，不另设未经验证的全量时限。
 - 阻塞枚举、下载、推送时，取消至界面反馈每轮 ≤2 秒。传输中允许编辑的无关文件停止输入至自动保存每轮 ≤3 秒。结果未知须提示核验。与 #15 同机交替测量，启动、约 7 万字符、1 MiB 打开和峰值工作集中位数各 ≤基准 120%，1 MiB 单点保存中位数 ≤1 秒。沿用 [P 库](M2-Acceptance.md#性能测量方法)和[互引](References-Acceptance.md#4-性能与回归)门槛。
-- 检查入口以实际脚本为准。当前已有 `npm test`、`cargo fmt --manifest-path src-tauri/Cargo.toml --check`、`cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`。普通包设置 `M0_TEST_EXE`，#15 设置 `BASELINE_EXE`。接入 M5 标签与实际路径断言后，执行 `npm run test:webview`、`npm run test:performance`、`npm run test:m2:performance`、`npm run test:references:performance` 及 [#15 桌面清单](M4.md#合并后-windows-复验)。GT02 使用 `npm run test:git:binding` 和 `npm run test:git:settings`。GT03 使用 `npm run test:git:preview` 和 `npm run test:git:inspection`。GT04 使用 `npm run test:git:commit` 和 `npm run test:git:transfer`。其余后续阶段需另补脚本，不能以旧版固定摘要或模拟端结果代签。
+- 检查入口以实际脚本为准。当前已有 `npm test`、`cargo fmt --manifest-path src-tauri/Cargo.toml --check`、`cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`。普通包设置 `M0_TEST_EXE`，#15 设置 `BASELINE_EXE`。接入 M5 标签与实际路径断言后，执行 `npm run test:webview`、`npm run test:performance`、`npm run test:m2:performance`、`npm run test:references:performance` 及 [#15 桌面清单](M4.md#合并后-windows-复验)。GT02 使用 `npm run test:git:binding` 和 `npm run test:git:settings`。GT03 使用 `npm run test:git:preview` 和 `npm run test:git:inspection`。GT04 使用 `npm run test:git:commit` 和 `npm run test:git:transfer`。GT04–GT06 入口见 [M5.3](M5.3.md)、[M5.4](M5.4.md)和 [M5.5](M5.5.md)。GT07 使用 [M5.6 的分组脚本和证据审计](M5.md#复现与审计)，不能以旧版固定摘要或模拟端结果代签。
 - 每行登记编号、变体、提交与程序摘要、环境、运行号、初始头、预期树、实际父线与树差异、失败点、重启与恢复结果、证据位置、结论。原始记录留在隔离目录，仅提交脱敏摘要。下载包核对来源、摘要与实际启动路径，至少复验绑定、首次双端、竞争拒推、认证失败、丢应答恢复、隔离、回退、桌面及性能。无法由普通包执行的能力另列证据与限制。
 - **系统缩放只在项目整体验收时实测一次**。在 1280×720、100% 和 1920×1080、150% 下各测现代与紧凑、深浅主题，共八组。覆盖两后端入口、长路径、多行标签、焦点、确认、取消与重试。各阶段复用自动布局记录。统一回填 M4 与 M5 对应行，未测前保持延期。其他项目未通过不得以缩放延期为由跳过。
 - 合并、推送、打标签和发布分别依授权执行。合并前核验证据与本机回归，合并后核验下载版。专项与母表全部签核且下载复验完成后才可给出无保留通过结论。
