@@ -196,6 +196,9 @@ impl Manifest {
     ) -> Result<()> {
         let dir = root.path.join(rel);
         let parent = storage::directory(&dir).map_err(|_| "directory")?;
+        if crate::library::exchange::is_exchange(&dir) {
+            return Err("joplin");
+        }
         if known
             .get(rel)
             .is_some_and(|expected| expected != &parent.id)

@@ -23,6 +23,8 @@ pub mod attachments;
 pub mod citations;
 #[path = "dav/mod.rs"]
 pub mod dav;
+#[path = "exchange/mod.rs"]
+pub mod exchange;
 #[path = "git/mod.rs"]
 pub mod git;
 #[path = "index.rs"]
@@ -173,6 +175,9 @@ impl StateData {
     }
     fn register(&mut self, path: &Path, name: Option<String>) -> Result<String> {
         let pin = storage::directory(path)?;
+        if exchange::is_exchange(path) {
+            return Err("请通过「文件 → Joplin 加密交换」打开加密副本".into());
+        }
         let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
         let private = fs::canonicalize(self.file.parent().unwrap()).map_err(|e| e.to_string())?;
         if path.starts_with(&private) || private.starts_with(&path) {
@@ -306,6 +311,9 @@ impl Scan {
         let mut dir = self.entry.path.clone();
         dir.extend(relative.split('/').filter(|s| !s.is_empty()));
         let parent = storage::directory(&dir)?;
+        if exchange::is_exchange(&dir) {
+            return Err("请通过「文件 → Joplin 加密交换」打开加密副本".into());
+        }
         self.folders.insert(relative.to_owned(), parent.id.clone());
         let listing = fs::read_dir(&dir).map_err(|e| format!("无法枚举目录 · {e}"))?;
         let mut items = Vec::new();
@@ -343,6 +351,9 @@ impl Scan {
                     && name.eq_ignore_ascii_case(".omv")
                     && self.entry.changes.owned(&physical)
                 {
+                    return Ok(());
+                }
+                if name.eq_ignore_ascii_case(".omv-joplin") {
                     return Ok(());
                 }
                 segment(&name)?;

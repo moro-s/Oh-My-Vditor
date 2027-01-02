@@ -325,6 +325,9 @@ impl Remote {
             }
             for (path, item) in rows {
                 at.clone_from(&path);
+                if crate::library::exchange::marker(&path) {
+                    return Err("joplin");
+                }
                 if path.split('/').any(scope::excluded) {
                     skipped.insert(path, "excluded");
                     continue;

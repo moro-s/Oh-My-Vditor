@@ -90,6 +90,9 @@ impl Bucket {
                     if dir && object.size != 0 {
                         return Err("collision");
                     }
+                    if crate::library::exchange::marker(p) {
+                        return Err("joplin");
+                    }
                     names.register(p, dir)?;
                     let first = p.split('/').next().ok_or("path")?.to_ascii_lowercase();
                     if matches!(

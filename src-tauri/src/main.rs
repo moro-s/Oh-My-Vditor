@@ -165,11 +165,13 @@ fn main() {
                 Some(id) => std::env::temp_dir().join(format!("omv-test-{id}")),
                 None => dir,
             };
+            app.manage(library::exchange::Exchange::default());
             app.manage(library::Books::new(dir.clone()));
             app.manage(Mutex::new(Vault::new(dir).map_err(std::io::Error::other)?));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            library::exchange::ui::exchange,
             open_document,
             save_copy,
             export::layout,

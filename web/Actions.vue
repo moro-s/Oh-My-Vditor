@@ -7,7 +7,9 @@ import Menu, { type Item } from "./Menu.vue";
 import Preferences from "./Preferences.vue";
 import SyncDialog from "./SyncDialog.vue";
 import {useSyncPanel} from "./syncPanel";
-import {RefreshCw} from "@lucide/vue";
+import JoplinExchange from "./JoplinExchange.vue";
+const exchange=ref(false);
+import {RefreshCw,LockKeyhole} from "@lucide/vue";
 const sync=useSyncPanel();
 import { desktop, dirty, shortcuts, useWorkspace, type Action, type FileData, type Note } from "./workspace";
 
@@ -177,7 +179,7 @@ function show(event: MouseEvent, kind: string, subject?: Note | string) {
   const menus: Record<string, Item[]> = {
     文件: [command("open", FolderOpen), ...newItems, { ...command("save", Save), run: n && (() => file("save")) },
       {...command("saveAs"),label:n?.node?"另存副本":"另存为",run:n && (()=>file("saveAs"))},
-      output, {label:"同步",icon:RefreshCw,run:()=>{
+      output, {label:"Joplin 加密交换",icon:LockKeyhole,run:()=>{exchange.value=true;}}, {label:"同步",icon:RefreshCw,run:()=>{
         document.querySelector<HTMLButtonElement>("#menus button")?.focus();
         synchronize();
       }}, {label:"最近打开",run:()=>emit("files","最近打开")},
@@ -243,6 +245,7 @@ defineExpose({ synchronize, show, compare, create, edit, run, preferences });
 
 <template>
   <Menu ref="menu"/>
+  <JoplinExchange v-if="exchange" @close="exchange=false"/>
   <SyncDialog v-if="sync.visible"/>
   <Preferences v-if="settings" :page="settings" @close="settings = ''"/>
   <dialog id="review" ref="review">

@@ -529,3 +529,46 @@ fn dav02_xml() {
         assert!(http::collection(bad.as_bytes(), &url).is_err());
     }
 }
+
+#[test]
+fn je_local_bound_migration() {
+    use crate::library::{exchange, joplin, Scan, StateData};
+    use std::sync::atomic::AtomicBool;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("settings");
+    let root = tmp.path().join("普通笔记");
+    let encrypted = tmp.path().join("密文");
+    for p in [&root, &home, &encrypted] {
+        fs::create_dir(p).unwrap();
+    }
+    let note = root.join("文档.md");
+    let text = "[链接](目标.md)\n";
+    fs::write(&note, text).unwrap();
+    fs::write(root.join("目标.md"), "正文").unwrap();
+    fs::write(
+        encrypted.join("info.json"),
+        r#"{"version":3,"masterKeys":[]}"#,
+    )
+    .unwrap();
+    let mut state = StateData::new(home.clone());
+    assert!(state.register(&encrypted, None).is_err());
+    let key = state.register(&root, None).unwrap();
+    let entry = state.entry(&key).unwrap();
+    let p = Profile::new(home, &key, &entry.identity, &entry.path).unwrap();
+    let cfg = serde_json::json!({"binding":null,"retired":[],"s3":{"target":{"endpoint":"https://127.0.0.1","region":"us-east-1","bucket":"test-notes","prefix":"notes","virtual_host":false},
+        "identity":hash("demo"),"id":Uuid::new_v4(),"revision":Uuid::new_v4()}});
+    fs::write(p.file(), serde_json::to_vec(&cfg).unwrap()).unwrap();
+    let before = fs::read(p.file()).unwrap();
+    for bound in [true, false] {
+        let scan = Scan::build(state.entry(&key).unwrap(), &AtomicBool::new(false)).unwrap();
+        assert_eq!(joplin::report(&scan).unwrap()[0]["status"], "成功");
+        assert_eq!(fs::read_to_string(&note).unwrap(), text);
+        assert_eq!(p.load().unwrap().status().s3, bound);
+        if bound {
+            assert!(exchange::is_exchange(&encrypted));
+            assert_eq!(fs::read(p.file()).unwrap(), before);
+            // Simulate returning to a pre-binding profile, no real credential IO.
+            p.write(&Config::default()).unwrap();
+        }
+    }
+}

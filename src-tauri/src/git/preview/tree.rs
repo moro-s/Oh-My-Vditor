@@ -85,6 +85,9 @@ impl Tree {
         let mut size = 0usize;
         for line in text(&listing)?.split_terminator('\0') {
             let (meta, path) = line.split_once('\t').ok_or("objects")?;
+            if crate::library::exchange::marker(path) {
+                return Err("joplin");
+            }
             let fields = meta.split_ascii_whitespace().collect::<Vec<_>>();
             let [mode, kind, id, len] = fields.as_slice() else {
                 return Err("objects");

@@ -1,6 +1,6 @@
 //! Explicit account checks and previews. The separate workspace module handles confirmed transfers. Configuration is local to the pinned root.
 //! No command accepts a password, credential key, request headers or file path.
-mod credentials;
+pub(super) mod credentials;
 #[path = "../git/settings.rs"]
 pub mod git_settings;
 mod http;

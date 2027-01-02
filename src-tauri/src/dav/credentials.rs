@@ -13,9 +13,16 @@ fn wide(value: &str) -> Vec<u16> {
 pub(super) fn prompt(owner: isize, account: &str, url: &str) -> Result<Secret> {
     prompt_for(owner, account, url, "Oh-My-Vditor · WebDAV")
 }
-pub(super) fn prompt_for(owner: isize, account: &str, url: &str, caption: &str) -> Result<Secret> {
+pub(in crate::library) fn prompt_for(
+    owner: isize,
+    account: &str,
+    url: &str,
+    caption: &str,
+) -> Result<Secret> {
     let title = wide(caption);
-    let message = if caption.contains("· S3 ·") {
+    let message = if caption.ends_with("· Joplin") {
+        wide("仅在本机解密所选副本。请输入该副本的 Joplin 主密码，不会保存密码。")
+    } else if caption.contains("· S3 ·") {
         wide(&format!("确认目标后，请在密码框中输入 {account}。\n{url}"))
     } else {
         wide(&format!(

@@ -50,6 +50,8 @@ Windows 单文件编辑以 M1 为基线。Vue 3 入口在 `web/main.ts`，Pinia 
 
 - S3 专项按[本地报告](S3.md)准备 Python、OpenSSL、隔离测试程序及可选的独立服务。用 `npm run test:s3` 验证本地场景，`npm run test:s3:service` 验证固定版本的独立服务。构建静态资源后串行执行 `npm run test:s3:desktop` 及其 `-- --layout`、`-- --switch` 分组。只允许在本机回环与脚本新建的临时桶、临时库和测试进程的原生窗口使用随机凭据。不得向系统导入测试 CA 或在普通构建设置 S3 写入准入摘要。真实服务验证需独立授权与隔离资源。
 
+- 按 [Joplin 加密交换报告](Joplin.md)准备隔离的官方 CLI。仅运行本地故障检查用 `npm run test:joplin:local`。官方双向回读、密钥切换和异常分组分别用 `npm run test:joplin`、`npm run test:joplin:history` 和 `npm run test:joplin:faults`。构建静态资源后用 `npm run test:joplin:desktop` 检查独立入口。测试不接受个人资料目录、真实凭据或远端。不要手动执行子脚本、在命令行传密码或提交交换副本。
+
 ## 实现边界
 
 以下约定用于首个原型。若原型证明某项不可行，在路线图中写明复现步骤、受影响数据和备选方案。
