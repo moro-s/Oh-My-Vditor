@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import SyncSettings from "./SyncSettings.vue";
 import BookManager from "./BookManager.vue";
-import { ref, onMounted } from "vue";
+import { ref, onMounted, provide, shallowRef } from "vue";
 import { SlidersHorizontal, Library, RefreshCw, Keyboard, Save, X } from "@lucide/vue";
 import { actions, defaults, defaultKeys, keyName, ranges, shortcuts, useWorkspace, type Action } from "./workspace";
 
@@ -15,6 +15,12 @@ const appearance = [
 const pages = { 外观与编辑: SlidersHorizontal, 保存与恢复: Save, 工作区: Library, 同步: RefreshCw, 快捷键: Keyboard };
 const page = ref(props.page==="新建工作区"?"工作区":props.page);
 const dialog = ref<HTMLDialogElement>();
+const leaveGuard=shallowRef<(leave:()=>void)=>void>();
+provide("settingsLeaveGuard",leaveGuard);
+function leave(next:()=>void=()=>dialog.value?.close()){
+  if(leaveGuard.value)leaveGuard.value(next);
+  else next();
+}
 const recording = ref<Action>();
 const hint = ref("");
 const w = useWorkspace();
@@ -45,11 +51,11 @@ function record(e: KeyboardEvent) {
 </script>
 
 <template>
-  <dialog ref="dialog" class="preferences" aria-label="全局设置" @close="$emit('close')" @keydown.capture="record">
-    <div class="caption">全局设置<span class="spacer"></span><button title="关闭" @click="dialog?.close()"><X/></button></div>
+  <dialog ref="dialog" class="preferences" aria-label="全局设置" @close="$emit('close')" @keydown.capture="record" @cancel.prevent="leave()">
+    <div class="caption">全局设置<span class="spacer"></span><button title="关闭" @click="leave()"><X/></button></div>
     <div id="content">
       <nav id="tabs"><button v-for="(icon, key) in pages" :key="key" :class="{active: page === key}"
-        @click="page = key; recording = undefined; hint = ''"><component :is="icon"/>{{ key }}</button></nav>
+        @click="key!==page && leave(()=>{page=key; recording=undefined; hint=''})"><component :is="icon"/>{{ key }}</button></nav>
       <div id="settingsPane"><h2 id="settingsTitle">{{ page }}</h2>
         <div id="options">
           <div v-if="page === '外观与编辑'" id="ranges">
@@ -94,7 +100,7 @@ function record(e: KeyboardEvent) {
           <div class="actions">
             <button v-if="page === '外观与编辑'" @click="Object.assign(w.prefs, defaults)">恢复默认布局</button>
             <button v-if="page === '快捷键'" @click="Object.assign(w.keys, defaultKeys); hint = ''">恢复默认快捷键</button>
-            <button class="primary" @click="dialog?.close()">{{page==="同步"?"关闭":"完成"}}</button>
+            <button class="primary" @click="leave()">{{page==="同步"?"关闭":"完成"}}</button>
           </div>
         </div>
       </div>

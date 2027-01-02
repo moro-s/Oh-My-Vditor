@@ -23,6 +23,8 @@ pub mod attachments;
 pub mod citations;
 #[path = "dav/mod.rs"]
 pub mod dav;
+#[path = "git/mod.rs"]
+pub mod git;
 #[path = "index.rs"]
 pub mod index;
 #[path = "joplin.rs"]

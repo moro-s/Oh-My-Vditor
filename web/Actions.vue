@@ -129,7 +129,7 @@ function restore(n: Note) {
   dialog.value?.close();
 }
 function synchronize(){
-  if(sync.info.endpoint)void sync.compare();
+  if(sync.info.endpoint&&sync.info.endpoint!=="Git")void sync.compare();
   else preferences("同步");
 }
 function preferences(page = "外观与编辑") { settings.value = page; }

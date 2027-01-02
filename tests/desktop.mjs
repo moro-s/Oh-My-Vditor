@@ -17,11 +17,11 @@ export async function runDesktop(test, { replacedImage, afterRestart, beforeRest
   try {
     if (prepare) await prepare(resolve(tmpdir(),"omv-test-"+id));
     await runInstance(profile, test, replacedImage,id,benchmark,blockedImage,cwd,privateData,args);
-    if (afterRestart) {
+    for (const restart of [afterRestart].flat().filter(Boolean)) {
       if(beforeRestart)await beforeRestart();
       // Give WebView2 time to release the previous process's profile and CDP port.
       await delay(1000);
-      await runInstance(profile, afterRestart, replacedImage,id,false,blockedImage,cwd,privateData,args);
+      await runInstance(profile, restart, replacedImage,id,false,blockedImage,cwd,privateData,args);
     }
   } finally {
     await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });

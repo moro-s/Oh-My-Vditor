@@ -3,9 +3,11 @@ import {nextTick,onBeforeUnmount,onMounted,reactive,ref} from "vue";
 import {invoke} from "./persistence";
 import {useSyncPanel} from "./syncPanel";
 
+const emit=defineEmits<{editing:[boolean]}>();
 type Draft={service:string;directory:string;account:string};
-type State={read_only:boolean;draft:Draft|null;revision:string|null;cleanup:boolean;ticket:string|null};
+type State={git:boolean;read_only:boolean;draft:Draft|null;revision:string|null;cleanup:boolean;ticket:string|null};
 const messages:Record<string,string>={
+  backend:"请先断开 Git 绑定。",pending:"请先核验上次传输结果。",
   invalid:"请使用 HTTPS，填写独立的相对目录和账号。地址不能包含认证信息、查询或片段。",
   tls:"证书未受信、已过期或与主机名不符。请核对服务地址和证书。",
   redirect:"服务要求跳转，已停止。请核实最终的 HTTPS 地址后重新输入。",
@@ -86,7 +88,7 @@ async function inspect(probe:boolean){
 const call=(action:string,args:object={})=>invoke<State>("webdav_settings",{epoch,command:{action,...args}});
 function apply(data:State){
   state.value=data;
-  void sync.connect(epoch,data.revision);
+  void sync.connect(epoch,data.revision,data.git);
   Object.assign(draft,data.draft??empty());
 }
 function discard(){
@@ -98,6 +100,7 @@ function reset(){
   discard();
   Object.assign(draft,state.value?.draft??empty());
   confirming.value=edit.value=failed.value=false;
+  emit("editing",false);
   message.value="";
 }
 async function run(action:string){
@@ -179,7 +182,7 @@ onBeforeUnmount(()=>{alive=false;discard();});
               <button @click="run('recheck')">检查已存连接</button>
           </div>
           <div class="buttons">
-            <button @click="reset();edit=true">{{state.draft?"修改配置或密码":"配置 WebDAV"}}</button>
+            <button @click="reset();edit=true;emit('editing',true)">{{state.draft?"修改配置或密码":"配置 WebDAV"}}</button>
             <button v-if="state.draft" @click="reset();remove=true;confirming=true">断开绑定</button>
           </div>
           <div v-if="state.cleanup" class="buttons">本机保留了旧凭据<button @click="run('cleanup')">移除旧凭据</button></div>

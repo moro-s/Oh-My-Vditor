@@ -73,13 +73,29 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
   const choices=ref<Choices>({decisions:{},picks:{}});
   const davWritable=ref(false);
   let loading=0;
-  async function connect(epoch:string,revision:string|null){
+  const gitBindings=new Map<string,string>();
+  async function connect(epoch:string,revision:string|null,git=false){
     const key=b.key;
     if(!key||epoch!==w.book||ports.get(key)?.endpoints.length)return;
     const run=++loading;
     const prior=ports.get(key);
     if(!revision){
-      ports.delete(key);states.delete(key);davWritable.value=false;return;
+      ports.delete(key);davWritable.value=false;
+      if(!git){states.delete(key);return;}
+      if(info.value.endpoint!=="Git")states.set(key,empty("Git"));
+      try{
+        const data=await invoke<{revision:string;last:number|null;pending:boolean;compare_again:boolean;recovery?:{count:number;phase:string}}>("git_settings",{epoch,command:{action:"status"}});
+        if(run!==loading||epoch!==w.book||key!==b.key)return;
+        if(gitBindings.get(key)!==data.revision){
+          states.set(key,empty("Git"));
+          gitBindings.set(key,data.revision);
+        }
+        info.value.last=data.last?data.last*1000:null;
+        info.value.pending=data.recovery?.count??null;
+        info.value.error=data.pending?(data.recovery?.phase==="local"?"本机待核验":data.recovery?.phase==="remote"?"本机待恢复":"远端待核验"):data.compare_again?"待重新比较":"";
+      }catch{if(run===loading&&epoch===w.book&&key===b.key)info.value.error="待检查";}
+
+      return;
     }
     const reuse=prior?.revision===revision;
     const port=reuse?prior:davPort(()=>w.book!,revision);
@@ -103,11 +119,11 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     davWritable.value=false;
     if(!epoch)return;
     try{
-      const data=await invoke<{revision:string|null}>("webdav_settings",{epoch,command:{action:"status"}});
-      if(run===loading)await connect(epoch,data.revision);
+      const data=await invoke<{revision:string|null;git:boolean}>("webdav_settings",{epoch,command:{action:"status"}});
+      if(run===loading)await connect(epoch,data.revision,data.git);
     }catch{ /* Settings displays configuration errors. */ }
   },{immediate:true});
-  const status=computed(()=>!info.value.endpoint?"仅本地":visible.value&&working.value?"同步中":
+  const status=computed(()=>!info.value.endpoint?"仅本地":info.value.endpoint==="Git"?(info.value.error|| (info.value.pending!==null?info.value.pending+" 项待处理":info.value.last?"Git 已核验":"Git 已绑定")):visible.value&&working.value?"同步中":
     info.value.error?"待处理":!endpoints.value.length&&!davWritable.value?"只读比较":
     info.value.pending===null?"未检查":info.value.pending?info.value.pending+" 项待处理":"已核对");
   let session:ReturnType<typeof syncSession>|undefined;

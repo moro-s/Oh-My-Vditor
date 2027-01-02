@@ -47,6 +47,18 @@ fn key(part: &str) -> Result<String> {
 #[derive(Default, Clone)]
 pub(in crate::library) struct Names(BTreeMap<String, (String, bool)>);
 impl Names {
+    // Each inventory has already checked every component, including empty
+    // directories. Compare normalized prefixes across independent inventories.
+    pub fn check_against(&self, other: &Self) -> Result<()> {
+        if self
+            .0
+            .iter()
+            .any(|(key, entry)| other.0.get(key).is_some_and(|e| e != entry))
+        {
+            return Err("collision");
+        }
+        Ok(())
+    }
     pub fn occupied(&self, path: &str) -> Result<bool> {
         let mut prefix = String::new();
         for seg in path.split('/') {

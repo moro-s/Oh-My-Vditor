@@ -15,28 +15,7 @@ type Transport = {
   open(epoch:string,id:string):Promise<FileData>;
 };
 
-// One session per authorized workspace. Only saved content is eligible.
-export function syncSession(w:Workspace,b:Books,io:Transport) {
-  const key=b.key;
-  let pending:{epoch:string; revisions:string; preview:Preview}|undefined;
-  let running=false, needsScan=false;
-  const remap=new Map<string,{sha256:string;star:boolean;tags:string[]}>();
-  // Restore local metadata only for a verified replacement of this very note.
-  // Nothing about favorites or tags is included in a remote operation.
-  async function restoreFlags(){
-    for(const [path,flags] of remap){
-      const node=b.nodes.find(n=>n.path===path && !n.directory)?.id;
-      if(!node)throw Error("rescan");
-      const file=await io.open(w.book,node);
-      const bytes=new TextEncoder().encode(file.text);
-      const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
-      if(Array.from(digest,x=>x.toString(16).padStart(2,"0")).join("")!==flags.sha256)
-        throw Error("rescan");
-      if(flags.tags.length && !await b.organize("assign",{node,tags:flags.tags}))throw Error("rescan");
-      if(flags.star && !b.prefs.notes[node]?.star && !await b.organize("star",{node}))throw Error("rescan");
-      remap.delete(path);
-    }
-  }
+export function savedWorkspace(w:Workspace,b:Books,key=b.key){
   const dirty=(n:Note)=>n.draft.text!==n.saved;
   const composing=()=>w.notes.some(n=>w.session(n)?.editor.composing);
   const revisions=()=>JSON.stringify(w.notes.map(n=>[n.id,n.handle,n.revision,n.scope]));
@@ -71,6 +50,32 @@ export function syncSession(w:Workspace,b:Books,io:Transport) {
     if(w.notes.some(n=>dirty(n)||n.writing||n.failure)) throw Error("unsaved");
     if(info.drafts.length || info.warnings.length) throw Error("recovery");
   }
+  return {dirty,revisions,check,drain};
+}
+
+// One session per authorized workspace. Only saved content is eligible.
+export function syncSession(w:Workspace,b:Books,io:Transport) {
+  const key=b.key;
+  let pending:{epoch:string; revisions:string; preview:Preview}|undefined;
+  let running=false, needsScan=false;
+  const remap=new Map<string,{sha256:string;star:boolean;tags:string[]}>();
+  // Restore local metadata only for a verified replacement of this very note.
+  // Nothing about favorites or tags is included in a remote operation.
+  async function restoreFlags(){
+    for(const [path,flags] of remap){
+      const node=b.nodes.find(n=>n.path===path && !n.directory)?.id;
+      if(!node)throw Error("rescan");
+      const file=await io.open(w.book,node);
+      const bytes=new TextEncoder().encode(file.text);
+      const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+      if(Array.from(digest,x=>x.toString(16).padStart(2,"0")).join("")!==flags.sha256)
+        throw Error("rescan");
+      if(flags.tags.length && !await b.organize("assign",{node,tags:flags.tags}))throw Error("rescan");
+      if(flags.star && !b.prefs.notes[node]?.star && !await b.organize("star",{node}))throw Error("rescan");
+      remap.delete(path);
+    }
+  }
+  const {dirty,revisions,check,drain}=savedWorkspace(w,b,key);
   async function exclusive<T>(run:()=>Promise<T>){
     if(running || w.busy) throw Error("busy");
     running=w.busy=true;

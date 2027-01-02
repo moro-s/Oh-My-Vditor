@@ -1,6 +1,8 @@
 //! Explicit account checks and previews. The separate workspace module handles confirmed transfers. Configuration is local to the pinned root.
 //! No command accepts a password, credential key, request headers or file path.
 mod credentials;
+#[path = "../git/settings.rs"]
+pub mod git_settings;
 mod http;
 mod listing;
 mod probe;
@@ -47,10 +49,13 @@ struct Binding {
 #[serde(deny_unknown_fields)]
 struct Config {
     binding: Option<Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    git: Option<git_settings::Binding>,
     retired: Vec<String>,
 }
 #[derive(Serialize)]
 pub struct Status {
+    git: bool,
     read_only: bool,
     draft: Option<Draft>,
     revision: Option<String>,
@@ -60,6 +65,7 @@ pub struct Status {
 impl Config {
     fn status(&self) -> Status {
         Status {
+            git: self.git.is_some(),
             read_only: false,
             draft: self.binding.as_ref().map(|b| b.draft.clone()),
             revision: self.binding.as_ref().map(|b| b.credential.clone()),
@@ -85,6 +91,7 @@ struct Session {
 #[derive(Default)]
 pub(super) struct Gate {
     state: Arc<Mutex<Session>>,
+    git: Arc<Mutex<git_settings::Session>>,
     workspace: workspace::Bridge,
     running: tokio::sync::Mutex<()>,
 }
@@ -99,7 +106,7 @@ pub enum Command {
     Disconnect { revision: String, remove: bool },
     Cleanup {},
 }
-fn hash(bytes: impl AsRef<[u8]>) -> String {
+pub(super) fn hash(bytes: impl AsRef<[u8]>) -> String {
     use std::fmt::Write;
     let mut out = String::with_capacity(64);
     for b in Sha256::digest(bytes.as_ref()) {
@@ -123,7 +130,12 @@ impl Profile {
         self.dir.join(format!("dav-v1-{}.json", self.scope))
     }
     fn key(&self, id: &str) -> String {
-        format!("Oh-My-Vditor/WebDAV/{}/{}", self.scope, id)
+        let backend = if id.starts_with("git-") {
+            "Git"
+        } else {
+            "WebDAV"
+        };
+        format!("Oh-My-Vditor/{backend}/{}/{}", self.scope, id)
     }
     fn lock(&self) -> Result<File> {
         let lock = File::options()
@@ -144,9 +156,16 @@ impl Profile {
         if cfg
             .retired
             .iter()
+            .map(|id| id.strip_prefix("git-").unwrap_or(id))
             .any(|id| id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()))
         {
             return Err("local");
+        }
+        if let Some(git) = &cfg.git {
+            if cfg.binding.is_some() || !git.valid(&self.scope) || cfg.retired.contains(&git.slot())
+            {
+                return Err("local");
+            }
         }
         if let Some(b) = &cfg.binding {
             if Uuid::parse_str(&b.credential).is_err()
@@ -174,6 +193,14 @@ impl Profile {
         remove: bool,
         store: &impl Store,
     ) -> Result<Status> {
+        if cfg.git.is_some() {
+            return Err("backend");
+        }
+        if let Some(old) = &cfg.binding {
+            if candidate.as_ref().is_none_or(|p| p.draft != old.draft) {
+                transfer::can_leave(&self.dir.join(format!("dav-{}-{}", self.scope, old.id)))?;
+            }
+        }
         let old = cfg.binding.clone();
         let mut next = None;
         if let Some(p) = candidate {
@@ -265,8 +292,9 @@ impl Gate {
         let lock = self
             .running
             .try_lock()
-            .map_err(|_| "正在检查 WebDAV 连接，请稍后切换工作区".to_string())?;
+            .map_err(|_| "正在检查连接或同步，请稍后切换工作区".to_string())?;
         self.workspace.discard();
+        *self.git.lock().map_err(|_| "Git 服务不可用")? = git_settings::Session::default();
         *self.state.lock().map_err(|_| "凭据服务不可用")? = Session::default();
         Ok(lock)
     }
@@ -344,6 +372,7 @@ pub async fn webdav_settings(
                 .filter(|p| p.epoch == epoch && p.ticket == ticket)
                 .ok_or("stale")?;
             return with_profile(&books, &epoch, |profile, cfg| {
+                *gate.git.lock().map_err(|_| "busy")? = git_settings::Session::default();
                 profile.commit(cfg, Some(p), true, &Windows)
             });
         }
@@ -366,7 +395,13 @@ pub async fn webdav_settings(
         _ => return Err("stale"),
     };
     let (draft, url) = draft.normalize()?;
-    let revision = with_profile(&books, &epoch, |_, cfg| Ok(cfg.status().revision))?;
+    let revision = with_profile(&books, &epoch, |_, cfg| {
+        if cfg.git.is_some() {
+            Err("backend")
+        } else {
+            Ok(cfg.status().revision)
+        }
+    })?;
     *gate.state.lock().map_err(|_| "busy")? = Session {
         request: Some(request.clone()),
         pending: None,

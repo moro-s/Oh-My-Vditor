@@ -92,6 +92,7 @@ fn inspect(
     parent: &storage::Id,
     links: &mut Paths,
     siblings: &mut Paths,
+    check: fn(&[u8]) -> Result<()>,
 ) -> Result<Entry> {
     let (mut file, id) = storage::binary(physical).map_err(|_| "unreadable")?;
     let bytes = file.metadata().map_err(|_| "metadata")?.len();
@@ -102,6 +103,7 @@ fn inspect(
         }
         let mut header = vec![0; bytes.min(512) as usize];
         file.read_exact(&mut header).map_err(|_| "read")?;
+        check(&header)?;
         validate_header(path, bytes, &header)?;
         file.rewind().map_err(|_| "read")?;
         if stream(
@@ -116,6 +118,7 @@ fn inspect(
     } else {
         let mut text = String::new();
         file.read_to_string(&mut text).map_err(|_| "utf8")?;
+        check(text.as_bytes())?;
         if text.contains('\0') {
             return Err("utf8");
         }
@@ -144,6 +147,7 @@ fn inspect(
     })
 }
 
+type HeaderCheck = fn(&[u8]) -> Result<()>;
 impl Manifest {
     // Refresh only the just-committed leaf. Keep all pre-existing ancestor
     // identities pinned and learn new directories from this transaction.
@@ -168,6 +172,7 @@ impl Manifest {
             &pins.last().ok_or("parent")?.id,
             &mut self.links,
             &mut self.siblings,
+            |_| Ok(()),
         )?;
         self.files.insert(path.to_owned(), info);
         self.files.get(path).ok_or("mismatch")
@@ -187,6 +192,7 @@ impl Manifest {
         known: &HashMap<String, storage::Id>,
         names: &mut Names,
         candidates: &mut BTreeMap<String, storage::Id>,
+        check: Option<HeaderCheck>,
     ) -> Result<()> {
         let dir = root.path.join(rel);
         let parent = storage::directory(&dir).map_err(|_| "directory")?;
@@ -197,6 +203,7 @@ impl Manifest {
             return Err("parent");
         }
         self.dirs.insert(rel.to_owned(), parent.id.clone());
+        let mut notes = Vec::new();
         for item in fs::read_dir(&dir).map_err(|_| "list")? {
             let item = item.map_err(|_| "list")?;
             let name = item.file_name().into_string().map_err(|_| "encoding")?;
@@ -220,14 +227,19 @@ impl Manifest {
                 if path.split('/').count() > 64 {
                     return Err("depth");
                 }
-                self.walk(root, &path, known, names, candidates)?;
+                self.walk(root, &path, known, names, candidates, check)?;
             } else if !managed(&path) && crate::check_path(&item.path()).is_ok() {
+                if check.is_some() && meta.len() <= 1024 * 1024 {
+                    notes.push((item.path(), path));
+                    continue;
+                }
                 let info = inspect(
                     &item.path(),
                     &path,
                     &parent.id,
                     &mut self.links,
                     &mut self.siblings,
+                    check.unwrap_or(|_| Ok(())),
                 )?;
                 self.files.insert(path, info);
             } else if attachment(&path) {
@@ -236,7 +248,54 @@ impl Manifest {
                 self.skipped.insert(path, "type");
             }
         }
+        // Keep the directory pinned until every reader exits. Limit concurrency
+        // to four small-note batches and merge only complete, checked results.
+        if let Some(check) = check.filter(|_| !notes.is_empty()) {
+            let id = &parent.id;
+            std::thread::scope(|scope| {
+                let mut jobs = Vec::new();
+                for batch in notes.chunks(if notes.len() < 16 {
+                    notes.len()
+                } else {
+                    notes.len().div_ceil(4)
+                }) {
+                    let read = move || -> Result<Self> {
+                        let mut part = Self::default();
+                        for (physical, path) in batch {
+                            let entry = inspect(
+                                physical,
+                                path,
+                                id,
+                                &mut part.links,
+                                &mut part.siblings,
+                                check,
+                            )?;
+                            part.files.insert(path.clone(), entry);
+                        }
+                        Ok(part)
+                    };
+                    if notes.len() < 16 {
+                        self.merge_notes(read()?);
+                    } else {
+                        jobs.push(
+                            std::thread::Builder::new()
+                                .spawn_scoped(scope, read)
+                                .map_err(|_| "read")?,
+                        );
+                    }
+                }
+                for job in jobs {
+                    self.merge_notes(job.join().map_err(|_| "read")??);
+                }
+                Ok::<_, &'static str>(())
+            })?;
+        }
         Ok(())
+    }
+    fn merge_notes(&mut self, part: Self) {
+        self.files.extend(part.files);
+        self.links.extend(part.links);
+        self.siblings.extend(part.siblings);
     }
     pub fn scan(root: &Root, approved: &Paths, tracked: &Paths) -> Result<Self> {
         Self::scan_with_images(root, approved, tracked, false, &HashMap::new())
@@ -248,10 +307,29 @@ impl Manifest {
         siblings: bool,
         known: &HashMap<String, storage::Id>,
     ) -> Result<Self> {
+        Self::scan_checked(root, approved, tracked, siblings, known, None)
+    }
+    // Inspect the prefix on the same pinned file that supplies the digest.
+    // The caller cannot select a path or bypass normal manifest validation.
+    pub fn scan_checked(
+        root: &Root,
+        approved: &Paths,
+        tracked: &Paths,
+        siblings: bool,
+        known: &HashMap<String, storage::Id>,
+        check: Option<HeaderCheck>,
+    ) -> Result<Self> {
         let _pin = root.pin()?;
         let mut data = Self::default();
         let mut candidates = BTreeMap::new();
-        data.walk(root, "", known, &mut Names::default(), &mut candidates)?;
+        data.walk(
+            root,
+            "",
+            known,
+            &mut Names::default(),
+            &mut candidates,
+            check,
+        )?;
         // Sorted siblings share one pinned parent. Keep validating each
         // entry against the identity collected during enumeration.
         let mut pin = None;
@@ -284,6 +362,7 @@ impl Manifest {
                 &parent_id,
                 &mut data.links,
                 &mut data.siblings,
+                check.unwrap_or(|_| Ok(())),
             )?;
             data.files.insert(path, info);
         }

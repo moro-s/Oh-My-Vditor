@@ -11,7 +11,10 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 pub(super) fn prompt(owner: isize, account: &str, url: &str) -> Result<Secret> {
-    let title = wide("Oh-My-Vditor · WebDAV");
+    prompt_for(owner, account, url, "Oh-My-Vditor · WebDAV")
+}
+pub(super) fn prompt_for(owner: isize, account: &str, url: &str, caption: &str) -> Result<Secret> {
+    let title = wide(caption);
     let message = wide(&format!(
         "仅向以下目录测试连接，确认地址后输入应用密码。\n{url}"
     ));
@@ -74,7 +77,11 @@ pub(super) struct Windows;
 impl Store for Windows {
     fn write(&self, key: &str, value: &Secret) -> Result<()> {
         let mut target = wide(key);
-        let mut user = wide("WebDAV");
+        let mut user = wide(if key.starts_with("Oh-My-Vditor/Git/") {
+            "Git"
+        } else {
+            "WebDAV"
+        });
         let cred = CREDENTIALW {
             Type: CRED_TYPE_GENERIC,
             TargetName: target.as_mut_ptr(),

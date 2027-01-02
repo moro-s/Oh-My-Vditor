@@ -1,5 +1,5 @@
 # Only the owned fixture's masked edit. Never read or echo its content.
-param([int]$ProcessId)
+param([int]$ProcessId,[switch]$Git,[switch]$Cancel)
 $ErrorActionPreference = 'Stop'
 $fake = [Console]::ReadLine()
 if ($fake -notmatch '^[a-f0-9-]{36}$') { throw 'Missing synthetic input' }
@@ -18,14 +18,15 @@ public static class Fixture {
   [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr win,int id);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr win,int msg,IntPtr param,string text);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr win,int msg,IntPtr wp,IntPtr lp);
-  public static bool Enter(int pid,string fake){
+  public static bool Enter(int pid,string fake,bool git,bool cancel){
     bool sent=false;
     EnumWindows((win,arg)=>{
       GetWindowThreadProcessId(win,out int owner);
       if(owner!=pid)return true;
       var name=new StringBuilder(128);
       GetWindowTextW(win,name,128);
-      if(name.ToString()!="Oh-My-Vditor · WebDAV")return true;
+      if(name.ToString()!=(git?"Oh-My-Vditor · Git":"Oh-My-Vditor · WebDAV"))return true;
+      if(cancel){var button=GetDlgItem(win,2);sent=button!=IntPtr.Zero&&PostMessageW(button,245,IntPtr.Zero,IntPtr.Zero);return !sent;}
       var ok=GetDlgItem(win,1);
       if(ok==IntPtr.Zero)return true;
       EnumChildWindows(win,(edit,data)=>{
@@ -44,6 +45,6 @@ public static class Fixture {
 $deadline=(Get-Date).AddSeconds(12)
 do {
   Start-Sleep -Milliseconds 150
-  if ([Fixture]::Enter($ProcessId,$fake)) { exit 0 }
+  if ([Fixture]::Enter($ProcessId,$fake,$Git.IsPresent,$Cancel.IsPresent)) { exit 0 }
 } while ((Get-Date) -lt $deadline)
 throw 'No fixture-owned system prompt'
