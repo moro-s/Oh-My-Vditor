@@ -48,6 +48,9 @@ const messages = {
   pending:"上次提交结果不明，请先复核两端",state:"本机同步记录损坏，请先导出本机稿，再隔离重建",
   backup:"无法核验备份，请先导出本机稿并检查备份",loss:"文件大量减少，请核实远端目录",
   changed:"远端版本发生变化，请重新比较",selection:"选择无效，请重新比较",
+  joplin:"检测到 Joplin 同步数据，请换用专用前缀",region:"存储区域不匹配，请检查端点",
+  incomplete:"对象清单不完整，请检查分页或服务兼容性",omitted:"清单与对象不一致，请重新比较",
+  collision:"路径存在重名或大小写冲突",scope:"远端返回了范围外路径",redirect:"已阻止重定向，请检查端点",
   failed:"未能完成同步，请检查连接和文件后重试"
 };
 function code(reason:unknown){
@@ -74,7 +77,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
   const davWritable=ref(false);
   let loading=0;
   const gitBindings=new Map<string,string>();
-  async function connect(epoch:string,revision:string|null,git=false){
+  async function connect(epoch:string,revision:string|null,git=false,s3=false){
     const key=b.key;
     if(!key||epoch!==w.book||ports.get(key)?.endpoints.length)return;
     const run=++loading;
@@ -101,7 +104,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     const port=reuse?prior:davPort(()=>w.book!,revision);
     if(!reuse){
       ports.set(key,port);
-      states.set(key,empty("WebDAV"));
+      states.set(key,empty(s3?"S3":"WebDAV"));
       davWritable.value=false;
     }
     try{
@@ -110,6 +113,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
       davWritable.value=data.writable;
       info.value.last=data.last;
       if(data.pending)info.value.error=messages.pending;
+      else if(info.value.error===messages.busy||info.value.error===messages.pending)info.value.error="";
     }catch(e){
       if(run===loading&&epoch===w.book&&key===b.key)info.value.error=messages[code(e)];
     }
@@ -119,8 +123,8 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     davWritable.value=false;
     if(!epoch)return;
     try{
-      const data=await invoke<{revision:string|null;git:boolean}>("webdav_settings",{epoch,command:{action:"status"}});
-      if(run===loading)await connect(epoch,data.revision,data.git);
+      const data=await invoke<{revision:string|null;git:boolean;s3:boolean}>("webdav_settings",{epoch,command:{action:"status"}});
+      if(run===loading)await connect(epoch,data.revision,data.git,data.s3);
     }catch{ /* Settings displays configuration errors. */ }
   },{immediate:true});
   const status=computed(()=>!info.value.endpoint?"仅本地":info.value.endpoint==="Git"?(info.value.error|| (info.value.pending!==null?info.value.pending+" 项待处理":info.value.last?"Git 已核验":"Git 已绑定")):visible.value&&working.value?"同步中":
@@ -259,7 +263,7 @@ export const useSyncPanel=defineStore("syncPanel",()=>{
     await guarded(async()=>{
       const idForCommit=generation;
       record("running");
-      total.value=view.value?.resume?.targets.length??(projection&&info.value.endpoint==="WebDAV"?projection.order.length:projection?new Set([...plan.map(s=>s.path),...projection.order]).size:selected.length);
+      total.value=view.value?.resume?.targets.length??(projection&&["WebDAV","S3"].includes(info.value.endpoint)?projection.order.length:projection?new Set([...plan.map(s=>s.path),...projection.order]).size:selected.length);
       await session!.confirm({updates:true,confirm_deletes:deletes,selected:partial?selected:undefined,
         edits:projection?Object.keys(projection.edits):undefined});
       if(idForCommit!==generation)return;

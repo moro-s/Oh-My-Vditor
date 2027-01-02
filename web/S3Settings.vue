@@ -1,0 +1,128 @@
+<script setup lang="ts">
+import {watch} from "vue";
+import {onBeforeUnmount,onMounted,ref} from "vue";
+import {invoke} from "./persistence";
+import {useSyncPanel} from "./syncPanel";
+
+const {epoch}=defineProps<{epoch:string}>();
+const emit=defineEmits<{editing:[boolean];busy:[boolean];cancel:[]}>();
+const sync=useSyncPanel();
+const empty=()=>({endpoint:"",region:"us-east-1",bucket:"",prefix:"",virtual_host:true});
+type State={target:ReturnType<typeof empty>|null;revision:string|null;identity:string|null;
+  admitted:boolean;cleanup:boolean;ticket:string|null};
+const state=ref<State>(),draft=ref(empty()),edit=ref(false),confirming=ref(false),busy=ref(false);
+const message=ref(""),ticket=ref("");
+const messages:Record<string,string>={
+  invalid:"请核对 HTTPS 服务地址、区域、桶和专用前缀。地址不含桶名、路径或认证信息。",
+  path:"请填写相对前缀，去掉首尾斜杠。",credentials:"无法读取或保存 Windows 凭据。",
+  temporary:"暂不支持临时会话凭据。",account:"访问密钥 ID 格式不正确。",
+  denied:"无法访问该前缀，请检查凭据和列举权限。",missing:"找不到存储桶，请检查端点和桶名。",
+  region:"服务返回的区域与配置不一致。",redirect:"已阻止跳转，请检查区域和 HTTPS 地址。",
+  tls:"无法验证证书，请检查服务地址和证书。",incomplete:"对象清单不完整，请核对服务兼容性。",
+  joplin:"发现 Joplin 同步数据，请使用独立前缀。",collision:"对象路径存在重名或大小写冲突。",
+  stale:"验证已失效，请重新测试。",pending:"请先在同步窗口复核上次提交结果。",
+  disconnect:"更换目标或身份前请先断开原绑定。",backend:"请先断开其他同步方式。",
+  cancelled:"已取消，原配置未变。",unsafe:"条件请求未通过，保持只读。"
+};
+let request="",alive=true;
+const call=(action:string,data:object={})=>invoke<State>("s3_settings",{epoch,command:{action,...data}});
+function discard(){
+  if(request)void call("discard",{request}).catch(()=>{});
+  request=ticket.value="";
+}
+function reset(editing=false){
+  discard();
+  draft.value={...state.value?.target??empty()};
+  message.value="";
+  confirming.value=false;
+  edit.value=editing;
+  emit("editing",editing);
+}
+async function run(action:string){
+  if(busy.value)return;
+  busy.value=true;
+  message.value="";
+  try{
+    if(action==="cleanup"){
+      await invoke("webdav_settings",{epoch,command:{action:"cleanup"}});
+      action="status";
+    }
+    if(action==="test")request=crypto.randomUUID();
+    const result=await call(action,action==="test"?{target:draft.value,request}:
+      action==="save"?{ticket:ticket.value}:action==="status"?{}:{revision:state.value?.revision});
+    if(!alive)return;
+    if(action==="test"){
+      ticket.value=result.ticket!;
+      message.value="清单可读，请在两分钟内确认保存。";
+      return;
+    }
+    if(action==="save")request="";
+    state.value=result;
+    reset(action==="status"&&!result.revision);
+    if((result.revision&&action!=="status")||action==="disconnect")await sync.connect(epoch,result.revision,false,!!result.revision);
+    if(action==="save")message.value="已保存。点击「同步」比较已保存的文件。";
+    if(action==="disconnect")message.value="已断开，笔记和远端对象保持不变。";
+    if(action==="probe")message.value="条件写入检查通过，请重新比较。";
+  }catch(e){
+    if(action==="save")request="";
+    discard();
+    message.value=messages[String(e)]??"操作未完成，请检查连接和权限。";
+    if(alive&&action!=="status"){
+      try{
+        const latest=await call("status");
+        state.value=latest;
+        if(latest.revision)await sync.connect(epoch,latest.revision,false,true);
+      }catch{state.value=undefined;}
+    }
+  }finally{busy.value=false;}
+}
+watch(busy,value=>emit("busy",value));
+onMounted(()=>run("status"));
+onBeforeUnmount(()=>{alive=false;discard();});
+</script>
+<template>
+  <section id="s3" :aria-busy="busy">
+
+    <template v-if="state">
+      <fieldset :disabled="busy||sync.working">
+        <template v-if="edit">
+          <fieldset :disabled="!!ticket||!!state.target">
+            <label>服务端点<input v-model.trim="draft.endpoint" placeholder="https://s3.us-east-1.amazonaws.com" spellcheck="false"></label>
+            <label>区域<input v-model.trim="draft.region" spellcheck="false"></label>
+            <label>存储桶<input v-model.trim="draft.bucket" placeholder="my-notes" spellcheck="false"></label>
+            <label>专用前缀<input v-model.trim="draft.prefix" placeholder="notes/workspace" spellcheck="false"></label>
+            <label>寻址方式<select v-model="draft.virtual_host">
+              <option :value="true">虚拟主机式</option><option :value="false">路径式</option>
+            </select></label>
+          </fieldset>
+          <p>请勿使用 Joplin 目录。依次在 Windows 窗口输入密钥 ID 和私密访问密钥，暂不支持临时令牌。</p>
+          <div class="buttons"><button class="primary" v-if="ticket" @click="run('save')">确认保存绑定</button>
+          <button v-else class="primary" :disabled="!draft.endpoint||!draft.bucket||!draft.prefix||!draft.region" @click="run('test')">测试连接</button>
+          <button @click="reset();emit('cancel')">取消</button></div>
+        </template>
+        <template v-else-if="state.target">
+          <div class="line">服务端点<span>{{state.target.endpoint}}</span></div>
+          <div class="line">区域<span>{{state.target.region}} · {{state.target.virtual_host?"虚拟主机式":"路径式"}}</span></div>
+          <div class="line">存储桶<span>{{state.target.bucket}}</span></div>
+          <div class="line">专用前缀<span>{{state.target.prefix}}/</span></div>
+          <div class="line">身份指纹<span>{{state.identity}}</span></div>
+          <template v-if="confirming">
+            <p>断开后移除本机凭据，保留两端文件和历史记录。再次绑定需要重新比较。</p>
+            <button @click="run('disconnect')">确认断开</button><button @click="confirming=false">取消</button>
+          </template>
+          <template v-else>
+            <p v-if="!state.admitted">此部署尚未通过写入验收，目前只允许比较。</p>
+            <div class="buttons">
+              <button class="primary" @click="sync.compare()">{{sync.davWritable?"比较变更":"只读比较"}}</button>
+              <button v-if="state.admitted" @click="run('probe')">检查写入能力</button>
+              <button @click="reset(true)">更新凭据</button><button @click="confirming=true">断开绑定</button>
+            </div>
+          </template>
+          <button v-if="state.cleanup" @click="run('cleanup')">清理已停用的同步凭据</button>
+        </template>
+      </fieldset>
+    </template>
+    <button v-if="!busy&&!state" @click="run('status')">重新读取</button>
+    <p role="status" v-if="busy||message">{{busy?"正在检查…":message}}</p>
+  </section>
+</template>

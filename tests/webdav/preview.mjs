@@ -52,7 +52,7 @@ try{
       const ui=p.locator("#dav");
       const click=name=>ui.getByRole("button",{name,exact:true}).click();
       const system=(script,extra=[],input)=>execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/"+script+".ps1","-ProcessId",String(pid),...extra],{input,windowsHide:true,timeout:18000});
-      await click("配置 WebDAV");
+      await p.locator("#syncMethod").selectOption("WebDAV");
       for(const [i,value] of ["https://127.0.0.1:"+setup.port,"R",user].entries())await ui.locator("input").nth(i).fill(value);
       await click("测试连接");
       system("prompt",[],fake[user]+"\n");
@@ -92,7 +92,7 @@ try{
       }finally{
         await click("断开绑定");
         await click("确认断开");
-        await ui.getByText("配置 WebDAV").waitFor();
+        await p.locator("#syncMethod:enabled").waitFor();
         const [cleared]=await configs();
         assert.deepEqual(JSON.parse(cleared),{binding:null,retired:[]});
       }

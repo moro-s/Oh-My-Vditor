@@ -34,6 +34,11 @@ pub(super) struct Bridge {
     running: Arc<Mutex<Option<Running>>>,
 }
 impl Bridge {
+    pub(super) fn authorize_s3(&self, peer: &Remote, revision: Uuid) -> Result<()> {
+        *self.grant.lock().map_err(|_| "busy")? =
+            Some((revision.to_string(), hash(peer.root.as_str())));
+        Ok(())
+    }
     pub(super) fn discard(&self) {
         if let Ok(mut plan) = self.plan.lock() {
             *plan = None;
@@ -128,7 +133,7 @@ impl transfer::Guard for Observer {
                 .send(json!({"count":self.count}))
                 .map_err(|_| "cancelled");
         }
-        if !matches!(stage, "commit-local" | "submit" | "parent") {
+        if !matches!(stage, "commit-local" | "submit" | "parent" | "part") {
             return Ok(());
         }
         let id = Uuid::new_v4();
@@ -164,17 +169,42 @@ pub async fn webdav_sync(
     let _run = books.1.running.try_lock().map_err(|_| "busy")?;
     let bridge = &books.1.workspace;
     let (profile, local, _lock) = locked_profile(&books, &epoch)?;
-    let b = profile
-        .load()?
-        .binding
-        .filter(|b| b.credential == revision)
-        .ok_or("stale")?;
+    let cfg = profile.load()?;
+    if cfg.status().revision.as_deref() != Some(&revision) {
+        return Err("stale");
+    }
     if matches!(operation, Operation::Cancel) {
         bridge.discard();
         return Ok(Value::Null);
     }
-    let id = Uuid::parse_str(&b.id).map_err(|_| "binding")?;
-    let path = profile.dir.join(format!("dav-{}-{id}", profile.scope));
+    let offline = matches!(
+        operation,
+        Operation::Status | Operation::Rebuild | Operation::Export { .. }
+    );
+    let (id, backend, mut peer) = if let Some(b) = cfg.s3 {
+        (b.id, "s3", b.peer(&profile, offline)?)
+    } else {
+        let b = cfg.binding.ok_or("stale")?;
+        let password = if offline {
+            Default::default()
+        } else {
+            Windows.read(&profile.key(&slot(&b.draft, &revision)))?
+        };
+        (
+            Uuid::parse_str(&b.id).map_err(|_| "binding")?,
+            "dav",
+            Remote {
+                root: b.draft.normalize()?.1,
+                account: b.draft.account,
+                password,
+                client: http::system()?,
+                s3: None,
+            },
+        )
+    };
+    let path = profile
+        .dir
+        .join(format!("{backend}-{}-{id}", profile.scope));
     if !path.try_exists().map_err(|_| "state")? {
         std::fs::create_dir(&path).map_err(|_| "state")?;
     }
@@ -183,24 +213,11 @@ pub async fn webdav_sync(
         path,
         id: dir.id.clone(),
     };
-    let root = b.draft.normalize()?.1;
     let allowed = bridge.grant.lock().map_err(|_| "busy")?.as_ref()
-        == Some(&(revision.clone(), hash(root.as_str())));
-    let offline = matches!(
-        operation,
-        Operation::Status | Operation::Rebuild | Operation::Export { .. }
-    );
-    let password = if offline {
-        Default::default()
-    } else {
-        Windows.read(&profile.key(&slot(&b.draft, &revision)))?
-    };
-    let peer = Remote {
-        root,
-        account: b.draft.account,
-        password,
-        client: http::system()?,
-    };
+        == Some(&(revision.clone(), hash(peer.root.as_str())));
+    if let Some(bucket) = &mut peer.s3 {
+        bucket.writable = allowed;
+    }
     let mut session = transfer::Session::qualified(local, private, peer, id)?;
     session.folders = books
         .lock()

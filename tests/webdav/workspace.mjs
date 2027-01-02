@@ -62,7 +62,7 @@ async function desktop(id,test,options={}){
       const ui=p.locator("#dav");
       const click=name=>ui.getByRole("button",{name,exact:true}).click();
       const system=(script,extra=[],input)=>execFileSync("pwsh.exe",["-NoProfile","-NonInteractive","-File","tests/webdav/"+script+".ps1","-ProcessId",String(pid),...extra],{input,windowsHide:true,timeout:18000});
-      await click("配置 WebDAV");
+      await p.locator("#syncMethod").selectOption("WebDAV");
       for(const [i,value] of [service,directory,"A"].entries())await ui.locator("input").nth(i).fill(value);
       await click("测试连接");system("prompt",[],accounts.A+"\n");
       await click("确认保存绑定");
@@ -134,7 +134,7 @@ async function desktop(id,test,options={}){
           }
           if(!await ui.isVisible())await settings();
           await click("断开绑定");await click("确认断开");
-          await ui.getByText("配置 WebDAV").waitFor({timeout:12000});
+          await p.locator("#syncMethod:enabled").waitFor({timeout:12000});
         }catch(cleanup){
           const code=await p.evaluate(async({service,directory})=>{
             const call=command=>window.__TAURI__.core.invoke("webdav_settings",{epoch:space.book,command});

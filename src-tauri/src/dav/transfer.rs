@@ -54,6 +54,8 @@ pub(super) struct Outcome {
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 struct Intent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    multipart: Option<super::s3::Upload>,
     id: Uuid,
     path: String,
     to_server: bool,
@@ -112,7 +114,7 @@ pub(super) fn can_leave(dir: &std::path::Path) -> Result<()> {
     if state.schema != 2 || hash(serde_json::to_vec(&state).map_err(|_| "state")?) != sum {
         return Err("state");
     }
-    if state.unverified() {
+    if state.unverified() || state.batch.is_some() {
         return Err("pending");
     }
     Ok(())
@@ -169,6 +171,9 @@ fn links(path: &str, bytes: &[u8]) -> Result<Paths> {
 
 impl Remote {
     async fn file_version(&self, path: &str) -> Result<Item> {
+        if let Some(bucket) = &self.s3 {
+            return bucket.head(&self.client, path).await;
+        }
         let mut rows = self.props(path, false, false).await?;
         let item = rows.remove(path).ok_or("missing")?;
         strong(&item)?;
@@ -180,12 +185,7 @@ impl Remote {
         if item.bytes != Some(expected.bytes) {
             return Err("changed");
         }
-        let mut response = self
-            .request("GET", path, false)?
-            .header("If-Match", version)
-            .send()
-            .await
-            .map_err(http::transport)?;
+        let mut response = self.read_file(path, Some(version)).await?;
         remote::status(&response, &[200])?;
         remote::original(&response)?;
         if remote::tag(&response)? != Some(version) {
@@ -205,6 +205,9 @@ impl Remote {
     }
 
     async fn parents(&self, path: &str, guard: &mut impl Guard) -> Result<()> {
+        if self.s3.is_some() {
+            return Ok(());
+        }
         self.props("", true, false).await?;
         for (i, _) in path.match_indices('/') {
             let dir = &path[..i];
@@ -523,7 +526,8 @@ impl Session {
                 }
             }
         }
-        if steps.len() >= 16
+        if self.remote.s3.is_none()
+            && steps.len() >= 16
             && steps
                 .iter()
                 .all(|s| s.action == Action::Upload && s.expected.remote.is_none())
@@ -679,6 +683,7 @@ impl Session {
                     self.remote.missing(path).await?;
                     guard.check("submit", path)?;
                     frame.state.awaiting.push(Intent {
+                        multipart: None,
                         id: Uuid::new_v4(),
                         path: path.clone(),
                         to_server: true,
@@ -805,6 +810,7 @@ impl Session {
                 )?;
             }
             frame.state.pending = Some(Intent {
+                multipart: None,
                 id,
                 path: path.clone(),
                 to_server,
@@ -861,29 +867,61 @@ impl Session {
                 }
                 return Ok(version.cloned());
             }
-            let mut req = peer.request(if deletion { "DELETE" } else { "PUT" }, path, false)?;
-            req = match version {
-                Some(item) => req.header("If-Match", strong(item)?),
-                None if !deletion => req.header("If-None-Match", "*"),
-                None => return Err("missing"),
-            };
-            if !deletion {
-                req = req.body(local);
-            }
-            ambiguous = true;
-            let response = req.send().await.map_err(http::transport)?;
-            if matches!(
-                response.status().as_u16(),
-                401 | 403 | 409 | 412 | 423 | 429
-            ) {
-                ambiguous = false;
-            }
-            let success: &[u16] = if deletion || version.is_some() {
-                &[200, 204]
+            let response_tag = if let Some(bucket) = &peer.s3 {
+                let prior = version.map(strong).transpose()?;
+                ambiguous = true;
+                let result = bucket
+                    .change(
+                        &peer.client,
+                        path,
+                        prior,
+                        (!deletion).then_some(local),
+                        |task| {
+                            frame.state.pending.as_mut().ok_or("state")?.multipart =
+                                Some(task.clone());
+                            self.save(&frame.state)?;
+                            guard.check("part", path)
+                        },
+                    )
+                    .await;
+                if matches!(
+                    result,
+                    Err("changed" | "denied" | "auth" | "later" | "parent")
+                ) && frame
+                    .state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|p| p.multipart.is_none())
+                {
+                    ambiguous = false
+                }
+                result?
             } else {
-                &[201]
+                let mut req = peer.request(if deletion { "DELETE" } else { "PUT" }, path, false)?;
+                req = match version {
+                    Some(item) => req.header("If-Match", strong(item)?),
+                    None if !deletion => req.header("If-None-Match", "*"),
+                    None => return Err("missing"),
+                };
+                if !deletion {
+                    req = req.body(local);
+                }
+                ambiguous = true;
+                let response = req.send().await.map_err(http::transport)?;
+                if matches!(
+                    response.status().as_u16(),
+                    401 | 403 | 409 | 412 | 423 | 429
+                ) {
+                    ambiguous = false;
+                }
+                let success: &[u16] = if deletion || version.is_some() {
+                    &[200, 204]
+                } else {
+                    &[201]
+                };
+                remote::status(&response, success)?;
+                remote::tag(&response)?.map(str::to_owned)
             };
-            remote::status(&response, success)?;
             guard.check("readback", path)?;
             if deletion {
                 peer.missing(path).await?;
@@ -892,7 +930,7 @@ impl Session {
                 let updated = peer
                     .written(path, version, expected.as_ref().ok_or("source")?)
                     .await?;
-                if let Some(tag) = remote::tag(&response)?.filter(|tag| listing::strong(tag)) {
+                if let Some(tag) = response_tag.as_deref().filter(|tag| listing::strong(tag)) {
                     if tag != strong(&updated)? {
                         return Err("changed");
                     }

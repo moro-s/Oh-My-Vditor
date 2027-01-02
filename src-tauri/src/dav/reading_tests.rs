@@ -67,6 +67,7 @@ fn scenario<F: AsyncFn(&dyn Fn(&str) -> Remote, &serde_json::Value)>(test: F) ->
                 &setup["edge"]
             };
             Remote {
+                s3: None,
                 client: client.clone(),
                 root: format!("https://127.0.0.1:{port}/{case}").parse().unwrap(),
                 account: "A".into(),

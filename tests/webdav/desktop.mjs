@@ -86,8 +86,8 @@ async function boundary(){
     await select(p,book);
     await local(p);
     await p.locator("#sync").click();
-    await p.locator("#dav").getByText("配置 WebDAV",{exact:true}).waitFor();
-    assert.match(await p.locator("#dav").innerText(),/仅本地/);
+    await p.locator("#syncMethod:enabled").waitFor();
+    assert.equal(await p.locator("#syncMethod").inputValue(),"");
     await p.keyboard.press("Escape");
   },{prepare:async dir=>{
     await register(dir,{a,b});

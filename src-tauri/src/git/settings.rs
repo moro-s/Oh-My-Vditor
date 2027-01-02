@@ -242,7 +242,7 @@ pub(super) struct Session {
     preview: Option<preview::Session>,
 }
 fn ensure(cfg: &Config, revision: Option<Uuid>, verify: bool) -> Result<()> {
-    if cfg.binding.is_some() {
+    if cfg.binding.is_some() || cfg.s3.is_some() {
         return Err("backend");
     }
     if cfg.git.as_ref().map(|b| b.id) != revision {
@@ -376,6 +376,7 @@ pub async fn git_settings(
             }
             gate.workspace.reset();
             *gate.state.lock().map_err(|_| "busy")? = Default::default();
+            *gate.s3.lock().map_err(|_| "busy")? = Default::default();
             return commit(&profile, profile.load()?, Some(candidate), &Windows);
         }
         Command::Disconnect { revision } => {

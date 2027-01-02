@@ -192,6 +192,7 @@ fn main() {
             library::dav::git_settings::git_settings,
             library::dav::git_settings::preview::git_preview,
             library::dav::webdav_settings,
+            library::dav::s3::settings::s3_settings,
             library::dav::webdav_inspect,
             library::dav::workspace::webdav_sync,
             library::dav::workspace::webdav_signal,

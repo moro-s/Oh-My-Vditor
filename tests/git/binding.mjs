@@ -31,7 +31,7 @@ const click=(p,name)=>ui(p).getByRole("button",{name,exact:true}).click();
 const open=async(p,name="A")=>{
   await pick(p,root+"\\"+name);
   await p.locator("#sync").click();
-  await ui(p).locator("fieldset").waitFor();
+  await p.locator("#syncMethod").waitFor();
   return epoch(p);
 };
 const files=async()=>(await readdir(profile)).filter(s=>/^dav-v1-.*\.json$/.test(s)).map(s=>join(profile,s));
@@ -111,7 +111,7 @@ try{
       assert.equal((await git(p,e,"status")).revision,null);
       for(const menu of [true,false]){
         await via(p,menu);
-        await ui(p).getByText("配置 Git").waitFor();
+        await p.locator("#syncMethod:enabled").waitFor();
         await p.keyboard.press("Escape");
         await p.locator("#syncPrefs").waitFor({state:"hidden"});
       }
@@ -139,7 +139,7 @@ try{
     process.env.M0_TEST_EXE=regular;
     await runDesktop(async p=>{
       const e=await open(p);
-      await click(p,"配置 Git");
+      await p.locator("#syncMethod").selectOption("Git");
       for(const [i,value] of ["notes","demo","Fixture","fixture@example.invalid"].entries())
         await ui(p).locator("input").nth(i).fill(value);
       console.log("GT02.3 观察 Windows 授权窗口，核对 Git、回环地址和 demo，无需输入，点取消。");
@@ -161,7 +161,7 @@ try{
       assert.equal(repo.unborn,false);
       for(const extra of [{path:a},{url:origin},{args:["status"]}])
         await assert.rejects(invoke(p)("git_settings",{epoch:e,command:{action:"status"},...extra}),/denied/);
-      await click(p,"配置 Git");
+      await p.locator("#syncMethod").selectOption("Git");
       await ui(p).getByText("refs/heads/notes",{exact:true}).waitFor();
       for(const [i,value] of ["notes","demo","Fixture","fixture@example.invalid"].entries())await ui(p).locator("input").nth(i).fill(value);
       assert.ok(await ui(p).evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -204,11 +204,11 @@ try{
       await assert.rejects(save(p,e,cancel.ticket),/stale/);
       assert.deepEqual(await files(),[]);
       console.log("PASS GT02 errors, initial confirmation, discarded ticket");
-      await click(p,"配置 Git");
+      await p.locator("#syncMethod").selectOption("Git");
       for(const [i,value] of ["notes","demo","Fixture","fixture@example.invalid"].entries())await ui(p).locator("input").nth(i).fill(value);
       await click(p,"测试连接");prompt(pid);
       await click(p,"确认保存绑定");
-      await ui(p).getByText("Git · 已绑定").waitFor();
+      await ui(p).getByText("断开绑定").waitFor();
       assert.equal(await p.locator("#syncStatus").innerText(),"Git 已绑定");
       const s=await git(p,e,"status");
       assert.equal(s.identity,"d***");assert.equal(s.reference,"refs/heads/notes");
@@ -302,11 +302,11 @@ try{
         assert.notEqual(changed.revision,originalBinding.revision);
         await click(p,"断开绑定");
         await click(p,"确认断开");
-        await ui(p).getByText("配置 Git").waitFor();
-        await p.locator("#dav").getByText("配置 WebDAV").click();
+        await p.locator("#syncMethod:enabled").waitFor();
+        await p.locator("#syncMethod").selectOption("WebDAV");
         assert.ok(!await ui(p).isVisible());
         await p.locator("#dav").getByText("取消",{exact:true}).click();
-        await ui(p).getByText("配置 Git").waitFor();
+        await p.locator("#syncMethod:enabled").waitFor();
         await verify();
       }finally{
         await writeFile(config,original);

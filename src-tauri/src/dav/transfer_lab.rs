@@ -79,6 +79,7 @@ impl Grant {
         .with_root_certificates(roots)
         .with_no_client_auth();
         let remote = Remote {
+            s3: None,
             client: http::client(config)?,
             root: format!("https://127.0.0.1:{}/R/{}", self.port, self.case)
                 .parse()

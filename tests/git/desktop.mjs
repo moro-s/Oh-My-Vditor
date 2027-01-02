@@ -45,6 +45,7 @@ try{
     const runtime=await send("git_runtime",{epoch});
     assert.deepEqual(Object.keys(runtime).sort(),["minimum","supported","version"]);
     await p.locator("#sync").click();
+    await p.locator("#syncMethod").selectOption("Git");
     const box=p.locator(scope);
     await box.locator("button").click();
     await box.getByText(runtime.supported?/版本符合要求/:/安装或升级/).waitFor();
@@ -70,6 +71,7 @@ try{
       await p.waitForFunction(()=>document.querySelector("#state").innerText==="已保存");
       assert.equal(await readFile(file,"utf8"),content);
       await p.locator("#sync").click();
+    await p.locator("#syncMethod").selectOption("Git");
     }
     assert.equal(await p.locator("#syncStatus").innerText(),"仅本地");
   },{prepare:profile=>register(profile,{a:dir})});

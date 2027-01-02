@@ -22,6 +22,7 @@ const MAX_ENTRIES: usize = 50_000;
 const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
 
 pub(super) struct Remote {
+    pub s3: Option<super::s3::Bucket>,
     pub client: Client,
     pub root: Url,
     pub account: String,
@@ -87,6 +88,9 @@ pub(super) fn original(response: &Response) -> Result<()> {
 }
 impl Remote {
     pub(super) fn request(&self, method: &str, path: &str, dir: bool) -> Result<RequestBuilder> {
+        if self.s3.is_some() {
+            return Err("unsupported");
+        }
         let mut url = self.root.clone();
         if !path.is_empty() {
             scope::validate(path)?;
@@ -160,6 +164,16 @@ impl Remote {
         self.props("", true, false).await?;
         Ok(())
     }
+    pub(super) async fn read_file(&self, path: &str, version: Option<&str>) -> Result<Response> {
+        if let Some(bucket) = &self.s3 {
+            return bucket.get(&self.client, path, version.ok_or("weak")?).await;
+        }
+        let mut req = self.request("GET", path, false)?;
+        if let Some(v) = version {
+            req = req.header("If-Match", v)
+        }
+        req.send().await.map_err(http::transport)
+    }
     async fn fetch(
         &self,
         path: &str,
@@ -168,11 +182,7 @@ impl Remote {
     ) -> Result<Content> {
         let size = item.bytes.ok_or("size")?;
         let version = item.tag.as_deref().filter(|v| strong(v));
-        let mut req = self.request("GET", path, false)?;
-        if let Some(v) = version {
-            req = req.header("If-Match", v)
-        }
-        let mut r = req.send().await.map_err(http::transport)?;
+        let mut r = self.read_file(path, version).await?;
         status(&r, &[200])?;
         original(&r)?;
         if version.is_some() && tag(&r)? != version || r.content_length().is_some_and(|n| n != size)
@@ -246,6 +256,9 @@ impl Remote {
 
     // A reported absence alone is insufficient, even for a known path.
     pub(super) async fn missing(&self, path: &str) -> Result<()> {
+        if let Some(bucket) = &self.s3 {
+            return bucket.missing(&self.client, path).await;
+        }
         match self.props(path, false, false).await {
             Err("missing") => (),
             Err(e) => return Err(e),
@@ -274,7 +287,12 @@ impl Remote {
         verified: Option<&BTreeMap<String, String>>,
         siblings: bool,
     ) -> Result<Preview> {
-        self.check_root().await?;
+        let objects = if let Some(bucket) = &self.s3 {
+            Some(bucket.inventory(&self.client).await?)
+        } else {
+            self.check_root().await?;
+            None
+        };
         let mut names = Names::default();
         for p in local.dirs.keys().filter(|p| !p.is_empty()) {
             names.register(p, true)?;
@@ -295,7 +313,11 @@ impl Remote {
         let mut total = 0;
         while let Some(parent) = queue.pop_front() {
             at.clone_from(&parent);
-            let mut rows = self.props(&parent, true, true).await?;
+            let mut rows = if let Some(objects) = &objects {
+                objects.clone()
+            } else {
+                self.props(&parent, true, true).await?
+            };
             rows.remove(&parent);
             count += rows.len();
             if count > MAX_ENTRIES {
@@ -303,7 +325,7 @@ impl Remote {
             }
             for (path, item) in rows {
                 at.clone_from(&path);
-                if scope::excluded(path.rsplit('/').next().unwrap()) {
+                if path.split('/').any(scope::excluded) {
                     skipped.insert(path, "excluded");
                     continue;
                 }
@@ -312,7 +334,9 @@ impl Remote {
                     if path.split('/').count() > 32 {
                         return Err("depth");
                     }
-                    queue.push_back(path);
+                    if objects.is_none() {
+                        queue.push_back(path);
+                    }
                     continue;
                 }
                 let bytes = item.bytes.ok_or("size")?;
@@ -377,7 +401,8 @@ impl Remote {
             // A verified checkpoint may be reused only after a complete
             // fresh enumeration with the very same strong validator and size.
             if let Some(old) = base.get(&path).and_then(|c| c.content()) {
-                if !collect
+                if self.s3.is_none()
+                    && !collect
                     && item.bytes == Some(old.bytes)
                     && item.tag.as_deref().is_some_and(strong)
                     && verified.and_then(|m| m.get(&path)) == item.tag.as_ref()
@@ -422,6 +447,11 @@ impl Remote {
             at.clone_from(&path);
             remote.insert(path.clone(), self.fetch(&path, &item, None).await?);
             versions.insert(path, item);
+        }
+        if let (Some(bucket), Some(before)) = (&self.s3, objects) {
+            if before != bucket.inventory(&self.client).await? {
+                return Err("changed");
+            }
         }
         let inventory = Inventory::complete(remote.iter().map(|(p, c)| Ok((p.as_str(), c))));
         let plan = compare::plan(base, local.inventory(), inventory)?;

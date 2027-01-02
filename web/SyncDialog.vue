@@ -28,7 +28,7 @@ const blocked=computed(()=>!s.view?.writable||s.working||(!chosen.value.length&&
   (full.value?!!s.review?.pending.length||!!Object.keys(s.review?.edits??{}).length&&!approved.value:
     picked.value.some(st=>remove(st)||st.action==="conflict"))||
   (!resolving.value&&picked.value.some(st=>remove(st)&&!deletes.value.includes(st.path))));
-const resolving=computed(()=>s.info.endpoint==="WebDAV"&&full.value&&(s.review||s.view?.resume));
+const resolving=computed(()=>["WebDAV","S3"].includes(s.info.endpoint)&&full.value&&(s.review||s.view?.resume));
 const why:Record<string,string>={
   added_local:"本机新增",added_remote:"远端新增",modified_local:"本机修改",modified_remote:"远端修改",
   removed_local:"本机已删除",removed_remote:"远端已删除",concurrent_add:"同名新增",concurrent_edit:"两端均修改",
@@ -188,7 +188,7 @@ function bytes(st:Step){
           </template>
         </template>
         <section v-if="skipped.length"><strong>已跳过 {{skipped.length}} 项</strong>
-          <button v-if="s.view.writable&&s.info.endpoint==='WebDAV'&&skipped.some(x=>x.reason==='confirmation')"
+          <button v-if="s.view.writable&&['WebDAV','S3'].includes(s.info.endpoint)&&skipped.some(x=>x.reason==='confirmation')"
             :disabled="s.working||!!s.review||!!s.view.resume" @click="s.compare(false,true)">纳入笔记引用的同目录图片并重新比较</button>
           <p class="path" v-for="item in skipped" :key="item.side+item.path">{{item.side==="local"?"本机":"远端"}} · {{item.path}} · {{reasons[item.reason]||"已排除"}}</p>
         </section>
@@ -213,7 +213,7 @@ function bytes(st:Step){
           <button v-if="s.canExport" :disabled="s.working" @click="s.exportLocal()">导出本机已保存稿</button>
           <button :disabled="s.working" @click="s.repair('rebuild')">隔离并重建</button>
         </template>
-        <button class="primary" v-if="s.error==='pending'||s.error==='unknown-result'" :disabled="s.working" @click="s.repair('recover')">复核提交结果</button>
+        <button class="primary" v-if="s.error==='pending'||s.error==='unknown-result'" :disabled="s.working" @click="s.repair('recover')">{{s.info.endpoint==='S3'?'复核并清理本次未完成的分段':'复核提交结果'}}</button>
         <button class="primary" v-else-if="s.stage==='failed'||s.stage==='partial'" :disabled="s.working"
           @click="s.error==='rescan'?s.retryScan():s.compare(s.error==='unsaved')">{{s.error==="rescan"?"重新扫描":s.error==="unsaved"?"保存并比较":"重新比较"}}</button>
       </div>

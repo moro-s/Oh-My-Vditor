@@ -9,6 +9,7 @@ mod probe;
 #[cfg(test)]
 mod reading_tests;
 mod remote;
+pub mod s3;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -51,11 +52,14 @@ struct Config {
     binding: Option<Binding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     git: Option<git_settings::Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    s3: Option<s3::settings::Binding>,
     retired: Vec<String>,
 }
 #[derive(Serialize)]
 pub struct Status {
     git: bool,
+    s3: bool,
     read_only: bool,
     draft: Option<Draft>,
     revision: Option<String>,
@@ -66,9 +70,14 @@ impl Config {
     fn status(&self) -> Status {
         Status {
             git: self.git.is_some(),
+            s3: self.s3.is_some(),
             read_only: false,
             draft: self.binding.as_ref().map(|b| b.draft.clone()),
-            revision: self.binding.as_ref().map(|b| b.credential.clone()),
+            revision: self
+                .binding
+                .as_ref()
+                .map(|b| b.credential.clone())
+                .or_else(|| self.s3.as_ref().map(|b| b.revision.to_string())),
             cleanup: !self.retired.is_empty(),
             ticket: None,
         }
@@ -92,6 +101,7 @@ struct Session {
 pub(super) struct Gate {
     state: Arc<Mutex<Session>>,
     git: Arc<Mutex<git_settings::Session>>,
+    s3: Arc<Mutex<s3::settings::Session>>,
     workspace: workspace::Bridge,
     running: tokio::sync::Mutex<()>,
 }
@@ -130,7 +140,9 @@ impl Profile {
         self.dir.join(format!("dav-v1-{}.json", self.scope))
     }
     fn key(&self, id: &str) -> String {
-        let backend = if id.starts_with("git-") {
+        let backend = if id.starts_with("s3-") {
+            "S3"
+        } else if id.starts_with("git-") {
             "Git"
         } else {
             "WebDAV"
@@ -156,10 +168,23 @@ impl Profile {
         if cfg
             .retired
             .iter()
-            .map(|id| id.strip_prefix("git-").unwrap_or(id))
+            .map(|id| {
+                id.strip_prefix("git-")
+                    .or_else(|| id.strip_prefix("s3-"))
+                    .unwrap_or(id)
+            })
             .any(|id| id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()))
         {
             return Err("local");
+        }
+        if let Some(s3) = &cfg.s3 {
+            if cfg.binding.is_some()
+                || cfg.git.is_some()
+                || !s3.valid()
+                || cfg.retired.contains(&s3.slot())
+            {
+                return Err("local");
+            }
         }
         if let Some(git) = &cfg.git {
             if cfg.binding.is_some() || !git.valid(&self.scope) || cfg.retired.contains(&git.slot())
@@ -193,7 +218,7 @@ impl Profile {
         remove: bool,
         store: &impl Store,
     ) -> Result<Status> {
-        if cfg.git.is_some() {
+        if cfg.git.is_some() || cfg.s3.is_some() {
             return Err("backend");
         }
         if let Some(old) = &cfg.binding {
@@ -293,7 +318,8 @@ impl Gate {
             .running
             .try_lock()
             .map_err(|_| "正在检查连接或同步，请稍后切换工作区".to_string())?;
-        self.workspace.discard();
+        self.workspace.reset();
+        *self.s3.lock().map_err(|_| "S3 服务不可用")? = Default::default();
         *self.git.lock().map_err(|_| "Git 服务不可用")? = git_settings::Session::default();
         *self.state.lock().map_err(|_| "凭据服务不可用")? = Session::default();
         Ok(lock)
@@ -362,6 +388,7 @@ pub async fn webdav_settings(
             (binding, request, Some((revision, secret)))
         }
         Command::Save { ticket } => {
+            *gate.s3.lock().map_err(|_| "busy")? = Default::default();
             gate.workspace.reset();
             let p = gate
                 .state
@@ -396,7 +423,7 @@ pub async fn webdav_settings(
     };
     let (draft, url) = draft.normalize()?;
     let revision = with_profile(&books, &epoch, |_, cfg| {
-        if cfg.git.is_some() {
+        if cfg.git.is_some() || cfg.s3.is_some() {
             Err("backend")
         } else {
             Ok(cfg.status().revision)
@@ -471,6 +498,7 @@ pub async fn webdav_inspect(
     let (_, url) = binding.draft.normalize()?;
     let password = Windows.read(&profile.key(&slot(&binding.draft, &revision)))?;
     let peer = remote::Remote {
+        s3: None,
         client: http::system()?,
         root: url,
         account: binding.draft.account,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {watch} from "vue";
 import {computed,nextTick,onBeforeUnmount,onMounted,reactive,ref} from "vue";
 import {invoke} from "./persistence";
 import GitPreview from "./GitPreview.vue";
@@ -34,7 +35,7 @@ function leavePreview(action:()=>void){
   if(previewPanel.value)previewPanel.value.guardLeave(action);
   else action();
 }
-const emit=defineEmits<{editing:[boolean]}>();
+const emit=defineEmits<{editing:[boolean];busy:[boolean];cancel:[]}>();
 const sync=useSyncPanel(),state=ref<State>(),repo=ref<Repo>(),busy=ref(false),confirming=ref(false);
 const ticket=ref(""),initial=ref(false),accept=ref(false),message=ref(""),feedback=ref<HTMLElement>();
 const draft=reactive({fingerprint:"",remote:"",branch:"",account:"",author:"",email:""});
@@ -53,7 +54,8 @@ function reset(){
   emit("editing",false);
 }
 onBeforeUnmount(()=>{alive=false;discard();});
-onMounted(()=>run("status"));
+watch(busy,value=>emit("busy",value));
+onMounted(async()=>{await run("status");if(alive&&state.value&&!state.value.revision)await run("inspect")});
 async function run(action:string){
   if(busy.value)return;
   message.value="";
@@ -79,6 +81,7 @@ async function run(action:string){
       initial.value=data.initial;
       message.value="已读取远端引用，写入权限未验证。请在两分钟内确认。";
     }else if(action!=="status"){
+      if(action==="save")request="";
       reset();
       void sync.connect(epoch,null,!!data.revision);
       message.value=action==="cleanup"?"已检查停用凭据。":action==="disconnect"?"已断开，仓库和历史保留。":action==="save"?"已绑定，未传输笔记。":
@@ -102,9 +105,9 @@ async function run(action:string){
 </script>
 <template>
   <section id="gitSettings" :aria-busy="busy">
-    <fieldset v-if="state" :disabled="busy">
+
+    <fieldset v-if="state" :disabled="busy||sync.working">
       <template v-if="repo">
-        <strong>绑定 Git 仓库</strong>
         <p>本地 · refs/heads/{{repo.branch}} · {{repo.format}}{{repo.unborn?" · 尚无提交":""}}</p>
         <label>远端<select v-model="draft.remote" :disabled="!!ticket"><option v-for="(_,name) in repo.remotes" :key="name">{{name}}</option></select></label>
         <p>{{url}}</p>
@@ -115,25 +118,25 @@ async function run(action:string){
         <label>提交邮箱<input v-model.trim="draft.email" :disabled="!!ticket" type="email"></label>
         <p>请在 Windows 授权窗口核对地址并输入应用令牌。仓库读者可见内容、署名、邮箱和历史，删除文件不会清除历史。</p>
         <label v-if="initial" class="consent"><input type="checkbox" v-model="accept">确认初建分支。本次仅绑定，不创建引用。</label>
-        <div>
+        <div class="buttons">
           <button v-if="ticket" class="primary" :disabled="initial&&!accept" @click="run('save')">确认保存绑定</button>
           <button v-else class="primary" :disabled="!draft.account||!draft.branch||!draft.author||!draft.email" @click="run('test')">测试连接</button>
-          <button @click="reset">取消</button>
+          <button @click="reset();emit('cancel')">取消</button>
         </div>
       </template>
       <template v-else-if="state.revision">
-        <strong>Git · 已绑定</strong>
-        <p>{{state.remote}} · {{state.url}}</p><p>{{state.reference}}</p>
-        <p>授权账号 {{state.identity}} · 提交署名 {{state.author}} &lt;{{state.email}}&gt;</p>
-        <p>最近核验成功 · {{state.last?new Date(state.last*1000).toLocaleString():"暂无"}}</p>
+        <div class="line">远端<span>{{state.remote}} · {{state.url}}</span></div>
+        <div class="line">目标分支<span>{{state.reference}}</span></div>
+        <div class="line">授权账号<span>{{state.identity}}</span></div>
+        <div class="line">提交署名<span>{{state.author}} &lt;{{state.email}}&gt;</span></div>
         <p v-if="state.compare_again&&!state.pending">有变更待重新比较</p>
         <GitPreview ref="previewPanel" v-if="(!state.pending||state.recovery)&&!confirming" :key="state.revision" :epoch="epoch"
           :revision="state.revision" :can-verify="!!state.last" :recovery="state.recovery" @refresh="run('status')"/>
         <p v-if="state.pending&&!state.recovery">上次推送尚未核验，请先检查原连接。</p>
-        <button v-if="state.cleanup&&!confirming" @click="run('cleanup')">清理已停用的 Git 和 WebDAV 凭据</button>
+        <button v-if="state.cleanup&&!confirming" @click="run('cleanup')">清理已停用的同步凭据</button>
         <template v-if="confirming">
           <p>将移除本机对应凭据，保留仓库、历史和本地文件。</p>
-          <div><button @click="run('disconnect')">确认断开</button><button @click="reset">取消</button></div>
+          <div><button @click="run('disconnect')">确认断开</button><button @click="reset();emit('cancel')">取消</button></div>
         </template>
         <div v-else>
           <button v-if="!state.recovery" @click="run('recheck')">检查已存连接</button>
@@ -141,22 +144,12 @@ async function run(action:string){
           <button :disabled="state.pending" @click="leavePreview(()=>confirming=true)">断开绑定</button>
         </div>
       </template>
-      <button v-else @click="run('inspect')">配置 Git</button>
+      <div class="buttons" v-else-if="!busy">
+        <button @click="run('inspect')">重新检查仓库</button>
+        <button @click="emit('cancel')">取消</button>
+      </div>
     </fieldset>
-    <p ref="feedback" role="status">{{busy?"正在检查…":message}}</p>
+    <button v-if="!busy&&!state" @click="run('status')">重新读取</button>
+    <p v-if="message||busy" ref="feedback" role="status">{{busy?"正在检查…":message}}</p>
   </section>
 </template>
-<style scoped>
-#gitSettings{margin-top:10px;overflow-wrap:anywhere}
-fieldset{border:0;padding:0;margin:0;min-width:0}
-p{color:var(--muted);margin:6px 0}
-#gitSettings label{display:grid;grid-template-columns:6em minmax(0,1fr);align-items:center;margin:7px 0}
-#gitSettings label.consent,div{display:flex;gap:8px;align-items:center;justify-content:flex-start}
-div{flex-wrap:wrap}
-input,select{min-width:0;background:var(--soft);color:inherit;border:1px solid var(--line);padding:6px;border-radius:5px}
-#content #gitSettings select{width:100%}
-input[type=checkbox]{width:16px;height:16px}
-button{padding:6px 10px;background:var(--soft);color:var(--accent)}
-#gitSettings button.primary{background:var(--accent);color:var(--top)}
-button:disabled{opacity:.55}
-</style>

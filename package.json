@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "test:s3": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --bin oh-my-vditor s3_ -- --include-ignored --skip s3_independent --test-threads=1",
+    "test:s3:service": "cargo test --manifest-path src-tauri/Cargo.toml --offline --locked --bin oh-my-vditor s3_independent -- --ignored --nocapture",
+    "test:s3:desktop": "node tests/s3/desktop.mjs",
     "test:m6:baseline": "node tests/m6/baseline.mjs",
     "test:m6:audit": "node tests/m6/audit.mjs",
     "test:m6:environment": "node tests/m6/environment.mjs",

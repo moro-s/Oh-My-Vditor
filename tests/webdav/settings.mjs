@@ -24,10 +24,10 @@ const button=(p,name)=>ui(p).getByRole("button",{name,exact:true}).click();
 async function open(p){
   await p.locator('#tools [title=全局设置]').click();
   await p.locator("#tabs").getByText("同步",{exact:true}).click();
-  await ui(p).locator("fieldset").waitFor();
+  await p.locator("#syncMethod").waitFor();
 }
 async function configure(p,service,folder,user){
-  await button(p,"配置 WebDAV");
+  await p.locator("#syncMethod").selectOption("WebDAV");
   for(const [i,value] of [service,folder,user].entries())await ui(p).locator("input").nth(i).fill(value);
   assert.equal(await p.locator('input[type="password"]').count(),0);
   assert.ok(await ui(p).evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -102,8 +102,8 @@ try{
     await p.keyboard.press("Escape");
     await pick(p,"\\乙");
     await open(p);
-    await ui(p).getByText("配置 WebDAV").waitFor();
-    assert.ok(!(await ui(p).innerText()).includes("项目 甲"));
+    await p.locator("#syncMethod:enabled").waitFor();
+    assert.ok(!(await p.locator("#syncPrefs").innerText()).includes("项目 甲"));
     console.log("test → confirm → switch OK");
   },{args,prepare:dir=>{profile=dir;return prepare(dir);},afterRestart:async p=>{
     await pick(p,"\\甲");
@@ -116,7 +116,7 @@ try{
     assert.deepEqual(await configs(),before);
     await button(p,"断开绑定");
     await button(p,"确认断开");
-    await ui(p).getByText("配置 WebDAV").waitFor();
+    await p.locator("#syncMethod:enabled").waitFor();
     const [cleared]=await configs();
     assert.deepEqual(JSON.parse(cleared),{binding:null,retired:[]});
     await p.keyboard.press("Escape");

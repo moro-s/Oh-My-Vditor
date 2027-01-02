@@ -78,8 +78,8 @@ async function entrance(ctx,kind){
     if(i<2){
       await until(p,()=>!!document.querySelector("#syncPrefs"));
       if(!i)await p.locator("#syncPrefs").getByText(/请先打开笔记库/).waitFor();
-      else await p.locator("#dav").getByText("配置 WebDAV").waitFor();
-      await prompt(p,guide+"核对"+(i?"配置 WebDAV":"请先打开笔记库")+"提示，按 Esc 关闭");
+      else await p.locator("#syncMethod:enabled").waitFor();
+      await prompt(p,guide+"核对"+(i?"同步方式为仅本地":"请先打开笔记库")+"提示，按 Esc 关闭");
       await until(p,()=>!document.querySelector(".preferences"));
     }else{
       await until(p,()=>panel.visible&&panel.stage==="preview"&&!panel.working);

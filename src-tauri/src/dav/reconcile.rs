@@ -196,6 +196,18 @@ impl Session {
             .cloned()
             .collect::<Vec<_>>();
         for op in &intents {
+            if let Some(task) = &op.multipart {
+                let bucket = self
+                    .remote
+                    .s3
+                    .as_ref()
+                    .filter(|b| b.writable && op.to_server)
+                    .ok_or("unsupported")?;
+                let size = op.expected.as_ref().ok_or("state")?.bytes;
+                bucket
+                    .cleanup(&self.remote.client, &op.path, task, size as usize)
+                    .await?;
+            }
             if manifest::attachment(&op.path) && !manifest::managed(&op.path) {
                 state
                     .base

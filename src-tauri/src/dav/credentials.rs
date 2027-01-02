@@ -15,9 +15,13 @@ pub(super) fn prompt(owner: isize, account: &str, url: &str) -> Result<Secret> {
 }
 pub(super) fn prompt_for(owner: isize, account: &str, url: &str, caption: &str) -> Result<Secret> {
     let title = wide(caption);
-    let message = wide(&format!(
-        "仅向以下目录测试连接，确认地址后输入应用密码。\n{url}"
-    ));
+    let message = if caption.contains("· S3 ·") {
+        wide(&format!("确认目标后，请在密码框中输入 {account}。\n{url}"))
+    } else {
+        wide(&format!(
+            "仅向以下目录测试连接，确认地址后输入应用密码。\n{url}"
+        ))
+    };
     if message.len() > 1024 {
         return Err("invalid");
     }
@@ -77,7 +81,9 @@ pub(super) struct Windows;
 impl Store for Windows {
     fn write(&self, key: &str, value: &Secret) -> Result<()> {
         let mut target = wide(key);
-        let mut user = wide(if key.starts_with("Oh-My-Vditor/Git/") {
+        let mut user = wide(if key.starts_with("Oh-My-Vditor/S3/") {
+            "S3"
+        } else if key.starts_with("Oh-My-Vditor/Git/") {
             "Git"
         } else {
             "WebDAV"

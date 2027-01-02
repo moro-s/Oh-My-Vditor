@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import {watch} from "vue";
 import {nextTick,onBeforeUnmount,onMounted,reactive,ref} from "vue";
 import {invoke} from "./persistence";
 import {useSyncPanel} from "./syncPanel";
 
-const emit=defineEmits<{editing:[boolean]}>();
+const emit=defineEmits<{editing:[boolean];busy:[boolean];cancel:[]}>();
 type Draft={service:string;directory:string;account:string};
-type State={git:boolean;read_only:boolean;draft:Draft|null;revision:string|null;cleanup:boolean;ticket:string|null};
+type State={s3:boolean;git:boolean;read_only:boolean;draft:Draft|null;revision:string|null;cleanup:boolean;ticket:string|null};
 const messages:Record<string,string>={
   backend:"请先断开 Git 绑定。",pending:"请先核验上次传输结果。",
   invalid:"请使用 HTTPS，填写独立的相对目录和账号。地址不能包含认证信息、查询或片段。",
@@ -88,7 +89,7 @@ async function inspect(probe:boolean){
 const call=(action:string,args:object={})=>invoke<State>("webdav_settings",{epoch,command:{action,...args}});
 function apply(data:State){
   state.value=data;
-  void sync.connect(epoch,data.revision,data.git);
+  void sync.connect(epoch,data.revision,data.git,data.s3);
   Object.assign(draft,data.draft??empty());
 }
 function discard(){
@@ -120,8 +121,10 @@ async function run(action:string){
       ticket.value=data.ticket!;
       message.value=readable+"请在两分钟内确认保存。";
     }else{
+      if(action==="save")request="";
       apply(data);
       reset();
+      if(action==="status"&&!data.draft&&!data.git&&!data.s3)edit.value=true;
       if(action==="save")message.value="已绑定。笔记仍只保存在本机。";
       if(action==="recheck")message.value=readable;
       if(action==="disconnect")message.value="已断开，本地与远端文件保持不变。";
@@ -141,17 +144,18 @@ async function run(action:string){
     if(alive&&message.value)void nextTick(()=>feedback.value?.scrollIntoView({block:"nearest"}));
   }
 }
+watch(busy,value=>emit("busy",value));
 onMounted(()=>run("status"));
 onBeforeUnmount(()=>{alive=false;discard();});
 </script>
 
 <template>
   <section id="dav" :aria-busy="busy">
-    <div class="line">同步方式<strong>{{edit?"WebDAV":state ? state.draft ? "WebDAV · 已绑定" : "仅本地" : "未读取"}}</strong></div>
+
     <template v-if="state">
-      <p v-if="!state.draft||edit">请指定已有的独立目录。绑定后可只读比较，不上传笔记。</p>
-      <p v-else-if="!confirming">{{sync.davWritable?"可同步已保存的文件，确认前不会写入笔记。":"当前只读。仅已核验部署可在检查通过后同步。"}}检查写入能力需单独确认，会留下空测试目录。</p>
-      <fieldset :disabled="busy">
+      <p v-if="edit">请指定已有的独立目录。绑定后可只读比较，不上传笔记。</p>
+      <p v-else-if="state.draft&&!confirming">{{sync.davWritable?"可同步已保存的文件，确认前不会写入笔记。":"当前只读。仅已核验部署可在检查通过后同步。"}}检查写入能力需单独确认，会留下空测试目录。</p>
+      <fieldset :disabled="busy||sync.working">
         <template v-if="edit">
           <label>服务地址<input v-model="draft.service" :disabled="!!ticket" placeholder="https://dav.example.com" autocomplete="off" spellcheck="false"/></label>
           <label>专用目录<input v-model="draft.directory" :disabled="!!ticket" placeholder="例如 笔记/工作" autocomplete="off"/></label>
@@ -161,14 +165,14 @@ onBeforeUnmount(()=>{alive=false;discard();});
           <small v-if="state.draft">更换服务、目录或账号将隔离旧记录，后续需重新比较。</small>
           <div class="buttons">
             <button v-if="ticket" class="primary" @click="run('save')">确认保存绑定</button>
-            <button v-else class="primary" @click="run('test')">测试连接</button>
-            <button @click="reset">取消</button>
+            <button v-else class="primary" :disabled="!draft.service||!draft.directory||!draft.account" @click="run('test')">测试连接</button>
+            <button @click="reset();emit('cancel')">取消</button>
           </div>
         </template>
         <template v-else-if="confirming">
           <p>断开后保留两端文件，隔离当前同步记录。</p>
-          <label>同时移除本机凭据<input type="checkbox" v-model="remove"/></label>
-          <div class="buttons"><button @click="run('disconnect')">确认断开</button><button @click="reset">取消</button></div>
+          <label><input type="checkbox" v-model="remove"/>同时移除本机凭据</label>
+          <div class="buttons"><button @click="run('disconnect')">确认断开</button><button @click="reset();emit('cancel')">取消</button></div>
         </template>
         <template v-else>
           <template v-if="state.draft">
@@ -181,8 +185,8 @@ onBeforeUnmount(()=>{alive=false;discard();});
               <button @click="inspect(true)">检查写入能力</button>
               <button @click="run('recheck')">检查已存连接</button>
           </div>
-          <div class="buttons">
-            <button @click="reset();edit=true;emit('editing',true)">{{state.draft?"修改配置或密码":"配置 WebDAV"}}</button>
+          <div v-if="state.draft" class="buttons">
+            <button @click="reset();edit=true;emit('editing',true)">修改配置或密码</button>
             <button v-if="state.draft" @click="reset();remove=true;confirming=true">断开绑定</button>
           </div>
           <div v-if="state.cleanup" class="buttons">本机保留了旧凭据<button @click="run('cleanup')">移除旧凭据</button></div>
@@ -212,18 +216,6 @@ onBeforeUnmount(()=>{alive=false;discard();});
 </template>
 
 <style scoped>
-fieldset{border:0;margin:0;padding:0;min-width:0}
-.line{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
-.line span{overflow-wrap:anywhere;text-align:right}
-#dav label input:not([type=checkbox]){width:72%;min-width:0;padding:5px 8px;border:1px solid var(--line);background:var(--soft);color:var(--fg);border-radius:4px}
-.buttons{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-top:10px}
-.buttons button{padding:6px 12px;background:var(--soft);color:var(--accent)}
-.buttons button.primary{background:var(--accent);color:var(--top);font-weight:600}
-.buttons button:enabled:hover{filter:brightness(1.1)}
-.denseUI #dav .line{padding:4px 0}
-.denseUI #dav label{min-height:33px}
-.denseUI #dav label input:not([type=checkbox]){padding:3px 8px}
-.denseUI #dav .buttons{margin-top:7px}
 #dav p,.comparison{overflow-wrap:anywhere}
 .comparison{font-size:13px}
 .comparison summary{cursor:pointer;color:var(--accent);padding:4px 0}

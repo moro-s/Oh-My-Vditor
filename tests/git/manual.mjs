@@ -123,8 +123,8 @@ async function unbound(p,b,from){
   await pick(p,b);
   for(const menu of [false,true]){
     await open(p,menu,menu?"4/6":"3/6");
-    await p.locator("#gitSettings").getByText("配置 Git").waitFor();
-    await close(p,menu,"核对未绑定库的「配置 Git」");
+    await p.locator("#syncMethod:enabled").waitFor();
+    await close(p,menu,"核对未绑定库的「仅本地」");
   }
   assert.deepEqual(await control("metrics"),[]);
 }
