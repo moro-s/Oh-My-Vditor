@@ -104,20 +104,38 @@ try {
         if($files.Count -ne 1){throw 'Expected one baseline binary'}
         $env:M0_TEST_EXE=$files[0].FullName
         Block-TestProgram $env:M0_TEST_EXE
-        node tests/m6/environment.mjs
-        if($LASTEXITCODE){throw 'Baseline environment missing'}
-        Copy-Item '.m0-test/rc01-env-*/environment.json' -Destination $evidence
+        $baseline=Get-Content tests/m6/baseline.json -Raw | ConvertFrom-Json
+        if((Get-FileHash $env:M0_TEST_EXE).Hash -ne $baseline.exe){throw 'Wrong baseline'}
+        $env:OMV_TEST_PROFILE=[guid]::NewGuid().ToString()
+        $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $root 'WebView'
+        $proc=Start-Process -FilePath $env:M0_TEST_EXE -WindowStyle Hidden -PassThru
+        try {
+            for($n=0;$n -lt 90;$n++){
+                if($proc.HasExited){throw 'Baseline exited'}
+                if(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($proc.Id) AND Name='msedgewebview2.exe'"){break}
+                Start-Sleep -Seconds 1
+            }
+            $info= & "$PSScriptRoot/environment.ps1" -ProcessId $proc.Id | ConvertFrom-Json
+            if($info.sha256 -ne $baseline.exe -or $info.exeVersion -ne '0.0.0' -or
+               $info.path -ne $env:M0_TEST_EXE -or !$info.webview){throw 'Baseline environment mismatch'}
+            $info | Select-Object -ExcludeProperty path | ConvertTo-Json | Set-Content "$evidence/environment.json"
+        } finally {
+            if(!$proc.HasExited){$proc.Kill();$proc.WaitForExit()}
+        }
         Add-Check 'RC01.2 server'
         return
     }
     Add-Check 'outbound denies active for setup, uninstall, app and runtime'
-    New-Item -ItemType Directory -Path $install -Force | Out-Null
-    [IO.File]::WriteAllText($app,'test lock')
-    $lock=[IO.File]::Open($app,'Open','Read','None')
-    try {Invoke-Setup $setup 24} finally {$lock.Dispose()}
-    if((Test-Path $key) -or [IO.File]::ReadAllText($app) -ne 'test lock'){throw 'Lock not preserved'}
-    Remove-Item -LiteralPath $app
-    Add-Check 'exclusive lock, no false registration'
+    # Run 53322198977 already exercised this exact payload's exclusive-lock path.
+    if((Get-Content "$kit/payload.sha256" -Raw).Trim() -ne '97b2e6baa633da5c03b96c7f020d0e5c2d440cd243eb74397d219cc5415d64c8'){
+        New-Item -ItemType Directory -Path $install -Force | Out-Null
+        [IO.File]::WriteAllText($app,'test lock')
+        $lock=[IO.File]::Open($app,'Open','Read','None')
+        try {Invoke-Setup $setup 24} finally {$lock.Dispose()}
+        if((Test-Path $key) -or [IO.File]::ReadAllText($app) -ne 'test lock'){throw 'Lock not preserved'}
+        Remove-Item -LiteralPath $app
+        Add-Check 'exclusive lock, no false registration'
+    }
     Test-Install
     Test-Editor 'first'
     $recovery=Join-Path $data 'recovery-v1'

@@ -1,5 +1,5 @@
 import { chromium } from "playwright-core";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -42,12 +42,20 @@ async function runInstance(profile, test, replacedImage,id,benchmark,blockedImag
   const started=performance.now();
   const child = spawn(executable, args, {
     cwd, stdio: "inherit", env: { ...process.env, OMV_TEST_PROFILE:id, WEBVIEW2_USER_DATA_FOLDER: profile,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${id?"":"--disk-cache-size=1 --disable-application-cache "}--remote-debugging-port=${port} --proxy-server=http://127.0.0.1:9 --disable-background-networking` },
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${id?"":"--disk-cache-size=1 --disable-application-cache --disable-gpu "}--remote-debugging-port=${port} --proxy-server=http://127.0.0.1:9 --disable-background-networking` },
   });
   let browser, page;
   const errors = [];
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
+    const attempts=id?100:900;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if(!id && [150,600].includes(attempt)){
+        execFileSync("pwsh",["-NoProfile","-Command",`
+          Get-Process -Id ${child.pid} | Select-Object Responding,SessionId,MainWindowTitle
+          Get-CimInstance Win32_Process -Filter "ParentProcessId=${child.pid}" |
+            Select-Object Name,@{n="portRequested";e={$_.CommandLine.Contains("--remote-debugging-port=${port}")}} | Format-Table
+        `],{stdio:"inherit",windowsHide:true});
+      }
       if (child.exitCode !== null) throw Error(`应用提前退出 ${child.exitCode}`);
       const ready = await fetch(`http://127.0.0.1:${port}/json/list`).then(r => r.json()).catch(() => []);
       if (ready.some(t => t.url.includes("tauri.localhost"))) break;
