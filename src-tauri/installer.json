@@ -3,9 +3,11 @@
     "active": true,
     "targets": ["nsis"],
     "windows": {
+      "allowDowngrades": false,
       "webviewInstallMode": { "type": "skip" },
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh",
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": true
       }

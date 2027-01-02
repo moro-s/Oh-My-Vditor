@@ -6,6 +6,7 @@ mod export;
 mod images;
 mod library;
 mod names;
+mod runtime;
 mod storage;
 mod vault;
 
@@ -165,6 +166,7 @@ fn oss_write_fixture() -> bool {
 }
 
 fn main() {
+    runtime::check();
     let builder = tauri::Builder::default();
     #[cfg(test)]
     let builder = builder.any_thread().on_page_load(|webview, payload| {

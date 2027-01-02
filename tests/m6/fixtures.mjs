@@ -27,7 +27,7 @@ function picture(i){
     chunk("IDAT",deflateSync(pixels,{level:6})),chunk("IEND",Buffer.alloc(0))]);
 }
 
-export function createSamples(dir){
+export function createSamples(dir,{onlyF=false}={}){
   const put=(name,data)=>{
     const path=join(dir,name);
     mkdirSync(dirname(path),{recursive:true});
@@ -43,6 +43,7 @@ export function createSamples(dir){
     for(const part of ["文档","归档"])put(base+part+"/附件.txt",part);
   }
   put("F/哨兵.txt","outside\n");
+  if(onlyF)return;
   put("G/本地/笔记.md","离线\n");
   put("G/WebDAV/笔记.md","只读\n");
   put("E/medium.md",medium);
